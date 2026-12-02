@@ -16,6 +16,7 @@ import type { Space } from "./spaces";
 import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
+import { underlayPrims, type Underlay } from "./dxf/underlay";
 
 export interface ModelContext {
   elements: ElementInfo[];
@@ -34,6 +35,8 @@ export interface ModelContext {
   hidden?: (view: ViewDef) => Set<number>;
   /** Ajustes das portas (lado, dobradiça, sem arco). */
   doors?: Record<string, DoorOverride>;
+  /** Fundos DWG/DXF por pavimento. */
+  underlays?: Underlay[];
 }
 
 /** Contexto sem os elementos, pontos e trechos ocultos na vista. */
@@ -96,6 +99,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
       doors: ctx.doors,
     });
     let prims = applyHalftone(d.prims, f);
+    if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...ctx.drafts.filter((x) => !x.view && x.storey === view.storey).flatMap((x) => draftPrims(x, view.scale))];
     if (view.kind === "planta" && view.section === "documentacao") prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale)];

@@ -155,6 +155,19 @@ Demais regras:
 - **Planta:** se a família tem **linhas simbólicas visíveis em planta** (o símbolo que o Revit desenha na planta), o app usa essas linhas, em tamanho real, na planta, na prancha, no DXF e na legenda. Sem elas, usa o símbolo padrão da categoria.
 - **Plugin:** exporta a geometria no nível de detalhe **Fino**, com triangulação mais fina das curvas (até 150 mil triângulos por tipo), a cor do material de cada face e as linhas simbólicas de planta. Os pacotes `.sebfam` antigos continuam válidos; para ter cores e símbolo de planta, exporte de novo com o plugin atualizado.
 
+### Projeto a partir de DWG/DXF (sem IFC)
+
+Para projetar só com plantas em CAD: **Arquivo › Novo projeto (DWG/DXF)** (ou o botão na tela inicial).
+
+1. Informe o nome do projeto e, para cada pavimento, o **nome**, a **cota** (m) e a **planta** (DWG ou DXF). *Escolher várias plantas* cria um pavimento por arquivo. A unidade vem do arquivo (`$INSUNITS`); sem ela, é deduzida pelo tamanho do desenho e pode ser trocada.
+2. **Criar projeto** gera o modelo base só com os pavimentos (um IFC sem elementos, refeito ao abrir o projeto) e coloca cada planta como **fundo** da planta do pavimento. As alturas piso a piso vão para o Perfil do empreendimento.
+3. Em **Modelo › Fundos DWG**, por planta: camadas visíveis, camadas de **parede** (tomadas, interruptores e outros itens de parede encaixam nas linhas dessas camadas; camadas com nomes como `A-WALL`, `PAREDE`, `ALV` já vêm marcadas), cores do DWG ou cinza, unidade, deslocamento e rotação, substituir e remover. Num projeto DWG, também acrescentar pavimentos.
+
+- O fundo entra na planta de trabalho e nas de documentação, nas folhas, no PDF e no DXF (camadas `DWG-…` e `DWGP-…`), e o encaixe a objetos vale nas linhas dele. Itens de teto, sem laje no modelo, vão ao piso do pavimento de cima.
+- Fundos também podem ser postos sob um projeto feito sobre IFC (para comparar com a planta do arquiteto, por exemplo).
+- **DXF** é lido pelo próprio app (ASCII; linhas, polilinhas com arcos, círculos, arcos, elipses, splines, textos e blocos, inclusive os de cotas; hachuras, imagens e sólidos 3D são ignorados). **DWG** é convertido pelo SmartEasyWEB: entre nele em *Pranchas › Documentos e emissões*. A leitura de DWG usa a biblioteca LibreDWG (GPL) e por isso fica no servidor, não no app instalado. Na versão publicada o limite de envio é de cerca de 4 MB por arquivo; acima disso, salve como DXF no AutoCAD.
+- O fundo fica gravado no `.seb` (em metros). Referências externas (xref) do DWG precisam ser inseridas (bind) antes.
+
 ### Projeto (.seb) e IFCs de terceiros
 
 O **projeto** é o arquivo do usuário, com extensão **`.seb`** (SmartEasyBIM; por dentro é JSON). Ele guarda:

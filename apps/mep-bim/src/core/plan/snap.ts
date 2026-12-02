@@ -9,10 +9,24 @@ export interface WallEdge {
   id?: number;
 }
 
-/** Arestas das paredes/pilares cortados (contornos fechados das camadas *-CORTE). */
+/**
+ * Arestas das paredes/pilares cortados (contornos fechados das camadas *-CORTE) e as linhas das
+ * camadas de parede dos fundos em DWG (DWGP-*), nos projetos sem modelo IFC das paredes.
+ */
 export function wallEdges(prims: Prim[], minLength = 0.25): WallEdge[] {
   const out: WallEdge[] = [];
   for (const p of prims) {
+    if (p.layer.startsWith("DWGP-")) {
+      if (p.t === "line") {
+        if (Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]) >= minLength) out.push({ a: p.a, b: p.b });
+      } else if (p.t === "poly")
+        for (let i = 0; i + 1 < p.pts.length; i++) {
+          const a = p.pts[i];
+          const b = p.pts[i + 1];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= minLength) out.push({ a, b });
+        }
+      continue;
+    }
     if (p.t !== "poly" || !p.closed || !p.layer.endsWith("-CORTE")) continue;
     for (let i = 0; i < p.pts.length; i++) {
       const a = p.pts[i];

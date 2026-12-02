@@ -40,12 +40,14 @@ export type ToolSpec =
   | { kind: "desenho"; cmd: DraftCmd }
   | { kind: "arq"; elem: ArchKind; structural?: boolean }
   | { kind: "gestao" }
+  | { kind: "fundos" }
   | { kind: "programa"; section: "tipos" | "ambientes" };
 
 export type Tool = ToolSpec & { n: number };
 
 export type ActionId =
   | "abrirIfc"
+  | "novoProjetoDwg"
   | "exemplo"
   | "exemploApartamento"
   | "vincularIfc"
@@ -144,6 +146,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       label: "Projeto",
       buttons: [
         { key: "novo-projeto", label: "Novo projeto", icon: "importar", action: "abrirIfc" },
+        { key: "novo-dwg", label: "Novo projeto (DWG/DXF)", icon: "planta", action: "novoProjetoDwg" },
         { key: "abrir-projeto", label: "Abrir projeto", icon: "abrir", action: "abrirProjeto" },
         { key: "salvar-projeto", label: "Salvar", icon: "salvar", action: "salvarProjeto", needsModel: true },
         { key: "salvar-como", label: "Salvar como", icon: "salvar", action: "salvarProjetoComo", needsModel: true },
@@ -274,6 +277,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       buttons: [
         { key: "vinculos", label: "Vínculos IFC", icon: "vinculo", tool: { kind: "vinculos" }, needsModel: true },
         { key: "coordenadas", label: "Coordenadas", icon: "coordenadas", tool: { kind: "coordenadas" }, needsModel: true },
+        { key: "fundos", label: "Fundos DWG", icon: "planta", tool: { kind: "fundos" }, needsModel: true },
       ],
     },
     {

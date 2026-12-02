@@ -10,6 +10,7 @@ const api: DesktopApi = {
   takePendingIfc: () => ipcRenderer.invoke("ifc:pending"),
   saveFile: (req) => ipcRenderer.invoke("file:save", req),
   openTextFile: (filters) => ipcRenderer.invoke("file:openText", filters),
+  openDrawings: () => ipcRenderer.invoke("file:openDrawings"),
   savePdf: (req) => ipcRenderer.invoke("file:savePdf", req),
   pdfBytes: (req) => ipcRenderer.invoke("file:pdfBytes", req),
   http: (req) => ipcRenderer.invoke("net:http", req),

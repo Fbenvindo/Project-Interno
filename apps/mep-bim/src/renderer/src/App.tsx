@@ -81,6 +81,12 @@ import { color3d } from "../../core/plan/style";
 import { getLibraryVersion, onLibraryChange } from "../../core/library";
 import { makeCeilingResolver, makeSlabProbe } from "./locacao/ceiling";
 import { Icon, LogoMark } from "./shell/icons";
+import { baseIfc, baseIfcName, underlayFromDxf, type DwgBase, type Underlay } from "../../core/dxf/underlay";
+import { NovoProjetoDwg, type DwgFloorInput } from "./fundos/NovoProjetoDwg";
+import { FundosPanel } from "./fundos/FundosPanel";
+import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
+import { openDrawings } from "./platform";
+import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
 
 type View = "planta" | "3d" | "prancha" | "fluxograma" | "vazio";
@@ -133,6 +139,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   visibilidade: "O que fica oculto em todas as vistas, folhas e no 3D: modelos IFC, tipos de elemento, sistemas e elementos",
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
+  fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
 
@@ -146,6 +153,8 @@ export function App() {
   const [linkStatus, setLinkStatus] = useState<Record<string, string>>({});
   const linkSlot = useRef(1);
   const [fileName, setFileName] = useState<string | null>(null);
+  /** Janela "Novo projeto a partir de DWG/DXF". */
+  const [dwgDialog, setDwgDialog] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [progressFrac, setProgressFrac] = useState<number | null>(null);
   /** Como o último modelo foi aberto (do cache ou processado, e o tempo). */
@@ -383,6 +392,7 @@ export function App() {
       projectDisciplines: store.disciplines,
       hidden: hiddenFor,
       doors: store.doors,
+      underlays: store.underlays,
     };
     const drawings = new Map<string, PlanDrawing>();
     const vps: SheetViewport[] = [];
@@ -418,7 +428,7 @@ export function App() {
     };
     const result = renderSheetViews(vps, sheet.format, info, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, store.doors, store.cde, store.sheets, sheetDefaults]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
@@ -688,7 +698,9 @@ export function App() {
 
   // Abrir projeto: carrega o IFC base indicado no arquivo (pelo caminho salvo ou pedindo para localizar).
   useEffect(() => {
-    setHostLoader(async (name, path) => {
+    setHostLoader(async (name, path, base) => {
+      // Projeto feito sobre DWG: o modelo base (só os pavimentos) é gerado de novo.
+      if (base) return openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       let f = await readIfcPath(path);
       if (!f) {
         if (!window.confirm(`Este projeto usa o modelo IFC "${name ?? "?"}"${path ? ` (${path})` : ""}, que não foi encontrado. Localizar o arquivo?`)) return null;
@@ -866,6 +878,68 @@ export function App() {
     }
   }, [openFile, files]);
 
+  /** Novo projeto sobre plantas DWG/DXF: modelo base só com os pavimentos e uma planta de fundo por pavimento. */
+  const createDwgProject = useCallback(
+    async (name: string, floors: DwgFloorInput[]) => {
+      const sorted = [...floors].sort((a, b) => a.elevation - b.elevation);
+      const base: DwgBase = { tipo: "dwg", nome: name, pavimentos: sorted.map((f) => ({ name: f.name, elevation: f.elevation })) };
+      const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
+      if (!m) throw new Error("Não foi possível criar o modelo base.");
+      const underlays: Underlay[] = sorted.filter((f) => f.drawing && f.file).map((f) => underlayFromDxf(f.drawing!, { name: f.file!.name, storey: f.name, unitToM: f.unitToM }));
+      // Perfil do empreendimento pelas cotas (altura piso a piso = diferença até o pavimento de cima).
+      const profile = {
+        towers: [{ id: "torre-a", name: "Torre A" }],
+        baseElevation: sorted[0]?.elevation ?? 0,
+        floors: sorted.map((f, i) => ({ id: `pav-${i}`, name: f.name, height: Math.max(0.5, Math.round(((sorted[i + 1]?.elevation ?? f.elevation + 3) - f.elevation) * 1000) / 1000), repeat: 1, common: true, towers: [] })),
+      };
+      store.reset({ underlays, base, profile });
+      setProjectFile({ path: null, name: null });
+      setDwgDialog(false);
+      const first = sorted.find((f) => f.drawing)?.name ?? sorted[0]?.name;
+      if (first) setStorey(first);
+      setView("planta");
+      files.setMessage(`Projeto ${name} criado com ${sorted.length} pavimento(s) e ${underlays.length} planta(s) de fundo. Ajuste as camadas em Modelo › Fundos DWG e salve o projeto (.seb).`);
+    },
+    [openFile, store, files],
+  );
+
+  /** Lê uma planta DWG/DXF para o pavimento (ou substitui a de um fundo, mantendo posição e camadas). */
+  const addUnderlay = useCallback(
+    async (storeyName: string, replaceId?: string) => {
+      const [f] = await openDrawings();
+      if (!f) return "";
+      const d = await readDrawingFile(f);
+      const old = replaceId ? store.underlays.find((u) => u.id === replaceId) : undefined;
+      const u = underlayFromDxf(d, { name: f.name, storey: storeyName, unitToM: old?.unitToM ?? guessUnitToM(d) });
+      if (old) {
+        const prev = new Map(old.layers.map((l) => [l.name, l]));
+        const next: Underlay = { ...u, id: old.id, offset: old.offset, rotation: old.rotation, colored: old.colored, layers: u.layers.map((l) => (prev.has(l.name) ? { ...l, visible: prev.get(l.name)!.visible, wall: prev.get(l.name)!.wall } : l)) };
+        store.setUnderlays((list) => list.map((x) => (x.id === old.id ? next : x)));
+        return `${f.name} substituiu ${old.name}.`;
+      }
+      store.setUnderlays((list) => [...list, u]);
+      return `${f.name} no pavimento ${storeyName}: ${u.lines.length.toLocaleString("pt-BR")} linhas, ${u.layers.filter((l) => l.wall).length} camada(s) de parede reconhecida(s).`;
+    },
+    [store],
+  );
+
+  /** Projeto DWG: acrescenta um pavimento (gera o modelo base de novo e reabre o projeto sobre ele). */
+  const addBaseFloor = useCallback(
+    async (name: string, elevation: number) => {
+      const cur = modelRef.current;
+      if (!store.base || !cur) return;
+      const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base }, cur.coordinates, fileName);
+      const pf = projectFile;
+      const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
+      if (!m) throw new Error("Não foi possível refazer o modelo base.");
+      store.reset(deserializeProject(JSON.parse(JSON.stringify(snapshot)), m.coordinates));
+      store.setBase(base); // alteração a salvar
+      setProjectFile(pf);
+    },
+    [store, openFile, fileName, projectFile],
+  );
+
   const handleSample = useCallback(
     async (name = "exemplo-mep.ifc") => {
       const res = await fetch(new URL(`samples/${name}`, document.baseURI));
@@ -996,6 +1070,9 @@ export function App() {
       switch (a) {
         case "abrirIfc":
           return void handleOpen();
+        case "novoProjetoDwg":
+          if (dirtyRef.current && !window.confirm("Há alterações não salvas neste projeto. Começar um novo e descartá-las?")) return;
+          return setDwgDialog(true);
         case "exemplo":
           return void handleSample();
         case "exemploApartamento":
@@ -1792,6 +1869,17 @@ export function App() {
       return <ProgramaTiposOnly onSection={(section) => chooseTool({ kind: "programa", section })} />;
     if (!model || !viewer) return <div className="empty-side">Abra um modelo IFC em Arquivo › Abrir IFC.</div>;
     switch (tool.kind) {
+      case "fundos":
+        return (
+          <FundosPanel
+            underlays={store.underlays}
+            storeys={model.storeys}
+            base={store.base}
+            onChange={store.setUnderlays}
+            onAdd={addUnderlay}
+            onAddFloor={store.base ? addBaseFloor : undefined}
+          />
+        );
       case "propriedades":
         return null;
       case "gestao":
@@ -2450,6 +2538,9 @@ export function App() {
                   <button className="btn primary" onClick={handleOpen}>
                     Novo projeto…
                   </button>
+                  <button className="btn" onClick={() => setDwgDialog(true)}>
+                    Novo projeto a partir de DWG/DXF…
+                  </button>
                   <button className="btn" onClick={() => void files.open()}>
                     Abrir projeto…
                   </button>
@@ -2462,6 +2553,7 @@ export function App() {
                 </div>
               </div>
             )}
+            {dwgDialog && <NovoProjetoDwg onCancel={() => setDwgDialog(false)} onCreate={createDwgProject} />}
             {progress && (
               <div className="overlay">
                 <div className="spinner" />

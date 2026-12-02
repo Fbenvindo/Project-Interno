@@ -12,6 +12,7 @@ import { buildPlan, boundsOf, type BeamOptions } from "../../../core/plan/build"
 import type { Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
+import { underlayPrims } from "../../../core/dxf/underlay";
 import { closestOnSegment, distance, runIdOfElement, runSegments } from "../../../core/runs";
 import { spaceAt } from "../../../core/spaces";
 import type { ElementInfo, Vec3 } from "../../../core/types";
@@ -174,9 +175,12 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         labels,
       });
     // Ambientes entram para o lado de abertura das portas (o texto dos ambientes é da outra camada).
-    return buildPlan({ elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: model.spaces, doors, roomLabels: false });
+    const d = buildPlan({ elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: model.spaces, doors, roomLabels: false });
+    // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
+    const under = underlayPrims(store.underlays, storey, SCALE);
+    return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, SCALE, disciplines, beams?.mode, beams?.show, beams?.text]);
+  }, [model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, SCALE, disciplines, beams?.mode, beams?.show, beams?.text, store.underlays]);
   const mep = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -348,7 +352,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         hit = viewer.castRay(origin, [0, 1, 0], 15, (n, id) => n[1] < -0.7 && CEILING_TYPES.has(elementById.get(id)?.ifcType ?? ""), true);
         if (!hit) {
           const room = spaceAt(model.spaces, toPlan, [origin[0], level + 0.5, origin[2]], 1);
-          hit = { point: planToWorld(p, room ? room.topY : level + 3), normal: [0, -1, 0] };
+          // Sem laje nem ambiente (projeto sobre DWG): o teto é o piso do pavimento de cima.
+          const above = model.storeyLevels.map((x) => x.level).filter((y) => y > level + 0.5).sort((x, y) => x - y)[0];
+          hit = { point: planToWorld(p, room ? room.topY : (above ?? level + 3)), normal: [0, -1, 0] };
         }
       } else {
         hit = viewer.castRay(origin, [0, -1, 0], 3, (n, id) => n[1] > 0.7 && FLOOR_TYPES.has(elementById.get(id)?.ifcType ?? ""), true) ?? {

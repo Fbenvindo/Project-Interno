@@ -63,7 +63,7 @@ interface RawResponse {
   body: Uint8Array;
 }
 
-async function http(url: string, method: string, headers: Record<string, string>, body?: string | Uint8Array): Promise<RawResponse> {
+export async function http(url: string, method: string, headers: Record<string, string>, body?: string | Uint8Array): Promise<RawResponse> {
   if (desktop?.http) return desktop.http({ url, method, headers, body });
   const r = await fetch(url, { method, headers, body: body as BodyInit | undefined });
   return { status: r.status, contentType: r.headers.get("content-type"), body: new Uint8Array(await r.arrayBuffer()) };
