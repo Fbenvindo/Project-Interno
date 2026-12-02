@@ -1,4 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
+import type { DwgBase } from "../../../core/dxf/underlay";
 import { disciplinesInUse, exportPointsIfc, filterByDisciplines } from "../../../core/ifcExport";
 import { DISCIPLINE_BY_ID } from "../../../core/disciplines";
 import type { Discipline } from "../../../core/types";
@@ -54,7 +55,7 @@ export const useProjectFile = () =>
   );
 
 /** Carrega o modelo base indicado no projeto (definido pelo app); devolve o modelo ou null se o usuário desistir. */
-type HostLoader = (name: string | null, path: string | null) => Promise<LoadedModel | null>;
+type HostLoader = (name: string | null, path: string | null, base?: DwgBase | null) => Promise<LoadedModel | null>;
 let hostLoader: HostLoader | null = null;
 export const setHostLoader = (fn: HostLoader | null) => {
   hostLoader = fn;
@@ -71,7 +72,7 @@ export function useProjectFiles(store: PointsStore, model: LoadedModel | null, f
       const json = JSON.stringify(
         {
           ...serializeProject(
-            { points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde },
+            { points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base: store.base },
             model.coordinates,
             fileName,
           ),
@@ -110,7 +111,7 @@ export function useProjectFiles(store: PointsStore, model: LoadedModel | null, f
       let m = model;
       // O projeto é de outro modelo base (ou nenhum está aberto): abre o IFC de referência dele.
       if (!m || (hostName && hostName !== fileName)) {
-        m = hostLoader ? await hostLoader(hostName, json.modeloIfcCaminho ?? null) : null;
+        m = hostLoader ? await hostLoader(hostName, json.modeloIfcCaminho ?? null, json.modeloBase?.tipo === "dwg" ? json.modeloBase : null) : null;
         if (!m) {
           setMessage(`Projeto não aberto: o modelo IFC "${hostName ?? "?"}" não foi carregado.`);
           return;

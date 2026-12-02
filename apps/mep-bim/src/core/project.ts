@@ -20,6 +20,7 @@ import type { Discipline } from "./types";
 import type { BuildingProfile } from "./building";
 import type { ProjectChoices } from "./alternatives";
 import { normalizeInstall, withInstallDefaults, type ConduitInstall, type InstallSettings } from "./conduits";
+import type { DwgBase, Underlay } from "./dxf/underlay";
 
 /** Vista 3D criada pelo usuário (coordenadas do projeto, m). */
 export interface SavedView {
@@ -61,6 +62,10 @@ export interface ProjectData {
   arch?: ArchElement[];
   /** Gestão da informação (ISO 19650). */
   cde?: CdeData;
+  /** Fundos em DWG/DXF por pavimento (coordenadas do projeto, m). */
+  underlays?: Underlay[];
+  /** Projeto sem IFC: pavimentos do modelo base gerado. */
+  base?: DwgBase | null;
 }
 
 interface StoredCircuit {
@@ -74,6 +79,7 @@ interface StoredCircuit {
   fatorPotencia: number;
   fca: number;
   quedaMaxima: number;
+  smarteasyweb?: import("./circuits").CircuitWebResult;
 }
 
 interface StoredRun {
@@ -109,6 +115,8 @@ export interface ProjectFile extends LocacaoFile {
   portas?: Record<string, DoorOverride>;
   arquitetura?: Omit<ArchElement, "id">[];
   gestao?: CdeData;
+  fundos?: Underlay[];
+  modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   vinculos?: { id: string; nome: string; caminho: string | null; disciplina: LinkMeta["discipline"]; visivel: boolean; transparente: boolean; alinhamento?: LinkMeta["align"]; cde?: LinkMeta["cde"] }[];
 }
@@ -144,6 +152,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
       fatorPotencia: c.powerFactor,
       fca: c.correction,
       quedaMaxima: c.dropLimit,
+      ...(c.web ? { smarteasyweb: c.web } : {}),
     })),
     ...(data.program && Object.keys(data.program.rooms).length ? { programa: data.program } : {}),
     ...(data.georef ? { georreferenciamento: data.georef } : {}),
@@ -158,6 +167,8 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(!isEmptyRules(data.visibility) ? { visibilidade: data.visibility } : {}),
     ...(data.doors && Object.keys(data.doors).length ? { portas: data.doors } : {}),
     ...(data.arch?.length ? { arquitetura: writeArch(data.arch) } : {}),
+    ...(data.underlays?.length ? { fundos: data.underlays } : {}),
+    ...(data.base ? { modeloBase: data.base } : {}),
     ...(data.cde && (data.cde.coding.projeto || data.cde.emissoes.length || Object.keys(data.cde.modelos).length || data.cde.servidor) ? { gestao: data.cde } : {}),
     ...(data.links?.length
       ? { vinculos: data.links.map((l) => ({ id: l.id, nome: l.name, caminho: l.path, disciplina: l.discipline, visivel: l.visible, transparente: l.translucent, ...(l.align ? { alinhamento: l.align } : {}), ...(l.cde ? { cde: l.cde } : {}) })) }
@@ -196,6 +207,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
     powerFactor: c.fatorPotencia ?? 0.92,
     correction: c.fca ?? 1,
     dropLimit: c.quedaMaxima ?? 4,
+    ...(c.smarteasyweb && typeof c.smarteasyweb === "object" ? { web: c.smarteasyweb } : {}),
   }));
   const program: ProgramState = file.programa && typeof file.programa === "object" && file.programa.rooms ? file.programa : EMPTY_PROGRAM;
   const links: LinkMeta[] = (file.vinculos ?? []).map((v) => ({
@@ -206,7 +218,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
     visible: v.visivel !== false,
     translucent: !!v.transparente,
     ...(v.alinhamento ? { align: v.alinhamento } : {}),
-    ...(v.cde && typeof v.cde.docId === "number" ? { cde: v.cde } : {}),
+    ...(v.cde && typeof v.cde.docId === "string" ? { cde: v.cde } : {}),
   }));
   const drafts = Array.isArray(file.desenhos) ? file.desenhos : [];
   syncDraftIds(drafts);
@@ -224,10 +236,27 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
       file.gestao && typeof file.gestao === "object"
         ? {
             coding: { ...EMPTY_CODING, ...(file.gestao.coding ?? {}) },
-            modelos: file.gestao.modelos ?? {},
+            modelos: dropOldCdeIds(file.gestao.modelos ?? {}),
             emissoes: Array.isArray(file.gestao.emissoes) ? file.gestao.emissoes : [],
-            ...(file.gestao.servidor?.empreendimentoId ? { servidor: file.gestao.servidor } : {}),
+            ...(typeof file.gestao.servidor?.empreendimentoId === "string" ? { servidor: file.gestao.servidor } : {}),
           }
         : EMPTY_CDE,
+    underlays: readUnderlays(file.fundos),
+    base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };
+}
+
+/** Fundos DWG gravados no projeto (descarta os malformados). */
+function readUnderlays(list: unknown): Underlay[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (u): u is Underlay => !!u && typeof u === "object" && typeof (u as Underlay).storey === "string" && Array.isArray((u as Underlay).layers) && Array.isArray((u as Underlay).lines) && Array.isArray((u as Underlay).texts),
+  );
+}
+
+/** Ids do antigo CDE local eram números; no SmartEasyWEB são texto (o documento é achado de novo pelo código). */
+function dropOldCdeIds<T extends Record<string, { cdeId?: unknown } | undefined>>(m: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(m)) out[k] = v && typeof v.cdeId !== "string" ? (({ cdeId: _old, ...rest }) => rest)(v) : v;
+  return out as T;
 }

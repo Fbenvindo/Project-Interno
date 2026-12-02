@@ -2920,3 +2920,60 @@ h3 {
   padding: 2px 4px;
   border-top: 1px solid var(--border);
 }
+
+/* ---- Troca de dados com o SmartEasyWEB ------------------------------------ */
+.web-sync .inline-row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ok-text {
+  color: var(--ok);
+}
+.fail-text {
+  color: var(--fail);
+}
+
+/* ---- Fundos DWG/DXF e novo projeto a partir de DWG --------------------------- */
+.dlg-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  background: rgba(11, 27, 51, 0.35);
+  overflow: auto;
+}
+.dlg {
+  width: min(860px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dlg-table input {
+  width: 100%;
+}
+.dlg-table td {
+  vertical-align: top;
+}
+.fundo-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.fundo-item:first-of-type {
+  border-top: none;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  vertical-align: middle;
+}

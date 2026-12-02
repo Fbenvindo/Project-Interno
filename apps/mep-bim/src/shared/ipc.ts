@@ -53,6 +53,8 @@ export interface DesktopApi {
   takePendingIfc(): Promise<OpenedFile | null>;
   saveFile(req: SaveRequest): Promise<string | null>;
   openTextFile(filters: FileFilter[]): Promise<OpenedTextFile | null>;
+  /** Plantas em DWG ou DXF (fundos do projeto). */
+  openDrawings(): Promise<OpenedFile[]>;
   savePdf(req: PdfRequest): Promise<string | null>;
   /** PDF da prancha em memória (para enviar ao CDE). */
   pdfBytes(req: PdfRequest): Promise<Uint8Array>;

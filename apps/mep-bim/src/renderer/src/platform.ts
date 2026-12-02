@@ -41,6 +41,22 @@ export async function openIfcMany(): Promise<OpenedFile[]> {
   });
 }
 
+/** Plantas em DWG ou DXF (uma ou várias). */
+export async function openDrawings(): Promise<OpenedFile[]> {
+  if (desktop) return desktop.openDrawings();
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".dwg,.dxf";
+    input.multiple = true;
+    input.onchange = async () => {
+      const files = [...(input.files ?? [])];
+      resolve(await Promise.all(files.map(async (f) => ({ name: f.name, path: null, data: new Uint8Array(await f.arrayBuffer()) }))));
+    };
+    input.click();
+  });
+}
+
 /** Relê um IFC pelo caminho salvo (só no app desktop). */
 export async function readIfcPath(path: string | null): Promise<OpenedFile | null> {
   if (!desktop || !path) return null;

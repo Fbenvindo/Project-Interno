@@ -141,6 +141,21 @@ ipcMain.handle("ifc:pending", async (): Promise<OpenedFile | null> => {
   return readIfc(file);
 });
 
+ipcMain.handle("file:openDrawings", async (): Promise<OpenedFile[]> => {
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: "Plantas em DWG ou DXF",
+    filters: [{ name: "Desenhos (DWG, DXF)", extensions: ["dwg", "dxf"] }],
+    properties: ["openFile", "multiSelections"],
+  });
+  if (res.canceled) return [];
+  return Promise.all(
+    res.filePaths.map(async (p) => {
+      const data = await readFile(p);
+      return { name: basename(p), path: p, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+    }),
+  );
+});
+
 ipcMain.handle("file:openText", async (_e, filters: FileFilter[]): Promise<OpenedTextFile | null> => {
   const res = await dialog.showOpenDialog(mainWindow!, { title: "Abrir arquivo", filters, properties: ["openFile"] });
   if (res.canceled || !res.filePaths[0]) return null;
