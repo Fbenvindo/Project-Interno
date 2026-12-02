@@ -58,7 +58,7 @@ direto para o servidor CDE do escritório. Com o modelo compartilhado, as análi
 interferências que usam este modelo rodam de novo sozinhas.
 
 Antes da primeira vez, tenha em mãos:
-  - o endereço do SmartEasyWEB (por enquanto o local: http://localhost:3000);
+  - o endereço do SmartEasyWEB (https://smarteasyweb.vercel.app, já vem preenchido);
   - o seu e-mail e senha do SmartEasyWEB (os mesmos da gestão de projetos).
   Você só vê os empreendimentos a que tem acesso no SmartEasyWEB.
 

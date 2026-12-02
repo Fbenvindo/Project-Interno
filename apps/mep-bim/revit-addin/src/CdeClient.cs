@@ -50,8 +50,8 @@ namespace SmartEasyBIM.Revit
         public bool LoggedIn => !string.IsNullOrEmpty(Token);
         private readonly Dictionary<string, CdeLink> _links = new Dictionary<string, CdeLink>();
 
-        /// <summary>Endereço padrão do SmartEasyWEB (por enquanto o local, em desenvolvimento).</summary>
-        public const string DefaultUrl = "http://localhost:3000";
+        /// <summary>Endereço padrão do SmartEasyWEB (publicado).</summary>
+        public const string DefaultUrl = "https://smarteasyweb.vercel.app";
 
         public static CdeClient Load()
         {

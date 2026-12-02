@@ -91,8 +91,8 @@ arquivos e só aceita operações com um **vale** assinado pelo SmartEasyWEB (Ed
 vale para uma operação, num arquivo, por pouco tempo.
 
 - **Ligar:** no painel, use **Ligar ao SmartEasyWEB** com o endereço dele (ex.:
-  `http://localhost:3000`). O servidor busca e guarda a chave pública. Sem a janela:
-  `node server/standalone.js --gestao http://localhost:3000`.
+  `https://smarteasyweb.vercel.app`). O servidor busca e guarda a chave pública. Sem a janela:
+  `node server/standalone.js --gestao https://smarteasyweb.vercel.app`.
 - **No SmartEasyWEB:** defina `CDE_SERVER_URL` (endereço deste servidor) no `.env`. A página
   **Servidor CDE** (administrador) mostra a situação e tem o botão de teste.
 - **API v2:**

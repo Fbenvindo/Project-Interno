@@ -36,8 +36,8 @@ export interface Overview {
   armazenamento: string;
 }
 
-/** Endereço padrão do SmartEasyWEB (por enquanto o local, em desenvolvimento; troque pelo do escritório). */
-export const DEFAULT_CDE_URL = "http://localhost:3000";
+/** Endereço padrão do SmartEasyWEB (publicado). */
+export const DEFAULT_CDE_URL = "https://smarteasyweb.vercel.app";
 const KEY = "smarteasybim.cde";
 
 export function loadSession(): CdeSession | null {

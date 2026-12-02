@@ -1,5 +1,5 @@
 // Servidor do CDE sem a janela do Electron (desenvolvimento, ou rodar como serviço):
-//   node server/standalone.js --dados C:\CDE --porta 4000 [--gestao http://localhost:3000]
+//   node server/standalone.js --dados C:\CDE --porta 4000 [--gestao https://smarteasyweb.vercel.app]
 // --gestao liga o servidor ao SmartEasyWEB (cofre de arquivos dos empreendimentos).
 const path = require('path');
 const { startServer } = require('./start');

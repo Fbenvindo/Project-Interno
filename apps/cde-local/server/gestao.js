@@ -35,7 +35,7 @@ function createGestao({ app, db, dataDir }) {
   /** Liga ao SmartEasyWEB do endereço: busca e guarda a chave pública. */
   async function link(url) {
     const u = String(url || '').trim().replace(/\/+$/, '');
-    if (!/^https?:\/\//i.test(u)) throw new Error('Informe o endereço do SmartEasyWEB (ex.: http://localhost:3000).');
+    if (!/^https?:\/\//i.test(u)) throw new Error('Informe o endereço do SmartEasyWEB (ex.: https://smarteasyweb.vercel.app).');
     let r;
     try {
       r = await fetch(`${u}/api/servico/chave-publica`, { signal: AbortSignal.timeout(8000) });

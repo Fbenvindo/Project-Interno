@@ -258,7 +258,7 @@ Em **Pranchas › Documentos e emissões**:
 
 Em **Pranchas › Documentos e emissões › CDE do SmartEasyWEB** (o cadastro fica no SmartEasyWEB, pela API `/api/app`; os arquivos vão direto para o servidor CDE do escritório, com vales assinados pelo SmartEasyWEB):
 
-- **Entrar:** com o usuário do SmartEasyWEB (endereço, e-mail e senha; por enquanto `http://localhost:3000`). A sessão (12 h) fica guardada neste computador. Projetos ligados ao antigo CDE local precisam ser ligados de novo ao empreendimento.
+- **Entrar:** com o usuário do SmartEasyWEB (endereço, e-mail e senha; o padrão é `https://smarteasyweb.vercel.app`). A sessão (12 h) fica guardada neste computador. Projetos ligados ao antigo CDE local precisam ser ligados de novo ao empreendimento.
 - **Ligar o projeto a um empreendimento:** a codificação (projeto, originador, volume) passa a vir do CDE. Os documentos do projeto se ligam aos do servidor pelo código.
 - **Enviar ao CDE:** os documentos marcados vão como nova versão.
   - As folhas vão em PDF (no app instalado; no navegador, em SVG).

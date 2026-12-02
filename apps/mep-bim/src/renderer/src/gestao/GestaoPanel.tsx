@@ -216,7 +216,7 @@ export function GestaoPanel({ store, modelDisciplines, sheetDefaults, onOpenShee
             <div className="form-grid">
               <label style={{ gridColumn: "1 / -1" }}>
                 Endereço
-                <input value={loginForm.url} placeholder="http://localhost:3000" onChange={(e) => setLoginForm({ ...loginForm, url: e.target.value })} />
+                <input value={loginForm.url} placeholder="https://smarteasyweb.vercel.app" onChange={(e) => setLoginForm({ ...loginForm, url: e.target.value })} />
               </label>
               <label>
                 E-mail
