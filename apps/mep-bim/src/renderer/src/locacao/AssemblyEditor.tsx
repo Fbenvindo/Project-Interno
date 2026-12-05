@@ -1,7 +1,23 @@
-// Montagem de tomadas e interruptores: embutida (caixa 4×2/4×4) ou aparente
-// (condulete simples/duplo) e os módulos do conjunto.
+// Montagem do ponto em caixa: embutida (caixa 4×2/4×4) ou aparente (condulete simples/duplo)
+// e os módulos do conjunto (tomadas, interruptores, força, telecom e TV).
 import { useState } from "react";
 import { assemblyProblem, boxLabel, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
+
+const CHIP: Record<string, (code: string) => string> = {
+  tomada: (c) => `T ${c}`,
+  interruptor: (c) => c,
+  forca: () => "Força",
+  dados: () => "Dados",
+  tv: () => "TV",
+  cego: () => "cego",
+};
+const GROUPS: [string, string[]][] = [
+  ["Tomadas", ["tomada"]],
+  ["Interruptores", ["interruptor"]],
+  ["Força", ["forca"]],
+  ["Telecom e TV", ["dados", "tv"]],
+  ["Outros", ["cego"]],
+];
 
 export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAssembly; onChange: (a: DeviceAssembly) => void; compact?: boolean }) {
   const [adding, setAdding] = useState<ModuleKind>("tomada-10a");
@@ -41,7 +57,7 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
         <div className="module-chips">
           {value.modules.map((m, i) => (
             <span key={i} className={`module-chip ${MODULES[m].kind}`} title={MODULES[m].label}>
-              {MODULES[m].kind === "interruptor" ? MODULES[m].code : MODULES[m].kind === "tomada" ? `T ${MODULES[m].code}` : "cego"}
+              {CHIP[MODULES[m].kind](MODULES[m].code)}
               {MODULES[m].slots > 1 && <span className="muted"> ×{MODULES[m].slots}</span>}
               <button className="link" onClick={() => set({ modules: value.modules.filter((_, k) => k !== i) })} title="Remover módulo">
                 ✕
@@ -53,11 +69,15 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
       <div className="assembly-row">
         <span className="assembly-label" />
         <select value={adding} onChange={(e) => setAdding(e.target.value as ModuleKind)}>
-          {MODULE_KINDS.map((m) => (
-            <option key={m} value={m}>
-              {MODULES[m].label}
-              {MODULES[m].slots > 1 ? ` (${MODULES[m].slots} módulos)` : ""}
-            </option>
+          {GROUPS.map(([label, kinds]) => (
+            <optgroup key={label} label={label}>
+              {MODULE_KINDS.filter((m) => kinds.includes(MODULES[m].kind)).map((m) => (
+                <option key={m} value={m}>
+                  {MODULES[m].label}
+                  {MODULES[m].slots > 1 ? ` (${MODULES[m].slots} módulos)` : ""}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         <button

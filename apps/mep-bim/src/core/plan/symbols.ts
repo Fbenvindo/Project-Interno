@@ -6,7 +6,7 @@
 // tracejado no piso). Demais disciplinas: símbolos simples com sigla. Confira
 // com o padrão gráfico do escritório antes de emitir pranchas.
 import type { ComponentDef } from "../library";
-import { boxLabel, MODULES, modulesText, switchCode, type DeviceAssembly } from "../devices";
+import { boxLabel, heightLevel, MODULES, modulesText, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
 import type { SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 
@@ -122,40 +122,127 @@ export const RISER_UP: SymbolPrim[] = [circle(1.1, true)];
 export const RISER_DOWN: SymbolPrim[] = [circle(1.1, false), { t: "circle", c: [0, 0], r: 0.35, fill: true }];
 export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 
+// ---- Pontos montados em caixa ------------------------------------------------------------------
+//
+// Padrão do escritório (mm de papel, base na face da parede, crescendo para o ambiente):
+// caixa 4×2 = quadrado 5×5 com um risco de 3; caixa 4×4 = retângulo 10×5 com dois riscos;
+// condulete (aparente) = a mesma caixa com uma diagonal. Os símbolos dos módulos partem da
+// ponta de cada risco, empilhados:
+// - tomada 10 A: triângulo; 20 A: triângulo dentro de um círculo;
+// - altura: vazio (baixa), risco no meio (média), metade cheia (alta) — vale também para
+//   telecom (triângulo invertido), força (quadrado com X: lados ou topo/base cheios) e TV
+//   (círculo com círculo pequeno no centro);
+// - interruptores: círculo com a letra (S simples, P paralelo, I intermediário, B bipolar,
+//   C campainha).
+export const BOX_SYMBOL = { lado: 5, haste: 3 } as const;
+
+type Glyph = { h: number; draw: (cx: number, y0: number) => SymbolPrim[] };
+const TRI = 4; // lado do triângulo das tomadas e da telecom
+const triH = (side: number) => (side * Math.sqrt(3)) / 2;
+const arc = (c: P2, r: number, a0: number, a1: number, n = 12): P2[] => Array.from({ length: n + 1 }, (_, i): P2 => {
+  const a = a0 + ((a1 - a0) * i) / n;
+  return [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)];
+});
+
+/** Triângulo (ápice para cima ou para baixo) com o preenchimento da altura. */
+function levelTriangle(cx: number, yBase: number, side: number, level: HeightLevel, down = false): SymbolPrim[] {
+  const h = triH(side);
+  const yb = down ? yBase + h : yBase; // y da base
+  const ya = down ? yBase : yBase + h; // y do ápice
+  const out: SymbolPrim[] = [{ t: "poly", pts: [[cx - side / 2, yb], [cx + side / 2, yb], [cx, ya]], closed: true }];
+  if (level === "media") out.push({ t: "line", a: [cx, yb], b: [cx, ya] });
+  if (level === "alta") out.push({ t: "poly", pts: [[cx, yb], [cx + side / 2, yb], [cx, ya]], closed: true, fill: true });
+  return out;
+}
+
+function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
+  const def = MODULES[m];
+  switch (def.kind) {
+    case "tomada":
+      if (m === "tomada-20a") {
+        const r = 2.6;
+        const side = 3.3;
+        return {
+          h: 2 * r,
+          draw: (cx, y0) => [circle(r, false, [cx, y0 + r]), ...levelTriangle(cx, y0 + r - triH(side) / 3, side, level)],
+        };
+      }
+      return { h: triH(TRI), draw: (cx, y0) => levelTriangle(cx, y0, TRI, level) };
+    case "dados":
+      return { h: triH(TRI), draw: (cx, y0) => levelTriangle(cx, y0, TRI, level, true) };
+    case "interruptor":
+      return { h: 3.6, draw: (cx, y0) => [circle(1.8, false, [cx, y0 + 1.8]), text(def.code, [cx, y0 + 1.8], 1.7)] };
+    case "forca": {
+      const a = 3.6;
+      return {
+        h: a,
+        draw: (cx, y0) => {
+          const [l, r, b, t] = [cx - a / 2, cx + a / 2, y0, y0 + a];
+          const c: P2 = [cx, y0 + a / 2];
+          const out: SymbolPrim[] = [box(a, a, c), { t: "line", a: [l, b], b: [r, t] }, { t: "line", a: [l, t], b: [r, b] }];
+          const tri = (p: P2, q: P2): SymbolPrim => ({ t: "poly", pts: [p, q, c], closed: true, fill: true });
+          if (level === "media") out.push(tri([l, b], [l, t]), tri([r, b], [r, t]));
+          if (level === "alta") out.push(tri([l, t], [r, t]), tri([l, b], [r, b]));
+          return out;
+        },
+      };
+    }
+    case "tv": {
+      const R = 2.1;
+      const ri = 0.55;
+      return {
+        h: 2 * R,
+        draw: (cx, y0) => {
+          const c: P2 = [cx, y0 + R];
+          const out: SymbolPrim[] = [circle(R, false, c), circle(ri, false, c)];
+          if (level === "media") out.push({ t: "line", a: [cx, c[1] + ri], b: [cx, c[1] + R] }, { t: "line", a: [cx, c[1] - R], b: [cx, c[1] - ri] });
+          if (level === "alta") out.push({ t: "poly", pts: [...arc(c, R, -Math.PI / 2, Math.PI / 2), ...arc(c, ri, Math.PI / 2, -Math.PI / 2, 6)], closed: true, fill: true });
+          return out;
+        },
+      };
+    }
+    default:
+      return { h: 1.4, draw: (cx, y0) => [box(2.6, 1.4, [cx, y0 + 0.7])] };
+  }
+}
+
+/** Empilha os módulos de um risco: triângulos seguidos se sobrepõem como no desenho à mão. */
+function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): { prims: SymbolPrim[]; top: number } {
+  const prims: SymbolPrim[] = [];
+  let y = y0;
+  let top = y0;
+  let prevTri = false;
+  for (const m of mods) {
+    const g = moduleGlyph(m, level);
+    const isTri = m === "tomada-10a" || m === "dados";
+    if (prevTri && isTri) y -= g.h * 0.4;
+    prims.push(...g.draw(cx, y));
+    top = y + g.h;
+    y = top + 0.3;
+    prevTri = isTri;
+  }
+  return { prims, top };
+}
+
 /**
- * Símbolo de um ponto montado em caixa: um triângulo por tomada (vazio, meio ou cheio pela
- * altura, como nas tomadas simples), "20A" acima das tomadas de 20 A, um círculo com a sigla
- * dos interruptores (S, S2, S3, S3W, S4W, S2P) e, se aparente, uma moldura em volta.
+ * Símbolo de um ponto montado em caixa (ver o padrão acima). Na 4×4 os módulos se dividem
+ * entre os dois riscos (a primeira metade no da esquerda).
  */
 export function assemblySymbol(asm: DeviceAssembly, heightMm: number): Omit<SymbolDef, "description"> & { description: string } {
-  const level = heightMm <= 600 ? "baixa" : heightMm <= 1500 ? "media" : "alta";
-  const items: { w: number; draw: (x: number) => SymbolPrim[] }[] = [];
-  for (const m of asm.modules) {
-    if (MODULES[m].kind !== "tomada") continue;
-    items.push({
-      w: S,
-      draw: (x) => [
-        ...outletTriangle(level).map((p) => (p.t === "poly" ? { ...p, pts: p.pts.map(([a, b]): P2 => [a + x, b]) } : p)),
-        ...(m === "tomada-20a" ? [text("20A", [x, S * 0.87 + 0.9], 1.0)] : []),
-      ],
-    });
+  const level = heightLevel(heightMm);
+  const { lado, haste } = BOX_SYMBOL;
+  const w = asm.box === "4x2" ? lado : 2 * lado;
+  const prims: SymbolPrim[] = [box(w, lado, [0, lado / 2])];
+  if (asm.install === "aparente") prims.push({ t: "line", a: [-w / 2, 0], b: [w / 2, lado] });
+  const mods = asm.modules.length ? asm.modules : (["cego"] as ModuleKind[]);
+  const cols = asm.box === "4x2" ? [{ x: 0, mods }] : [{ x: -lado / 2, mods: mods.slice(0, Math.ceil(mods.length / 2)) }, { x: lado / 2, mods: mods.slice(Math.ceil(mods.length / 2)) }];
+  let top = lado + haste;
+  for (const c of cols) {
+    prims.push({ t: "line", a: [c.x, lado], b: [c.x, lado + haste] });
+    const s = stack(c.mods, level, c.x, lado + haste);
+    prims.push(...s.prims);
+    top = Math.max(top, s.top);
   }
-  const code = switchCode(asm.modules);
-  if (code) {
-    const h = code.length <= 2 ? 1.3 : code.length <= 4 ? 0.95 : 0.75;
-    items.push({ w: 3.4, draw: (x) => [circle(1.7, false, [x, 1.7]), text(code, [x, 1.7], h)] });
-  }
-  if (!items.length) items.push({ w: 2.6, draw: (x) => [box(2.6, 1.6, [x, 0.8])] });
-  const gap = 0.5;
-  const total = items.reduce((s, i) => s + i.w, 0) + gap * (items.length - 1);
-  let x = -total / 2;
-  const prims: SymbolPrim[] = [];
-  for (const it of items) {
-    prims.push(...it.draw(x + it.w / 2));
-    x += it.w + gap;
-  }
-  const top = asm.modules.includes("tomada-20a") ? S * 0.87 + 1.5 : 3.4;
-  if (asm.install === "aparente") prims.push(box(total + 1.2, top + 0.6, [0, (top + 0.6) / 2]));
   return {
     footprint: false,
     prims,

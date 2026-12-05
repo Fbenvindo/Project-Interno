@@ -1,8 +1,20 @@
-// Pontos de tomada e comando montados em caixa: instalação embutida (caixa 4×2 ou 4×4)
-// ou aparente (condulete simples ou duplo), com módulos (tomadas e interruptores).
+// Pontos montados em caixa: instalação embutida (caixa 4×2 ou 4×4) ou aparente (condulete
+// simples ou duplo), com módulos: tomadas, interruptores, pontos de força, telecom e TV.
+// Telecom e TV podem dividir a mesma caixa; os módulos elétricos ficam em caixa própria.
 import type { ComponentDef } from "./library";
 
-export type ModuleKind = "tomada-10a" | "tomada-20a" | "int-simples" | "int-paralelo" | "int-intermediario" | "int-bipolar" | "cego";
+export type ModuleKind =
+  | "tomada-10a"
+  | "tomada-20a"
+  | "int-simples"
+  | "int-paralelo"
+  | "int-intermediario"
+  | "int-bipolar"
+  | "int-campainha"
+  | "forca"
+  | "dados"
+  | "tv"
+  | "cego";
 export type Install = "embutida" | "aparente";
 export type BoxSize = "4x2" | "4x4";
 
@@ -10,18 +22,25 @@ export interface ModuleDef {
   label: string;
   /** Módulos ocupados no suporte. */
   slots: number;
-  kind: "tomada" | "interruptor" | "cego";
-  /** Sigla na planta (interruptores, prática da NBR 5444). */
+  kind: "tomada" | "interruptor" | "forca" | "dados" | "tv" | "cego";
+  /** Sigla na planta: letra do interruptor (S, P, I, B, C) ou corrente da tomada. */
   code: string;
 }
+
+/** Módulos de telecom (dados e TV): não dividem caixa com os elétricos. */
+export const isTelecomModule = (m: ModuleKind) => MODULES[m].kind === "dados" || MODULES[m].kind === "tv";
 
 export const MODULES: Record<ModuleKind, ModuleDef> = {
   "tomada-10a": { label: "Tomada 2P+T 10 A", slots: 1, kind: "tomada", code: "10A" },
   "tomada-20a": { label: "Tomada 2P+T 20 A", slots: 1, kind: "tomada", code: "20A" },
   "int-simples": { label: "Interruptor simples", slots: 1, kind: "interruptor", code: "S" },
-  "int-paralelo": { label: "Interruptor paralelo (three-way)", slots: 1, kind: "interruptor", code: "S3W" },
-  "int-intermediario": { label: "Interruptor intermediário (four-way)", slots: 1, kind: "interruptor", code: "S4W" },
-  "int-bipolar": { label: "Interruptor bipolar", slots: 2, kind: "interruptor", code: "S2P" },
+  "int-paralelo": { label: "Interruptor paralelo (three-way)", slots: 1, kind: "interruptor", code: "P" },
+  "int-intermediario": { label: "Interruptor intermediário (four-way)", slots: 1, kind: "interruptor", code: "I" },
+  "int-bipolar": { label: "Interruptor bipolar", slots: 2, kind: "interruptor", code: "B" },
+  "int-campainha": { label: "Pulsador de campainha", slots: 1, kind: "interruptor", code: "C" },
+  forca: { label: "Ponto de força", slots: 1, kind: "forca", code: "F" },
+  dados: { label: "Ponto de dados/telefone RJ45", slots: 1, kind: "dados", code: "D" },
+  tv: { label: "Ponto de TV", slots: 1, kind: "tv", code: "TV" },
   cego: { label: "Módulo cego", slots: 1, kind: "cego", code: "" },
 };
 export const MODULE_KINDS = Object.keys(MODULES) as ModuleKind[];
@@ -46,6 +65,9 @@ export function assemblyProblem(a: DeviceAssembly): string | null {
   const used = slotsUsed(a.modules);
   if (!a.modules.length) return "Sem módulos.";
   if (used > capacity(a.box)) return `${used} módulos não cabem em ${a.box === "4x2" ? "4×2 / condulete simples (máx. 3)" : "4×4 / condulete duplo (máx. 6)"}.`;
+  const tel = a.modules.filter(isTelecomModule).length;
+  const elet = a.modules.filter((m) => !isTelecomModule(m) && MODULES[m].kind !== "cego").length;
+  if (tel && elet) return "Telecom/TV e módulos elétricos devem ficar em caixas separadas.";
   return null;
 }
 
@@ -71,9 +93,12 @@ const DEFAULT_MODULE: Record<string, ModuleKind> = {
   "interruptor-paralelo": "int-paralelo",
   "interruptor-intermediario": "int-intermediario",
   "interruptor-bipolar": "int-bipolar",
+  "ponto-forca": "forca",
+  "ponto-dados": "dados",
+  "ponto-tv": "tv",
 };
 
-/** Componentes da biblioteca montados em caixa (tomadas e interruptores de parede). */
+/** Componentes da biblioteca montados em caixa (tomadas, interruptores, força, telecom e TV de parede). */
 export const supportsAssembly = (def: Pick<ComponentDef, "id">) => def.id in DEFAULT_MODULE;
 
 /** Montagem inicial de um componente (null se ele não é montado em caixa). */
@@ -92,7 +117,31 @@ export function modulesText(modules: ModuleKind[]): string {
 
 export const assemblyDescription = (a: DeviceAssembly) => `${modulesText(a.modules)} — ${boxLabel(a)}`;
 
-/** Sigla dos interruptores do conjunto: S, S2, S3 (seções), S3W, S4W, S2P; combinações com "+". */
+/** Altura do ponto na simbologia: baixa (até 0,60 m), média (até 1,50 m) ou alta. */
+export type HeightLevel = "baixa" | "media" | "alta";
+export const heightLevel = (heightMm: number): HeightLevel => (heightMm <= 600 ? "baixa" : heightMm <= 1500 ? "media" : "alta");
+export const HEIGHT_PRESETS: { level: HeightLevel; label: string; mm: number }[] = [
+  { level: "baixa", label: "Baixa", mm: 300 },
+  { level: "media", label: "Média", mm: 1100 },
+  { level: "alta", label: "Alta", mm: 2000 },
+];
+
+/**
+ * Componente da biblioteca que representa a caixa (circuito, sistema, etiqueta e IFC): a
+ * tomada pela altura, se houver tomada; senão ponto de força, interruptor, dados ou TV.
+ */
+export function componentForAssembly(a: Pick<DeviceAssembly, "modules">, heightMm: number): string {
+  const has = (k: ModuleDef["kind"]) => a.modules.find((m) => MODULES[m].kind === k);
+  if (has("tomada")) return `tomada-${heightLevel(heightMm)}`;
+  if (has("forca")) return "ponto-forca";
+  const sw = has("interruptor");
+  if (sw) return sw === "int-paralelo" ? "interruptor-paralelo" : sw === "int-intermediario" ? "interruptor-intermediario" : sw === "int-bipolar" ? "interruptor-bipolar" : "interruptor-simples";
+  if (has("dados")) return "ponto-dados";
+  if (has("tv")) return "ponto-tv";
+  return `tomada-${heightLevel(heightMm)}`;
+}
+
+/** Sigla dos interruptores do conjunto: S, S2, S3 (seções), P, I, B, C; combinações com "+". */
 export function switchCode(modules: ModuleKind[]): string {
   const sw = modules.filter((m) => MODULES[m].kind === "interruptor");
   if (!sw.length) return "";
