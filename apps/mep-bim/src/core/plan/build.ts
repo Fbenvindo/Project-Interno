@@ -11,7 +11,7 @@ import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type
 import { chainSegments, cutMesh, type P2 } from "./section";
 import { visibleTopEdges } from "./projection";
 import { centroid, pointInPolygon, type Space } from "../spaces";
-import { assemblyPaperFactor, assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, scalePrims, symbolFor, TEE_MARK } from "./symbols";
+import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { pointSize } from "../points";
@@ -307,11 +307,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (R ? !inStorey(p.position[1]) : p.storey !== storey) continue;
     const def = COMPONENT_BY_ID[p.componentId];
     if (!input.disciplines.has(def.discipline)) continue;
-    const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale > 50) : symbolFor(def);
-    // Pontos em caixa: tamanho-base de 1:50, ampliado conforme a escala (ver assemblyScaleFactor).
-    const k = p.assembly ? assemblyPaperFactor(scale) : 1;
-    const symPrims = k === 1 ? sym.prims : scalePrims(sym.prims, k);
-    const labelOffset = sym.labelOffset * k;
+    // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
+    const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
+    const symPrims = sym.prims;
+    const labelOffset = sym.labelOffset;
     const size = pointSize(p, def);
     const color = PRINT_COLOR[def.discipline];
     const prefix = LAYER_PREFIX[def.discipline];

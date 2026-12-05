@@ -135,6 +135,8 @@ export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 // - interruptores: círculo com a letra (S simples, P paralelo, I intermediário, B bipolar,
 //   C campainha).
 export const BOX_SYMBOL = { lado: 5, haste: 3 } as const;
+/** Medidas reais da caixa/condulete em planta (mm). */
+export const BOX_REAL_MM = { largura4x2: 50, largura4x4: 100, profundidade: 50 } as const;
 
 type Glyph = { h: number; draw: (cx: number, y0: number) => SymbolPrim[] };
 // Tamanhos pensados para caber lado a lado nos dois riscos da 4×4 (5 mm entre eixos) sem encostar.
@@ -207,7 +209,7 @@ function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
   }
 }
 
-/** Empilha os módulos de um risco, um acima do outro, sem que um símbolo invada o outro. */
+/** Empilha os módulos de um risco: cada símbolo apoiado no de baixo, sem folga e sem invadir. */
 function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): { prims: SymbolPrim[]; top: number } {
   const prims: SymbolPrim[] = [];
   let y = y0;
@@ -216,7 +218,7 @@ function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): 
     const g = moduleGlyph(m, level);
     prims.push(...g.draw(cx, y));
     top = y + g.h;
-    y = top + 0.6;
+    y = top;
   }
   return { prims, top };
 }
@@ -259,6 +261,11 @@ export function assemblyScaleFactor(scale: number): number {
 /** Multiplicador do tamanho no papel (mm) dos símbolos de ponto em caixa na escala dada. */
 export const assemblyPaperFactor = (scale: number) => (assemblyScaleFactor(scale) * 50) / scale;
 
+const shiftPrims = (prims: SymbolPrim[], dy: number): SymbolPrim[] => {
+  const sh = (p: P2): P2 => [p[0], p[1] + dy];
+  return prims.map((s) => (s.t === "line" ? { ...s, a: sh(s.a), b: sh(s.b) } : s.t === "poly" ? { ...s, pts: s.pts.map(sh) } : s.t === "circle" ? { ...s, c: sh(s.c) } : { ...s, p: sh(s.p) }));
+};
+
 export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
   const sc = (p: P2): P2 => [p[0] * k, p[1] * k];
   return prims.map((s) =>
@@ -273,33 +280,42 @@ export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
 }
 
 /**
- * Símbolo de ponto em caixa em mm de papel (tamanho de 1:50). Com `fork` (escalas menores que 1:50),
- * a 4×4 sai da caixa com um risco único que depois se abre em dois.
+ * Símbolo de ponto em caixa, em mm de papel na escala da planta (1:`scale`).
+ * - A caixa/condulete tem a medida real (4×2: 5×5 cm; 4×4: 10×5 cm) em qualquer escala.
+ * - Riscos e símbolos dos módulos: tamanho-base de 1:50, ampliados por `assemblyScaleFactor`.
+ * - 4×2: um risco do meio da caixa. 4×4: risco único que se abre em dois.
  */
-export function assemblySymbol(asm: DeviceAssembly, heightMm: number, fork = false): Omit<SymbolDef, "description"> & { description: string } {
+export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50): Omit<SymbolDef, "description"> & { description: string } {
   const level = heightLevel(heightMm);
   const { lado, haste } = BOX_SYMBOL;
-  const w = asm.box === "4x2" ? lado : 2 * lado;
-  const prims: SymbolPrim[] = [box(w, lado, [0, lado / 2])];
-  if (asm.install === "aparente") prims.push({ t: "line", a: [-w / 2, 0], b: [w / 2, lado] });
+  const k = assemblyPaperFactor(scale);
+  // Caixa em tamanho real: mm do modelo / escala = mm de papel.
+  const bh = BOX_REAL_MM.profundidade / scale;
+  const bw = (asm.box === "4x2" ? BOX_REAL_MM.largura4x2 : BOX_REAL_MM.largura4x4) / scale;
+  const prims: SymbolPrim[] = [box(bw, bh, [0, bh / 2])];
+  if (asm.install === "aparente") prims.push({ t: "line", a: [-bw / 2, 0], b: [bw / 2, bh] });
+
+  // Riscos e módulos no tamanho-base, com origem no topo da caixa; depois ampliados e deslocados.
   const mods = asm.modules.length ? asm.modules : (["cego"] as ModuleKind[]);
   const cols = asm.box === "4x2" ? [{ x: 0, mods }] : [{ x: -lado / 2, mods: mods.slice(0, Math.ceil(mods.length / 2)) }, { x: lado / 2, mods: mods.slice(Math.ceil(mods.length / 2)) }];
-  let top = lado + haste;
-  const forked = fork && cols.length > 1;
-  if (forked) {
-    const yb = lado + haste / 2;
-    prims.push({ t: "line", a: [0, lado], b: [0, yb] }, { t: "line", a: [cols[0].x, yb], b: [cols[1].x, yb] });
+  const sym: SymbolPrim[] = [];
+  let top: number = haste;
+  if (cols.length > 1) {
+    const yb = haste / 2;
+    sym.push({ t: "line", a: [0, 0], b: [0, yb] }, { t: "line", a: [cols[0].x, yb], b: [cols[1].x, yb] });
   }
   for (const c of cols) {
-    prims.push({ t: "line", a: [c.x, forked ? lado + haste / 2 : lado], b: [c.x, lado + haste] });
-    const s = stack(c.mods, level, c.x, lado + haste);
-    prims.push(...s.prims);
-    top = Math.max(top, s.top);
+    sym.push({ t: "line", a: [c.x, cols.length > 1 ? haste / 2 : 0], b: [c.x, haste] });
+    const st = stack(c.mods, level, c.x, haste);
+    sym.push(...st.prims);
+    top = Math.max(top, st.top);
   }
+  prims.push(...shiftPrims(scalePrims(sym, k), bh));
+
   return {
     footprint: false,
     prims,
-    labelOffset: top + 1.8,
+    labelOffset: bh + (top + 1.8) * k,
     description: `${modulesText(asm.modules)} (h = ${Math.round(heightMm)} mm) — ${boxLabel(asm)}`,
   };
 }

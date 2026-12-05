@@ -89,20 +89,28 @@ describe("caixas e módulos", () => {
 describe("símbolo e legenda", () => {
   const polys = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "poly");
   const lines = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "line");
-  it("4×2: quadrado 5×5 com um risco de 3; 4×4: retângulo 10×5 com dois riscos", () => {
+  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco de 3; 4×4 bifurcada", () => {
     const a = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const caixa = polys(a)[0];
-    expect(caixa.t === "poly" && caixa.pts).toEqual([[-2.5, 0], [2.5, 0], [2.5, 5], [-2.5, 5]]);
-    expect(lines(a)).toEqual([{ t: "line", a: [0, 5], b: [0, 8] }]);
+    expect(caixa.t === "poly" && caixa.pts).toEqual([[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]);
+    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 4] }]);
     const b = assemblySymbol(A("embutida", "4x4", "tomada-10a", "tomada-10a"), 300);
     const c4 = polys(b)[0];
-    expect(c4.t === "poly" && c4.pts[1][0] - c4.pts[0][0]).toBe(10);
-    expect(lines(b).filter((l) => l.t === "line" && l.a[1] === 5 && l.b[1] === 8)).toHaveLength(2);
+    expect(c4.t === "poly" && c4.pts[1][0] - c4.pts[0][0]).toBe(2);
+    expect(lines(b)).toEqual([
+      { t: "line", a: [0, 1], b: [0, 2.5] },
+      { t: "line", a: [-2.5, 2.5], b: [2.5, 2.5] },
+      { t: "line", a: [-2.5, 2.5], b: [-2.5, 4] },
+      { t: "line", a: [2.5, 2.5], b: [2.5, 4] },
+    ]);
+    // A caixa não muda com a escala: 1:100 → 0,5 mm de papel = 5 cm reais.
+    const c100 = polys(assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300, 100))[0];
+    expect(c100.t === "poly" && c100.pts[2]).toEqual([0.25, 0.5]);
   });
   it("tomadas: triângulo a partir da ponta do risco; 20 A com círculo; altura pelo preenchimento", () => {
     const baixa = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const tri = polys(baixa)[1];
-    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(8);
+    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(4);
     expect(polys(baixa).some((p) => p.t === "poly" && p.fill)).toBe(false);
     const media = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 1100);
     expect(lines(media)).toHaveLength(2); // risco da caixa + risco no meio do triângulo
@@ -119,11 +127,11 @@ describe("símbolo e legenda", () => {
     const d = assemblySymbol(A("embutida", "4x2", "dados"), 300);
     const tri = polys(d)[1];
     // ápice embaixo, na ponta do risco
-    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 8]);
+    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 4]);
     const tv = assemblySymbol(A("embutida", "4x2", "tv"), 300);
     expect(tv.prims.filter((p) => p.t === "circle")).toHaveLength(2);
     const ap = assemblySymbol(A("aparente", "4x2", "tomada-10a"), 300);
-    expect(lines(ap)).toContainEqual({ t: "line", a: [-2.5, 0], b: [2.5, 5] });
+    expect(lines(ap)).toContainEqual({ t: "line", a: [-0.5, 0], b: [0.5, 1] });
     expect(ap.description).toContain("Condulete simples aparente");
     expect(assemblySymbol(A("embutida", "4x2", "tomada-10a", "tomada-20a", "int-paralelo"), 1100).description).toBe(
       "Tomada 2P+T 10 A + Tomada 2P+T 20 A + Interruptor paralelo (three-way) (h = 1100 mm) — Caixa 4×2 embutida",
@@ -172,13 +180,5 @@ describe("escala dos símbolos de ponto em caixa", () => {
     expect(assemblyScaleFactor(150)).toBeCloseTo(1.9 + (1.1 * 25) / 75);
     expect(assemblyPaperFactor(25)).toBe(1);
     expect(assemblyPaperFactor(100)).toBeCloseTo(0.85);
-  });
-  it("4×4 bifurca a partir de um risco único", async () => {
-    const { assemblySymbol } = await import("../src/core/plan/symbols");
-    const s = assemblySymbol({ install: "embutido", box: "4x4", modules: ["tomada-10a", "tomada-10a"] }, 300, true);
-    const lines = s.prims.filter((p) => p.t === "line");
-    expect(lines).toContainEqual({ t: "line", a: [0, 5], b: [0, 6.5] });
-    expect(lines).toContainEqual({ t: "line", a: [-2.5, 6.5], b: [2.5, 6.5] });
-    expect(lines).toContainEqual({ t: "line", a: [2.5, 6.5], b: [2.5, 8] });
   });
 });
