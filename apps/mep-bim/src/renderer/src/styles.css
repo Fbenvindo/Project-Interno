@@ -1714,6 +1714,13 @@ h3 {
 .module-chip.interruptor {
   border-color: var(--cyan-text);
 }
+.module-chip.forca {
+  border-color: #ef4444;
+}
+.module-chip.dados,
+.module-chip.tv {
+  border-color: #8b5cf6;
+}
 .pcell-wide {
   padding: 2px 8px;
   border-bottom: 1px solid var(--border);

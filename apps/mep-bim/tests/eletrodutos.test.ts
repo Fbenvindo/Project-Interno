@@ -237,3 +237,32 @@ describe("arquivo do projeto", async () => {
     expect(deserializeProject(file, cs).runs[0].install?.mode).toBe("entreforro");
   });
 });
+
+describe("arco por 3 pontos (eletroduto flexível)", () => {
+  it("quarto de círculo: passa pelos 3 pontos, fica no raio e vira 1 curva de 90°", async () => {
+    const { arcThrough } = await import("../src/core/runs");
+    const s = Math.SQRT1_2;
+    const v = arcThrough([2, 3, 0], [2 * s, 3, 2 * s], [0, 3, 2]);
+    expect(v[0]).toEqual([2, 3, 0]);
+    expect(v[v.length - 1]).toEqual([0, 3, 2]);
+    for (const p of v) {
+      expect(Math.hypot(p[0], p[2])).toBeCloseTo(2);
+      expect(p[1]).toBe(3);
+    }
+    expect(v.length - 1).toBe(12); // 90° em passos de 7,5°
+    const r = conduit(v, "eletroduto-flexivel");
+    // As cordas somam 82,5° de deflexão (a meia-corda das pontas fica fora): ~1 curva de 90°.
+    expect(longestStretch(r, []).curves).toBeCloseTo(82.5 / 90);
+    expect(runFittings([r])).toHaveLength(0); // flexível: sem conexões no arco
+  });
+  it("segue o lado do ponto do meio (arco maior que 180°)", async () => {
+    const { arcThrough } = await import("../src/core/runs");
+    const v = arcThrough([1, 0, 0], [0, 0, -1], [0, 0, 1]); // 270° passando por baixo
+    expect(v.length - 1).toBe(36);
+    expect(v.some((p) => p[0] < -0.9)).toBe(true);
+  });
+  it("pontos alinhados: segmento reto", async () => {
+    const { arcThrough } = await import("../src/core/runs");
+    expect(arcThrough([0, 0, 0], [1, 0, 0], [2, 0, 0])).toEqual([[0, 0, 0], [2, 0, 0]]);
+  });
+});

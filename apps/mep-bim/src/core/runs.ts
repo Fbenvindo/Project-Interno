@@ -547,3 +547,39 @@ export function connectedPairs(runs: Run[], points: PlacedPoint[]): (a: number, 
   }
   return (a, b) => pairs.has(key(a, b));
 }
+
+/**
+ * Arco por três pontos (início, um ponto do arco e fim) no plano horizontal do início,
+ * discretizado em vértices a cada `stepDeg` graus no máximo. Retorna do início ao fim,
+ * inclusive; pontos alinhados (ou coincidentes) dão o segmento reto.
+ * Usado no eletroduto flexível, que faz curvas livres sem conexões.
+ */
+export function arcThrough(a: Vec3, m: Vec3, b: Vec3, stepDeg = 7.5): Vec3[] {
+  const y = a[1];
+  const [ax, az, mx, mz, bx, bz] = [a[0], a[2], m[0], m[2], b[0], b[2]];
+  const d = 2 * (ax * (mz - bz) + mx * (bz - az) + bx * (az - mz));
+  const chord = Math.hypot(bx - ax, bz - az);
+  if (chord < 1e-6 || Math.abs(d) < 1e-9 * Math.max(1, chord * chord)) return [a, [b[0], y, b[2]]];
+  const s1 = ax * ax + az * az;
+  const s2 = mx * mx + mz * mz;
+  const s3 = bx * bx + bz * bz;
+  const cx = (s1 * (mz - bz) + s2 * (bz - az) + s3 * (az - mz)) / d;
+  const cz = (s1 * (bx - mx) + s2 * (ax - bx) + s3 * (mx - ax)) / d;
+  const r = Math.hypot(ax - cx, az - cz);
+  // Raio enorme frente à corda: na prática, reto.
+  if (r > 1e3 * chord) return [a, [b[0], y, b[2]]];
+  const ang = (x: number, z: number) => Math.atan2(z - cz, x - cx);
+  const t0 = ang(ax, az);
+  const norm2pi = (t: number) => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  // Sentido: o que passa pelo ponto do meio.
+  const ccw = norm2pi(ang(mx, mz) - t0) < norm2pi(ang(bx, bz) - t0);
+  const sweep = ccw ? norm2pi(ang(bx, bz) - t0) : -norm2pi(t0 - ang(bx, bz));
+  const n = Math.max(2, Math.ceil(Math.abs(sweep) / ((stepDeg * Math.PI) / 180) - 1e-9));
+  const out: Vec3[] = [a];
+  for (let i = 1; i < n; i++) {
+    const t = t0 + (sweep * i) / n;
+    out.push([cx + r * Math.cos(t), y, cz + r * Math.sin(t)]);
+  }
+  out.push([b[0], y, b[2]]);
+  return out;
+}

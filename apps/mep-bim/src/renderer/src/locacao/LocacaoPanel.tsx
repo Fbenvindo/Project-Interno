@@ -17,10 +17,12 @@ import {
   type SurfaceHit,
 } from "../../../core/placement";
 import { floorLevelAt, makeCeilingResolver } from "./ceiling";
-import { assemblySize, defaultAssembly, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
+import { assemblySize, componentForAssembly, defaultAssembly, HEIGHT_PRESETS, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "./AssemblyEditor";
 import {
+  carryParams,
   defaultParams,
+  IDENT_PARAM,
   heightLabel,
   newGuid,
   newPointId,
@@ -57,6 +59,12 @@ type Mode = "ponto" | "area" | "ambiente";
 type AreaBy = "quantidade" | "espacamento";
 
 const SNAP_OPTIONS = [0, 10, 50, 100, 250];
+/** Grupos da biblioteca com o item "Ponto em caixa". */
+const CAIXA_TELECOM_GROUP = "Telecom e segurança";
+const CAIXA_LABEL: Record<string, string> = {
+  "Tomadas e comandos": "Ponto em caixa (tomadas, interruptores, força)",
+  [CAIXA_TELECOM_GROUP]: "Ponto em caixa (dados e TV)",
+};
 const MAX_AREA_POINTS = 400;
 const FLOOR_TYPES = new Set(["IFCSLAB", "IFCCOVERING", "IFCROOF", "IFCRAMP", "IFCSTAIRFLIGHT"]);
 
@@ -82,6 +90,8 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   const [moveId, setMoveId] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  /** "Ponto em caixa" escolhido na biblioteca (grupo): o componente segue os módulos e a altura. */
+  const [caixa, setCaixa] = useState<string | null>(null);
 
   const def = componentId ? COMPONENT_BY_ID[componentId] : null;
   const points = store.points;
@@ -89,6 +99,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   const selectedPoints = useMemo(() => points.filter((p) => selection.includes(p.id)), [points, selection]);
 
   const selectComponent = (id: string | null) => {
+    setCaixa(null);
     setComponentId(id);
     setCorner(null);
     setMoveId(null);
@@ -101,9 +112,43 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     setMode("ponto");
   };
 
+  /** Ponto em caixa: um só item na biblioteca; tomadas, interruptores, força, telecom e TV são módulos. */
+  const selectCaixa = (group: string | null, start?: { asm: DeviceAssembly; height: number }) => {
+    if (!group) return selectComponent(null);
+    const telecom = group === CAIXA_TELECOM_GROUP;
+    const asm: DeviceAssembly = start?.asm ?? { install: "embutida", box: "4x2", modules: [telecom ? "dados" : "tomada-10a"] };
+    const h = start?.height ?? 300;
+    const d = COMPONENT_BY_ID[componentForAssembly(asm, h)];
+    setCorner(null);
+    setMoveId(null);
+    setCaixa(group);
+    setComponentId(d.id);
+    setHeight(h);
+    setSystem(d.system);
+    setParams(defaultParams(d));
+    setAssembly(asm);
+    setMode("ponto");
+  };
+
+  // Ponto em caixa: o componente (circuito, sistema, etiqueta) acompanha os módulos e a altura.
+  useEffect(() => {
+    if (!caixa || !assembly) return;
+    const id = componentForAssembly(assembly, height);
+    if (id === componentId || !COMPONENT_BY_ID[id]) return;
+    const d = COMPONENT_BY_ID[id];
+    setComponentId(id);
+    setSystem(d.system);
+    setParams((prev) => carryParams(prev, d));
+  }, [caixa, assembly, height, componentId]);
+
   // Ferramenta escolhida na faixa superior: seleciona o componente e já ativa a locação.
   useEffect(() => {
-    if (preset) selectComponent(preset.componentId);
+    if (!preset) return;
+    // Tomadas, interruptores, força, dados e TV entram como ponto em caixa, já com o módulo.
+    const d = COMPONENT_BY_ID[preset.componentId];
+    const asm = d ? defaultAssembly(d) : null;
+    if (d && asm && d.group in CAIXA_LABEL) selectCaixa(d.group, { asm, height: d.defaultHeight });
+    else selectComponent(preset.componentId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset?.n]);
 
@@ -177,7 +222,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         ...(L.assembly && supportsAssembly(d) ? { assembly: { ...L.assembly, modules: [...L.assembly.modules] } } : {}),
         storey: storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels),
         system: L.system.trim(),
-        params: { ...L.params, ...(room ? { Ambiente: spaceLabel(room) } : {}) },
+        params: { ...withoutEmptyIdent(L.params), ...(room ? { Ambiente: spaceLabel(room) } : {}) },
       };
       all.push(p);
       out.push(p);
@@ -297,7 +342,10 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
       if (e.key === "Escape") {
         if (live.current.corner) setCorner(null);
         else if (live.current.movingPoint) setMoveId(null);
-        else setComponentId(null);
+        else {
+          setComponentId(null);
+          setCaixa(null);
+        }
         return;
       }
       if (mod && e.key.toLowerCase() === "s") {
@@ -324,8 +372,11 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   // Um item por função: entre elementos equivalentes (ex.: marcas), o escolhido para o projeto.
   const palette = paletteItems(COMPONENTS, store.choices).filter(
     ({ def: c, alternatives }) =>
-      (!groups || groups.includes(c.group)) && (!q || [c, ...alternatives].some((x) => `${x.label} ${x.group} ${x.brand ?? ""}`.toLowerCase().includes(q))),
+      !supportsAssembly(c) &&
+      (!groups || groups.includes(c.group)) &&
+      (!q || [c, ...alternatives].some((x) => `${x.label} ${x.group} ${x.brand ?? ""}`.toLowerCase().includes(q))),
   );
+  const caixaVisible = (g: string) => g in CAIXA_LABEL && (!groups || groups.includes(g)) && (!q || `${CAIXA_LABEL[g]} ${g} caixa tomada interruptor força dados tv`.toLowerCase().includes(q));
 
   return (
     <div className="panel-body locacao">
@@ -363,11 +414,24 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         <input className="search" type="search" placeholder="Buscar componente…" value={search} onChange={(e) => setSearch(e.target.value)} />
         {COMPONENT_GROUPS.map((g) => {
           const items = palette.filter((i) => i.def.group === g);
-          if (!items.length) return null;
+          if (!items.length && !caixaVisible(g)) return null;
           return (
             <div key={g} className="lib-group">
               <div className="lib-group-title">{g}</div>
               <div className="lib-grid">
+                {caixaVisible(g) && (
+                  <div className="lib-item-wrap">
+                    <button
+                      className={`lib-item ${caixa === g ? "on" : ""}`}
+                      onClick={() => selectCaixa(caixa === g ? null : g)}
+                      title="Caixa 4×2 ou 4×4 (ou condulete) com os módulos: escolha abaixo"
+                    >
+                      <span className="swatch" style={{ background: DISCIPLINE_BY_ID[g === CAIXA_TELECOM_GROUP ? "telecom" : "eletrica"].color }} />
+                      <span className="grow">{CAIXA_LABEL[g]}</span>
+                      <span className="muted small">4×2 · 4×4</span>
+                    </button>
+                  </div>
+                )}
                 {items.map(({ def: c, alternatives }) => (
                   <div key={c.id} className="lib-item-wrap">
                     <button className={`lib-item ${componentId === c.id ? "on" : ""}`} onClick={() => selectComponent(componentId === c.id ? null : c.id)} title={`${c.label} · ${MOUNTING_LABEL[c.mounting]}${c.brand ? ` · ${c.brand}` : ""}`}>
@@ -417,6 +481,18 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
             <div className="assembly-config">
               <div className="field-label">Montagem</div>
               <AssemblyEditor value={assembly} onChange={setAssembly} />
+              {caixa && (
+                <div className="assembly-row">
+                  <span className="assembly-label">Altura</span>
+                  <div className="segmented">
+                    {HEIGHT_PRESETS.map((h) => (
+                      <button key={h.level} className={height === h.mm ? "on" : ""} onClick={() => setHeight(h.mm)} title={`${h.mm} mm (pode ajustar abaixo)`}>
+                        {h.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {def.mounting === "teto" && (
@@ -493,10 +569,15 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 <input
                   type={typeof p.default === "number" ? "number" : "text"}
                   value={params[p.name] ?? ""}
+                  placeholder={p.name === "Circuito" ? "ex.: C3" : undefined}
                   onChange={(e) => setParams({ ...params, [p.name]: typeof p.default === "number" ? Number(e.target.value) : e.target.value })}
                 />
               </label>
             ))}
+            <label className="span-2" title="Texto livre desenhado na planta junto ao ponto (altura de 1,8 mm no papel)">
+              Identificação (opcional)
+              <input value={params[IDENT_PARAM] ?? ""} placeholder="ex.: Geladeira, TV sala" onChange={(e) => setParams({ ...params, [IDENT_PARAM]: e.target.value })} />
+            </label>
           </div>
           <datalist id="systems-list">
             {systems.map((s) => (
@@ -674,6 +755,14 @@ function PointEditor({
             />
           </label>
         )}
+        <label title="Texto livre desenhado na planta junto ao ponto (altura de 1,8 mm no papel)">
+          Identificação (opcional)
+          <input
+            value={points.every((p) => (p.params[IDENT_PARAM] ?? "") === (points[0].params[IDENT_PARAM] ?? "")) ? String(points[0].params[IDENT_PARAM] ?? "") : ""}
+            placeholder={points.length > 1 && !points.every((p) => (p.params[IDENT_PARAM] ?? "") === (points[0].params[IDENT_PARAM] ?? "")) ? "(vários)" : "ex.: Geladeira"}
+            onChange={(e) => store.update(ids, (p) => ({ params: withoutEmptyIdent({ ...p.params, [IDENT_PARAM]: e.target.value }) }), "identificacao")}
+          />
+        </label>
         {single && d && (
           <label>
             {heightLabel(d)} (mm)
@@ -736,4 +825,11 @@ function PointEditor({
       </div>
     </section>
   );
+}
+
+/** Identificação vazia não fica gravada no ponto (nem vai para o IFC). */
+function withoutEmptyIdent(params: Record<string, string | number>): Record<string, string | number> {
+  if (String(params[IDENT_PARAM] ?? "").trim()) return params;
+  const { [IDENT_PARAM]: _omit, ...rest } = params;
+  return rest;
 }

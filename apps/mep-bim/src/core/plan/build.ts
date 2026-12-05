@@ -14,7 +14,7 @@ import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
-import { pointSize } from "../points";
+import { IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
@@ -88,6 +88,34 @@ const oct = (r: number): SymbolPrim => ({
   pts: Array.from({ length: 8 }, (_, i): P2 => [r * Math.cos(((i + 0.5) * Math.PI) / 4), r * Math.sin(((i + 0.5) * Math.PI) / 4)]),
   closed: true,
 });
+/**
+ * Distância (unidades do símbolo) do centro até a linha externa do símbolo na direção `u`
+ * (unitária): maior saída do raio pelos círculos e polígonos fechados; 0 se não houver contorno.
+ */
+export function outlineExit(prims: SymbolPrim[], u: P2): number {
+  let best = 0;
+  for (const s of prims) {
+    if (s.t === "circle") {
+      // |t·u − c| = r  →  t² − 2t(u·c) + |c|² − r² = 0
+      const uc = u[0] * s.c[0] + u[1] * s.c[1];
+      const disc = uc * uc - (s.c[0] ** 2 + s.c[1] ** 2 - s.r * s.r);
+      if (disc >= 0) best = Math.max(best, uc + Math.sqrt(disc));
+    } else if (s.t === "poly" && s.closed) {
+      for (let i = 0; i < s.pts.length; i++) {
+        const p = s.pts[i];
+        const q = s.pts[(i + 1) % s.pts.length];
+        const e: P2 = [q[0] - p[0], q[1] - p[1]];
+        const den = u[0] * e[1] - u[1] * e[0];
+        if (Math.abs(den) < 1e-12) continue;
+        const t = (p[0] * e[1] - p[1] * e[0]) / den;
+        const v = (p[0] * u[1] - p[1] * u[0]) / den;
+        if (t > 0 && v >= -1e-9 && v <= 1 + 1e-9) best = Math.max(best, t);
+      }
+    }
+  }
+  return best;
+}
+
 export const BOX_SYMBOL: Record<BoxKind, SymbolPrim[]> = {
   "octogonal-pvc": [oct(1.8)],
   "pvc-embutir": [sq(1.8), { t: "line", a: [-1.8, -1.8], b: [1.8, 1.8] }],
@@ -301,13 +329,22 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
   };
 
+  /**
+   * Contornos onde os eletrodutos param na planta (caixas e pontos de teto/piso): o trecho que
+   * chega ao centro é cortado na linha externa do símbolo, sem invadi-lo.
+   */
+  const stops: { c: P2; prims: SymbolPrim[]; r: P2; f: P2; k: number }[] = [];
+
   for (const p of input.points) {
     // Com faixa: os pontos pela altura (inclusive os do pavimento de baixo, junto à laje);
     // sem faixa: os do pavimento.
     if (R ? !inStorey(p.position[1]) : p.storey !== storey) continue;
     const def = COMPONENT_BY_ID[p.componentId];
     if (!input.disciplines.has(def.discipline)) continue;
-    const sym = p.assembly ? assemblySymbol(p.assembly, p.height) : symbolFor(def);
+    // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
+    const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
+    const symPrims = sym.prims;
+    const labelOffset = sym.labelOffset;
     const size = pointSize(p, def);
     const color = PRINT_COLOR[def.discipline];
     const prefix = LAYER_PREFIX[def.discipline];
@@ -336,7 +373,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         }
       }
     }
-    if (!own) pushSymbol(sym.prims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
+    if (!own && !wall) {
+      if (sym.footprint) {
+        const [w, d] = [def.size[0] / 2000, def.size[1] / 2000];
+        const outline: SymbolPrim = def.shape === "cilindro" ? { t: "circle", c: [0, 0], r: w } : { t: "poly", pts: [[-w, -d], [w, -d], [w, d], [-w, d]], closed: true };
+        stops.push({ c: center, prims: [outline], r, f, k: 1 });
+      } else stops.push({ c: center, prims: symPrims, r, f, k: m });
+    }
+    if (!own) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
 
     const parts: string[] = [];
     if (labels.tags) parts.push(p.tag);
@@ -344,12 +388,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (labels.power && pot !== undefined && pot !== "") parts.push(`${pot}${def.params.find((x) => x.name === "Potência")?.unit ?? ""}`);
     const circ = p.params["Circuito"];
     if (labels.circuits && circ) parts.push(String(circ));
-    if (parts.length) {
+    // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
+    const ident = String(p.params[IDENT_PARAM] ?? "").trim();
+    if (parts.length || ident) {
       const [w, d] = [def.size[0] / 1000, def.size[1] / 1000];
       let at: P2;
       if (wall) {
         // Além do símbolo e, se houver contorno real, além da profundidade da peça.
-        const dist = Math.max(sym.labelOffset * m, sym.footprint ? d + 2 * m : 0);
+        const dist = Math.max(labelOffset * m, sym.footprint ? d + 2 * m : 0);
         at = [origin[0] + f[0] * dist, origin[1] + f[1] * dist];
       } else {
         // No canto superior direito do contorno real (ou do símbolo), fora do eixo
@@ -360,8 +406,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       }
       // Parede "vertical" na planta: texto alinhado a partir do símbolo; "horizontal": centrado acima/abaixo.
       const anchor = !wall ? "start" : Math.abs(f[0]) > Math.abs(f[1]) ? (f[0] > 0 ? "start" : "end") : "middle";
-      if (wall && anchor !== "middle") at = [origin[0] + f[0] * (sym.footprint ? Math.max(d + 1.5 * m, 1.5 * m) : (sym.labelOffset - 1) * m), at[1]];
-      prims.push({ t: "text", p: at, text: parts.join(" · "), height: textH, anchor, layer: `${prefix}-TEXTOS`, color, id: p.id });
+      if (wall && anchor !== "middle") at = [origin[0] + f[0] * (sym.footprint ? Math.max(d + 1.5 * m, 1.5 * m) : (labelOffset - 1) * m), at[1]];
+      // Linhas de texto empilhadas: para fora da parede quando centradas; para baixo nas demais.
+      const step = 1.5 * textH;
+      const lineDir: P2 = wall && anchor === "middle" ? f : [0, -1];
+      const lines = [...(parts.length ? [parts.join(" · ")] : []), ...(ident ? [ident] : [])];
+      lines.forEach((text, i) => {
+        const q: P2 = [at[0] + lineDir[0] * step * i, at[1] + lineDir[1] * step * i];
+        prims.push({ t: "text", p: q, text, height: textH, anchor, layer: `${prefix}-TEXTOS`, color, id: p.id });
+      });
     }
 
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : def.id;
@@ -378,6 +431,34 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // Pontos do pavimento: um trecho vertical que chega a um deles não leva marca de subida/descida.
   const devicePositions = input.points.filter((p) => p.storey === storey).map((p) => p.position);
   const atDevice = (v: Vec3) => devicePositions.some((q) => Math.hypot(q[0] - v[0], q[1] - v[1], q[2] - v[2]) < 0.05);
+  // Caixas de passagem também param os trechos (mesmo critério de pavimento do desenho delas, abaixo).
+  const boxFrame = (b: PullBox) => {
+    const horiz = Math.hypot(b.dir[0], b.dir[2]) > 0.3;
+    const r = horiz ? planDir([b.dir[0], 0, b.dir[2]]) : ([1, 0] as P2);
+    const f: P2 = [-r[1], r[0]];
+    return { r, f };
+  };
+  if (input.disciplines.has("eletrica")) {
+    for (const b of input.boxes ?? []) {
+      if (!inStorey(R ? b.position[1] : storeyProbeY(b, b.position[1]))) continue;
+      stops.push({ c: plan(b.position), prims: BOX_SYMBOL[b.spec.kind], ...boxFrame(b), k: m });
+    }
+  }
+  /** Ponta do trecho em `a` recuada até o contorno do símbolo que estiver ali (em direção a `b`). */
+  const trimAt = (a: P2, b: P2): P2 => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-6) return a;
+    const u: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    let cut = 0;
+    for (const st of stops) {
+      if (Math.hypot(st.c[0] - a[0], st.c[1] - a[1]) > 0.01) continue;
+      // Direção no referencial do símbolo (r, f ortonormais).
+      const ul: P2 = [u[0] * st.r[0] + u[1] * st.r[1], u[0] * st.f[0] + u[1] * st.f[1]];
+      cut = Math.max(cut, outlineExit(st.prims, ul) * st.k);
+    }
+    return cut > 0 ? [a[0] + u[0] * Math.min(cut, len), a[1] + u[1] * Math.min(cut, len)] : a;
+  };
+
   for (const run of input.runs) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
@@ -390,11 +471,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     segs.forEach((s, i) => {
       const lowY = Math.min(s.start[1], s.end[1]);
       if (R ? !inMepRange(lowY, Math.max(s.start[1], s.end[1])) : !inStorey(storeyProbeY(run, lowY))) return;
-      const a = plan(s.start);
-      const b = plan(s.end);
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const a0 = plan(s.start);
+      const b0 = plan(s.end);
+      const len0 = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
       const id = segmentElementId(run.id, i);
-      if (len < 0.001) {
+      const a = len0 < 0.001 ? a0 : trimAt(a0, b0);
+      const b = len0 < 0.001 ? b0 : trimAt(b0, a0);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len0 >= 0.001 && (len < 1e-4 || (b[0] - a[0]) * (b0[0] - a0[0]) + (b[1] - a[1]) * (b0[1] - a0[1]) <= 0)) return; // todo dentro do símbolo
+      if (len0 < 0.001) {
         // Trecho vertical: marca de subida/descida em relação ao trecho horizontal vizinho.
         const neighbor = [segs[i - 1], segs[i + 1]].find((n) => n && Math.hypot(n.end[0] - n.start[0], n.end[2] - n.start[2]) > 0.001);
         const shared = neighbor ? (neighbor === segs[i - 1] ? s.start : s.end) : s.start;
@@ -460,9 +545,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     for (const b of input.boxes ?? []) {
       if (!inStorey(R ? b.position[1] : storeyProbeY(b, b.position[1]))) continue;
       const color = PRINT_COLOR.eletrica;
-      const horiz = Math.hypot(b.dir[0], b.dir[2]) > 0.3;
-      const r = horiz ? planDir([b.dir[0], 0, b.dir[2]]) : ([1, 0] as P2);
-      const f: P2 = [-r[1], r[0]];
+      const { r, f } = boxFrame(b);
       const at = plan(b.position);
       const id = -(900_000 + b.index);
       pushSymbol(BOX_SYMBOL[b.spec.kind], at, r, f, "ELE-CAIXAS", color, id);

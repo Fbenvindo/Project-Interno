@@ -5,7 +5,8 @@ import { IfcAPI } from "web-ifc";
 import { DISCIPLINES } from "../src/core/disciplines";
 import { COMPONENT_BY_ID } from "../src/core/library";
 import { obbMesh } from "../src/core/obb";
-import { buildPlan, type PlanInput } from "../src/core/plan/build";
+import { BOX_SYMBOL, buildPlan, outlineExit, type PlanInput } from "../src/core/plan/build";
+import { pullBoxes } from "../src/core/conduits";
 import type { Prim } from "../src/core/plan/drawing";
 import { exportDxf } from "../src/core/plan/dxf";
 import { chainSegments, cutMesh, polygonArea, type P2 } from "../src/core/plan/section";
@@ -128,6 +129,13 @@ describe("planta do pavimento", () => {
     expect(texts).toContain("L1 · 40W · C1");
     expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["tomada-alta", "lum-embutir-6060"]));
     expect(d.legend.find((l) => l.key === "tomada-alta")!.label).toBe("Tomada alta 2P+T (h = 2000 mm)");
+    // Identificação opcional: linha própria, 1,8 mm de papel, abaixo da etiqueta
+    const t2 = point("tomada-alta", [6.925, 4, 1], [-1, 0, 0], "T2", { Circuito: "C4", Potência: 600, Identificação: "Geladeira" });
+    const d2 = buildPlan(input({ points: [t2] }));
+    const tx = byLayer(d2.prims, "ELE-TEXTOS").filter((p) => p.t === "text") as Extract<Prim, { t: "text" }>[];
+    expect(tx.map((t) => t.text)).toEqual(["T2 · 600VA · C4", "Geladeira"]);
+    expect(tx[1].height).toBeCloseTo(1.8 * 0.05);
+    expect(Math.hypot(tx[1].p[0] - tx[0].p[0], tx[1].p[1] - tx[0].p[1])).toBeCloseTo(1.5 * 1.8 * 0.05);
     // Outro pavimento não mostra os pontos do térreo
     expect(byLayer(buildPlan(input({ storey: "1º Pavimento", points: [t1] })).prims, "ELE-PONTOS")).toHaveLength(0);
   });
@@ -150,6 +158,31 @@ describe("planta do pavimento", () => {
     expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto", "eletroduto-pvc-piso", "eletrocalha-teto", "riser-down"]));
     const texts = byLayer(d.prims, "ELE-TEXTOS").map((p) => (p.t === "text" ? p.text : ""));
     expect(texts).toContain("ELD-1 Ø25 C2");
+  });
+
+  it("eletroduto para na linha externa da caixa de passagem e do ponto de teto, sem invadir o símbolo", () => {
+    const r1 = run("eletroduto-pvc", [[1, 2, 2.8], [5, 2, 2.8]], "ELD-1");
+    r1.install = { mode: "laje" } as Run["install"];
+    const boxes = pullBoxes([r1], []);
+    expect(boxes.length).toBe(2);
+    const d = buildPlan(input({ runs: [r1], boxes }));
+    const line = byLayer(d.prims, "ELE-TRECHOS").find((p) => p.t === "line") as Extract<Prim, { t: "line" }>;
+    const cut = outlineExit(BOX_SYMBOL[boxes[0].spec.kind], [1, 0]) * 0.05; // mm de papel × 1:50
+    expect(cut).toBeGreaterThan(0.05);
+    expect(Math.min(line.a[0], line.b[0])).toBeCloseTo(1 + cut, 4);
+    expect(Math.max(line.a[0], line.b[0])).toBeCloseTo(5 - cut, 4);
+
+    // Caixa de passagem locada no teto (quadrado com X): o trecho para no lado do quadrado.
+    const cp = point("caixa-passagem-teto", [3, 6, 3], [0, 0, -1], "CP-9");
+    const c = model.coordinates.worldToIfc(cp.position);
+    const r2 = run("eletroduto-pvc", [[1, c[1], 2.8], [c[0], c[1], 2.8]], "ELD-2"); // na laje, logo acima da caixa
+    const d2 = buildPlan(input({ runs: [r2], points: [cp] }));
+    const l2 = byLayer(d2.prims, "ELE-TRECHOS").find((p) => p.t === "line") as Extract<Prim, { t: "line" }>;
+    const sq = byLayer(d2.prims, "ELE-PONTOS").find((p) => p.t === "poly") as Extract<Prim, { t: "poly" }>;
+    const xs = sq.pts.map((q) => q[0]);
+    const end = l2.a[0] > l2.b[0] ? l2.a : l2.b;
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(2.6 * 0.05, 6);
+    expect(end[0]).toBeCloseTo(Math.min(...xs), 6);
   });
 
   it("nome e área dos ambientes no centro", () => {

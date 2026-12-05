@@ -38,12 +38,29 @@ interface Group {
   value: string;
 }
 
-/** Texto do arquivo: UTF-8 (R2007+) ou Windows-1252 (versões antigas). */
+/**
+ * Texto do arquivo: UTF-8 (R2007+) ou Windows-1252 (versões antigas). Arquivos convertidos às vezes
+ * misturam os dois; aí cada linha é lida no formato que funciona para ela.
+ */
 export function decodeDxf(bytes: Uint8Array): string {
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return utf8.decode(bytes);
   } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
+    const ansi = new TextDecoder("windows-1252");
+    const out: string[] = [];
+    let start = 0;
+    for (let i = 0; i <= bytes.length; i++) {
+      if (i < bytes.length && bytes[i] !== 10) continue;
+      const line = bytes.subarray(start, i);
+      try {
+        out.push(utf8.decode(line));
+      } catch {
+        out.push(ansi.decode(line));
+      }
+      start = i + 1;
+    }
+    return out.join("\n");
   }
 }
 

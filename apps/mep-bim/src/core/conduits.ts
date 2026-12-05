@@ -322,8 +322,11 @@ function deflection(v: Vec3[], i: number): number {
   return (Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI;
 }
 
-/** Curvas equivalentes a 90° de uma mudança de direção (45° = 0,5). */
-export const curveEquivalent = (deg: number) => (deg < 5 ? 0 : Math.round((deg / 90) * 4) / 4);
+/**
+ * Curvas equivalentes a 90° de uma mudança de direção (45° = 0,5). Proporcional ao ângulo, para
+ * que um arco do flexível (vários vértices de poucos graus) some como a curva inteira: 90° = 1.
+ */
+export const curveEquivalent = (deg: number) => (deg < 1 ? 0 : deg / 90);
 
 export interface BoxSite {
   position: Vec3;
