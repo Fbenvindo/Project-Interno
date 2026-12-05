@@ -136,7 +136,7 @@ export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 //   C campainha).
 export const BOX_SYMBOL = { lado: 5, haste: 3 } as const;
 /** Altura da letra do interruptor em 1:50 (mm de papel): referência para os demais símbolos. */
-export const SWITCH_TEXT_MM = 1.5;
+export const SWITCH_TEXT_MM = 1.25;
 /** Fator dos riscos e símbolos: tamanhos de desenho acima × este fator (em 1:50), proporcional à letra. */
 export const SYMBOL_SIZE = SWITCH_TEXT_MM / 2.1;
 /** Medidas reais da caixa/condulete em planta (mm). */

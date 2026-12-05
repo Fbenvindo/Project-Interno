@@ -122,7 +122,7 @@ describe("símbolo e legenda", () => {
   it("interruptores com a letra, força com X, telecom invertida, TV com círculo no centro, condulete com diagonal", () => {
     const sw = assemblySymbol(A("embutida", "4x4", "int-simples", "int-paralelo", "int-intermediario", "int-bipolar", "int-campainha"), 1100);
     expect(sw.prims.filter((p) => p.t === "text").map((p) => p.t === "text" && p.text)).toEqual(["S", "P", "I", "B", "C"]);
-    expect(sw.prims.find((p) => p.t === "text")).toMatchObject({ height: expect.closeTo(1.5) }); // letra de 1,5 mm em 1:50
+    expect(sw.prims.find((p) => p.t === "text")).toMatchObject({ height: expect.closeTo(1.25) }); // letra de 1,25 mm em 1:50
     const f = assemblySymbol(A("embutida", "4x2", "forca"), 1100);
     expect(polys(f).filter((p) => p.t === "poly" && p.fill)).toHaveLength(2);
     const d = assemblySymbol(A("embutida", "4x2", "dados"), 300);
