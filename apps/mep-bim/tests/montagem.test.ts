@@ -176,10 +176,10 @@ describe("escala dos símbolos de ponto em caixa", () => {
   it("segue a tabela de ampliação e interpola", async () => {
     const { assemblyScaleFactor, assemblyPaperFactor } = await import("../src/core/plan/symbols");
     expect(assemblyScaleFactor(50)).toBe(1);
-    expect(assemblyScaleFactor(100)).toBeCloseTo(1.7);
-    expect(assemblyScaleFactor(500)).toBeCloseTo(6);
-    expect(assemblyScaleFactor(150)).toBeCloseTo(1.9 + (1.1 * 25) / 75);
+    expect(assemblyScaleFactor(100)).toBeCloseTo(2);
+    expect(assemblyScaleFactor(500)).toBeCloseTo(8);
+    expect(assemblyScaleFactor(150)).toBeCloseTo(2.25 + (0.75 * 25) / 75);
     expect(assemblyPaperFactor(25)).toBe(1);
-    expect(assemblyPaperFactor(100)).toBeCloseTo(0.85);
+    expect(assemblyPaperFactor(100)).toBeCloseTo(1);
   });
 });

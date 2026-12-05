@@ -238,12 +238,12 @@ function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): 
  */
 const ASSEMBLY_SCALE_FACTORS: [number, number][] = [
   [50, 1],
-  [75, 1.3],
-  [100, 1.7],
-  [125, 1.9],
+  [75, 1.5],
+  [100, 2],
+  [125, 2.25],
   [200, 3],
-  [250, 3.5],
-  [500, 6],
+  [250, 4],
+  [500, 8],
 ];
 
 export function assemblyScaleFactor(scale: number): number {
