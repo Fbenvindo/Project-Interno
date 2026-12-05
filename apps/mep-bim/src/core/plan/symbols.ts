@@ -135,6 +135,8 @@ export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 // - interruptores: círculo com a letra (S simples, P paralelo, I intermediário, B bipolar,
 //   C campainha).
 export const BOX_SYMBOL = { lado: 5, haste: 3 } as const;
+/** Redução dos riscos e símbolos (tamanhos de desenho acima × este fator, em 1:50). */
+export const SYMBOL_SIZE = 0.5;
 /** Medidas reais da caixa/condulete em planta (mm). */
 export const BOX_REAL_MM = { largura4x2: 50, largura4x4: 100, profundidade: 50 } as const;
 
@@ -288,7 +290,7 @@ export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
 export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50): Omit<SymbolDef, "description"> & { description: string } {
   const level = heightLevel(heightMm);
   const { lado, haste } = BOX_SYMBOL;
-  const k = assemblyPaperFactor(scale);
+  const k = SYMBOL_SIZE * assemblyPaperFactor(scale);
   // Caixa em tamanho real: mm do modelo / escala = mm de papel.
   const bh = BOX_REAL_MM.profundidade / scale;
   const bw = (asm.box === "4x2" ? BOX_REAL_MM.largura4x2 : BOX_REAL_MM.largura4x4) / scale;

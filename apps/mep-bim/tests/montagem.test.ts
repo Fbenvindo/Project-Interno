@@ -89,19 +89,19 @@ describe("caixas e módulos", () => {
 describe("símbolo e legenda", () => {
   const polys = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "poly");
   const lines = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "line");
-  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco de 3; 4×4 bifurcada", () => {
+  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco de 1,5 mm; 4×4 bifurcada", () => {
     const a = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const caixa = polys(a)[0];
     expect(caixa.t === "poly" && caixa.pts).toEqual([[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]);
-    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 4] }]);
+    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 2.5] }]);
     const b = assemblySymbol(A("embutida", "4x4", "tomada-10a", "tomada-10a"), 300);
     const c4 = polys(b)[0];
     expect(c4.t === "poly" && c4.pts[1][0] - c4.pts[0][0]).toBe(2);
     expect(lines(b)).toEqual([
-      { t: "line", a: [0, 1], b: [0, 2.5] },
-      { t: "line", a: [-2.5, 2.5], b: [2.5, 2.5] },
-      { t: "line", a: [-2.5, 2.5], b: [-2.5, 4] },
-      { t: "line", a: [2.5, 2.5], b: [2.5, 4] },
+      { t: "line", a: [0, 1], b: [0, 1.75] },
+      { t: "line", a: [-1.25, 1.75], b: [1.25, 1.75] },
+      { t: "line", a: [-1.25, 1.75], b: [-1.25, 2.5] },
+      { t: "line", a: [1.25, 1.75], b: [1.25, 2.5] },
     ]);
     // A caixa não muda com a escala: 1:100 → 0,5 mm de papel = 5 cm reais.
     const c100 = polys(assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300, 100))[0];
@@ -110,7 +110,7 @@ describe("símbolo e legenda", () => {
   it("tomadas: triângulo a partir da ponta do risco; 20 A com círculo; altura pelo preenchimento", () => {
     const baixa = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const tri = polys(baixa)[1];
-    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(4);
+    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(2.5);
     expect(polys(baixa).some((p) => p.t === "poly" && p.fill)).toBe(false);
     const media = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 1100);
     expect(lines(media)).toHaveLength(2); // risco da caixa + risco no meio do triângulo
@@ -127,7 +127,7 @@ describe("símbolo e legenda", () => {
     const d = assemblySymbol(A("embutida", "4x2", "dados"), 300);
     const tri = polys(d)[1];
     // ápice embaixo, na ponta do risco
-    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 4]);
+    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 2.5]);
     const tv = assemblySymbol(A("embutida", "4x2", "tv"), 300);
     expect(tv.prims.filter((p) => p.t === "circle")).toHaveLength(2);
     const ap = assemblySymbol(A("aparente", "4x2", "tomada-10a"), 300);
