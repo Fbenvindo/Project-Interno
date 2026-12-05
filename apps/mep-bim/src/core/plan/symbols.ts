@@ -137,7 +137,8 @@ export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 export const BOX_SYMBOL = { lado: 5, haste: 3 } as const;
 
 type Glyph = { h: number; draw: (cx: number, y0: number) => SymbolPrim[] };
-const TRI = 4; // lado do triângulo das tomadas e da telecom
+// Tamanhos pensados para caber lado a lado nos dois riscos da 4×4 (5 mm entre eixos) sem encostar.
+const TRI = 4.7; // lado do triângulo das tomadas e da telecom
 const triH = (side: number) => (side * Math.sqrt(3)) / 2;
 const arc = (c: P2, r: number, a0: number, a1: number, n = 12): P2[] => Array.from({ length: n + 1 }, (_, i): P2 => {
   const a = a0 + ((a1 - a0) * i) / n;
@@ -160,7 +161,7 @@ function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
   switch (def.kind) {
     case "tomada":
       if (m === "tomada-20a") {
-        const r = 2.6;
+        const r = 2.45;
         const side = 3.3;
         return {
           h: 2 * r,
@@ -171,9 +172,9 @@ function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
     case "dados":
       return { h: triH(TRI), draw: (cx, y0) => levelTriangle(cx, y0, TRI, level, true) };
     case "interruptor":
-      return { h: 3.6, draw: (cx, y0) => [circle(1.8, false, [cx, y0 + 1.8]), text(def.code, [cx, y0 + 1.8], 1.7)] };
+      return { h: 4.4, draw: (cx, y0) => [circle(2.2, false, [cx, y0 + 2.2]), text(def.code, [cx, y0 + 2.2], 2.1)] };
     case "forca": {
-      const a = 3.6;
+      const a = 4.4;
       return {
         h: a,
         draw: (cx, y0) => {
@@ -188,8 +189,8 @@ function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
       };
     }
     case "tv": {
-      const R = 2.1;
-      const ri = 0.55;
+      const R = 2.4;
+      const ri = 0.65;
       return {
         h: 2 * R,
         draw: (cx, y0) => {
@@ -206,20 +207,16 @@ function moduleGlyph(m: ModuleKind, level: HeightLevel): Glyph {
   }
 }
 
-/** Empilha os módulos de um risco: triângulos seguidos se sobrepõem como no desenho à mão. */
+/** Empilha os módulos de um risco, um acima do outro, sem que um símbolo invada o outro. */
 function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): { prims: SymbolPrim[]; top: number } {
   const prims: SymbolPrim[] = [];
   let y = y0;
   let top = y0;
-  let prevTri = false;
   for (const m of mods) {
     const g = moduleGlyph(m, level);
-    const isTri = m === "tomada-10a" || m === "dados";
-    if (prevTri && isTri) y -= g.h * 0.4;
     prims.push(...g.draw(cx, y));
     top = y + g.h;
-    y = top + 0.3;
-    prevTri = isTri;
+    y = top + 0.6;
   }
   return { prims, top };
 }
