@@ -11,7 +11,7 @@ import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type
 import { chainSegments, cutMesh, type P2 } from "./section";
 import { visibleTopEdges } from "./projection";
 import { centroid, pointInPolygon, type Space } from "../spaces";
-import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
+import { assemblyPaperFactor, assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, scalePrims, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { pointSize } from "../points";
@@ -307,7 +307,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (R ? !inStorey(p.position[1]) : p.storey !== storey) continue;
     const def = COMPONENT_BY_ID[p.componentId];
     if (!input.disciplines.has(def.discipline)) continue;
-    const sym = p.assembly ? assemblySymbol(p.assembly, p.height) : symbolFor(def);
+    const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale > 50) : symbolFor(def);
+    // Pontos em caixa: tamanho-base de 1:50, ampliado conforme a escala (ver assemblyScaleFactor).
+    const k = p.assembly ? assemblyPaperFactor(scale) : 1;
+    const symPrims = k === 1 ? sym.prims : scalePrims(sym.prims, k);
+    const labelOffset = sym.labelOffset * k;
     const size = pointSize(p, def);
     const color = PRINT_COLOR[def.discipline];
     const prefix = LAYER_PREFIX[def.discipline];
@@ -336,7 +340,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         }
       }
     }
-    if (!own) pushSymbol(sym.prims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
+    if (!own) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
 
     const parts: string[] = [];
     if (labels.tags) parts.push(p.tag);
@@ -349,7 +353,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       let at: P2;
       if (wall) {
         // Além do símbolo e, se houver contorno real, além da profundidade da peça.
-        const dist = Math.max(sym.labelOffset * m, sym.footprint ? d + 2 * m : 0);
+        const dist = Math.max(labelOffset * m, sym.footprint ? d + 2 * m : 0);
         at = [origin[0] + f[0] * dist, origin[1] + f[1] * dist];
       } else {
         // No canto superior direito do contorno real (ou do símbolo), fora do eixo
@@ -360,7 +364,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       }
       // Parede "vertical" na planta: texto alinhado a partir do símbolo; "horizontal": centrado acima/abaixo.
       const anchor = !wall ? "start" : Math.abs(f[0]) > Math.abs(f[1]) ? (f[0] > 0 ? "start" : "end") : "middle";
-      if (wall && anchor !== "middle") at = [origin[0] + f[0] * (sym.footprint ? Math.max(d + 1.5 * m, 1.5 * m) : (sym.labelOffset - 1) * m), at[1]];
+      if (wall && anchor !== "middle") at = [origin[0] + f[0] * (sym.footprint ? Math.max(d + 1.5 * m, 1.5 * m) : (labelOffset - 1) * m), at[1]];
       prims.push({ t: "text", p: at, text: parts.join(" · "), height: textH, anchor, layer: `${prefix}-TEXTOS`, color, id: p.id });
     }
 

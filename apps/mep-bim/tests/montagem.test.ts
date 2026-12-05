@@ -162,3 +162,23 @@ describe("ponto com montagem", () => {
     expect(deserializePoints(json, cs)[0].assembly).toEqual(p.assembly);
   });
 });
+
+describe("escala dos símbolos de ponto em caixa", () => {
+  it("segue a tabela de ampliação e interpola", async () => {
+    const { assemblyScaleFactor, assemblyPaperFactor } = await import("../src/core/plan/symbols");
+    expect(assemblyScaleFactor(50)).toBe(1);
+    expect(assemblyScaleFactor(100)).toBeCloseTo(1.7);
+    expect(assemblyScaleFactor(500)).toBeCloseTo(6);
+    expect(assemblyScaleFactor(150)).toBeCloseTo(1.9 + (1.1 * 25) / 75);
+    expect(assemblyPaperFactor(25)).toBe(1);
+    expect(assemblyPaperFactor(100)).toBeCloseTo(0.85);
+  });
+  it("4×4 bifurca a partir de um risco único", async () => {
+    const { assemblySymbol } = await import("../src/core/plan/symbols");
+    const s = assemblySymbol({ install: "embutido", box: "4x4", modules: ["tomada-10a", "tomada-10a"] }, 300, true);
+    const lines = s.prims.filter((p) => p.t === "line");
+    expect(lines).toContainEqual({ t: "line", a: [0, 5], b: [0, 6.5] });
+    expect(lines).toContainEqual({ t: "line", a: [-2.5, 6.5], b: [2.5, 6.5] });
+    expect(lines).toContainEqual({ t: "line", a: [2.5, 6.5], b: [2.5, 8] });
+  });
+});

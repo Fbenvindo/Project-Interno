@@ -225,7 +225,58 @@ function stack(mods: ModuleKind[], level: HeightLevel, cx: number, y0: number): 
  * Símbolo de um ponto montado em caixa (ver o padrão acima). Na 4×4 os módulos se dividem
  * entre os dois riscos (a primeira metade no da esquerda).
  */
-export function assemblySymbol(asm: DeviceAssembly, heightMm: number): Omit<SymbolDef, "description"> & { description: string } {
+/**
+ * Fator de ampliação dos símbolos de ponto em caixa por escala da planta. Os tamanhos-base valem
+ * para 1:50; nas escalas menores o símbolo cresce no modelo nestas proporções (o tamanho no papel
+ * é base × fator × 50/escala). Entre escalas da tabela, interpolação linear.
+ */
+const ASSEMBLY_SCALE_FACTORS: [number, number][] = [
+  [50, 1],
+  [75, 1.3],
+  [100, 1.7],
+  [125, 1.9],
+  [200, 3],
+  [250, 3.5],
+  [500, 6],
+];
+
+export function assemblyScaleFactor(scale: number): number {
+  const t = ASSEMBLY_SCALE_FACTORS;
+  // Mais detalhado que 1:50: mantém o tamanho no papel de 1:50.
+  if (scale <= t[0][0]) return scale / t[0][0];
+  const last = t[t.length - 1];
+  if (scale >= last[0]) return (last[1] * scale) / last[0];
+  for (let i = 1; i < t.length; i++) {
+    const [s1, f1] = t[i];
+    if (scale <= s1) {
+      const [s0, f0] = t[i - 1];
+      return f0 + ((f1 - f0) * (scale - s0)) / (s1 - s0);
+    }
+  }
+  return 1;
+}
+
+/** Multiplicador do tamanho no papel (mm) dos símbolos de ponto em caixa na escala dada. */
+export const assemblyPaperFactor = (scale: number) => (assemblyScaleFactor(scale) * 50) / scale;
+
+export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
+  const sc = (p: P2): P2 => [p[0] * k, p[1] * k];
+  return prims.map((s) =>
+    s.t === "line"
+      ? { ...s, a: sc(s.a), b: sc(s.b) }
+      : s.t === "poly"
+        ? { ...s, pts: s.pts.map(sc) }
+        : s.t === "circle"
+          ? { ...s, c: sc(s.c), r: s.r * k }
+          : { ...s, p: sc(s.p), height: s.height * k },
+  );
+}
+
+/**
+ * Símbolo de ponto em caixa em mm de papel (tamanho de 1:50). Com `fork` (escalas menores que 1:50),
+ * a 4×4 sai da caixa com um risco único que depois se abre em dois.
+ */
+export function assemblySymbol(asm: DeviceAssembly, heightMm: number, fork = false): Omit<SymbolDef, "description"> & { description: string } {
   const level = heightLevel(heightMm);
   const { lado, haste } = BOX_SYMBOL;
   const w = asm.box === "4x2" ? lado : 2 * lado;
@@ -234,8 +285,13 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number): Omit<Symb
   const mods = asm.modules.length ? asm.modules : (["cego"] as ModuleKind[]);
   const cols = asm.box === "4x2" ? [{ x: 0, mods }] : [{ x: -lado / 2, mods: mods.slice(0, Math.ceil(mods.length / 2)) }, { x: lado / 2, mods: mods.slice(Math.ceil(mods.length / 2)) }];
   let top = lado + haste;
+  const forked = fork && cols.length > 1;
+  if (forked) {
+    const yb = lado + haste / 2;
+    prims.push({ t: "line", a: [0, lado], b: [0, yb] }, { t: "line", a: [cols[0].x, yb], b: [cols[1].x, yb] });
+  }
   for (const c of cols) {
-    prims.push({ t: "line", a: [c.x, lado], b: [c.x, lado + haste] });
+    prims.push({ t: "line", a: [c.x, forked ? lado + haste / 2 : lado], b: [c.x, lado + haste] });
     const s = stack(c.mods, level, c.x, lado + haste);
     prims.push(...s.prims);
     top = Math.max(top, s.top);
