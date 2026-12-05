@@ -20,7 +20,9 @@ import { floorLevelAt, makeCeilingResolver } from "./ceiling";
 import { assemblySize, componentForAssembly, defaultAssembly, HEIGHT_PRESETS, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "./AssemblyEditor";
 import {
+  carryParams,
   defaultParams,
+  IDENT_PARAM,
   heightLabel,
   newGuid,
   newPointId,
@@ -136,7 +138,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     const d = COMPONENT_BY_ID[id];
     setComponentId(id);
     setSystem(d.system);
-    setParams(defaultParams(d));
+    setParams((prev) => carryParams(prev, d));
   }, [caixa, assembly, height, componentId]);
 
   // Ferramenta escolhida na faixa superior: seleciona o componente e já ativa a locação.
@@ -220,7 +222,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         ...(L.assembly && supportsAssembly(d) ? { assembly: { ...L.assembly, modules: [...L.assembly.modules] } } : {}),
         storey: storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels),
         system: L.system.trim(),
-        params: { ...L.params, ...(room ? { Ambiente: spaceLabel(room) } : {}) },
+        params: { ...withoutEmptyIdent(L.params), ...(room ? { Ambiente: spaceLabel(room) } : {}) },
       };
       all.push(p);
       out.push(p);
@@ -567,10 +569,15 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 <input
                   type={typeof p.default === "number" ? "number" : "text"}
                   value={params[p.name] ?? ""}
+                  placeholder={p.name === "Circuito" ? "ex.: C3" : undefined}
                   onChange={(e) => setParams({ ...params, [p.name]: typeof p.default === "number" ? Number(e.target.value) : e.target.value })}
                 />
               </label>
             ))}
+            <label className="span-2" title="Texto livre desenhado na planta junto ao ponto (altura de 1,8 mm no papel)">
+              Identificação (opcional)
+              <input value={params[IDENT_PARAM] ?? ""} placeholder="ex.: Geladeira, TV sala" onChange={(e) => setParams({ ...params, [IDENT_PARAM]: e.target.value })} />
+            </label>
           </div>
           <datalist id="systems-list">
             {systems.map((s) => (
@@ -748,6 +755,14 @@ function PointEditor({
             />
           </label>
         )}
+        <label title="Texto livre desenhado na planta junto ao ponto (altura de 1,8 mm no papel)">
+          Identificação (opcional)
+          <input
+            value={points.every((p) => (p.params[IDENT_PARAM] ?? "") === (points[0].params[IDENT_PARAM] ?? "")) ? String(points[0].params[IDENT_PARAM] ?? "") : ""}
+            placeholder={points.length > 1 && !points.every((p) => (p.params[IDENT_PARAM] ?? "") === (points[0].params[IDENT_PARAM] ?? "")) ? "(vários)" : "ex.: Geladeira"}
+            onChange={(e) => store.update(ids, (p) => ({ params: withoutEmptyIdent({ ...p.params, [IDENT_PARAM]: e.target.value }) }), "identificacao")}
+          />
+        </label>
         {single && d && (
           <label>
             {heightLabel(d)} (mm)
@@ -810,4 +825,11 @@ function PointEditor({
       </div>
     </section>
   );
+}
+
+/** Identificação vazia não fica gravada no ponto (nem vai para o IFC). */
+function withoutEmptyIdent(params: Record<string, string | number>): Record<string, string | number> {
+  if (String(params[IDENT_PARAM] ?? "").trim()) return params;
+  const { [IDENT_PARAM]: _omit, ...rest } = params;
+  return rest;
 }

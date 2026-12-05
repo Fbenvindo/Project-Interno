@@ -14,7 +14,7 @@ import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
-import { pointSize } from "../points";
+import { IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
@@ -388,7 +388,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (labels.power && pot !== undefined && pot !== "") parts.push(`${pot}${def.params.find((x) => x.name === "Potência")?.unit ?? ""}`);
     const circ = p.params["Circuito"];
     if (labels.circuits && circ) parts.push(String(circ));
-    if (parts.length) {
+    // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
+    const ident = String(p.params[IDENT_PARAM] ?? "").trim();
+    if (parts.length || ident) {
       const [w, d] = [def.size[0] / 1000, def.size[1] / 1000];
       let at: P2;
       if (wall) {
@@ -405,7 +407,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       // Parede "vertical" na planta: texto alinhado a partir do símbolo; "horizontal": centrado acima/abaixo.
       const anchor = !wall ? "start" : Math.abs(f[0]) > Math.abs(f[1]) ? (f[0] > 0 ? "start" : "end") : "middle";
       if (wall && anchor !== "middle") at = [origin[0] + f[0] * (sym.footprint ? Math.max(d + 1.5 * m, 1.5 * m) : (labelOffset - 1) * m), at[1]];
-      prims.push({ t: "text", p: at, text: parts.join(" · "), height: textH, anchor, layer: `${prefix}-TEXTOS`, color, id: p.id });
+      // Linhas de texto empilhadas: para fora da parede quando centradas; para baixo nas demais.
+      const step = 1.5 * textH;
+      const lineDir: P2 = wall && anchor === "middle" ? f : [0, -1];
+      const lines = [...(parts.length ? [parts.join(" · ")] : []), ...(ident ? [ident] : [])];
+      lines.forEach((text, i) => {
+        const q: P2 = [at[0] + lineDir[0] * step * i, at[1] + lineDir[1] * step * i];
+        prims.push({ t: "text", p: q, text, height: textH, anchor, layer: `${prefix}-TEXTOS`, color, id: p.id });
+      });
     }
 
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : def.id;

@@ -89,6 +89,17 @@ export function nextTag(points: PlacedPoint[], prefix: string): string {
   return `${prefix}${max + 1}`;
 }
 
+/** Texto livre e opcional de identificação do ponto, desenhado na planta junto à etiqueta. */
+export const IDENT_PARAM = "Identificação";
+
+/** Parâmetros que o usuário informa e que valem para qualquer componente (mantidos ao trocar o componente). */
+export function carryParams(prev: Record<string, string | number>, def: ComponentDef): Record<string, string | number> {
+  const out = defaultParams(def);
+  if (prev.Circuito && "Circuito" in out) out.Circuito = prev.Circuito;
+  if (prev[IDENT_PARAM]) out[IDENT_PARAM] = prev[IDENT_PARAM];
+  return out;
+}
+
 export function defaultParams(def: ComponentDef): Record<string, string | number> {
   return Object.fromEntries(def.params.map((p) => [p.name, p.default]));
 }

@@ -129,6 +129,13 @@ describe("planta do pavimento", () => {
     expect(texts).toContain("L1 · 40W · C1");
     expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["tomada-alta", "lum-embutir-6060"]));
     expect(d.legend.find((l) => l.key === "tomada-alta")!.label).toBe("Tomada alta 2P+T (h = 2000 mm)");
+    // Identificação opcional: linha própria, 1,8 mm de papel, abaixo da etiqueta
+    const t2 = point("tomada-alta", [6.925, 4, 1], [-1, 0, 0], "T2", { Circuito: "C4", Potência: 600, Identificação: "Geladeira" });
+    const d2 = buildPlan(input({ points: [t2] }));
+    const tx = byLayer(d2.prims, "ELE-TEXTOS").filter((p) => p.t === "text") as Extract<Prim, { t: "text" }>[];
+    expect(tx.map((t) => t.text)).toEqual(["T2 · 600VA · C4", "Geladeira"]);
+    expect(tx[1].height).toBeCloseTo(1.8 * 0.05);
+    expect(Math.hypot(tx[1].p[0] - tx[0].p[0], tx[1].p[1] - tx[0].p[1])).toBeCloseTo(1.5 * 1.8 * 0.05);
     // Outro pavimento não mostra os pontos do térreo
     expect(byLayer(buildPlan(input({ storey: "1º Pavimento", points: [t1] })).prims, "ELE-PONTOS")).toHaveLength(0);
   });
