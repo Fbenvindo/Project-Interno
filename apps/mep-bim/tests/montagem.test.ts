@@ -15,7 +15,7 @@ import {
   type DeviceAssembly,
 } from "../src/core/devices";
 import { COMPONENT_BY_ID } from "../src/core/library";
-import { assemblySymbol } from "../src/core/plan/symbols";
+import { assemblySymbol, SYMBOL_SIZE as K } from "../src/core/plan/symbols";
 import { CoordinateSystem } from "../src/core/math";
 import { deserializePoints, newGuid, pointBBox, pointProperties, pointToElement, serializePoints, type PlacedPoint } from "../src/core/points";
 
@@ -89,19 +89,19 @@ describe("caixas e módulos", () => {
 describe("símbolo e legenda", () => {
   const polys = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "poly");
   const lines = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "line");
-  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco de 1,5 mm; 4×4 bifurcada", () => {
+  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco; 4×4 bifurcada", () => {
     const a = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const caixa = polys(a)[0];
     expect(caixa.t === "poly" && caixa.pts).toEqual([[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]);
-    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 2.5] }]);
+    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 3 * K + 1] }]);
     const b = assemblySymbol(A("embutida", "4x4", "tomada-10a", "tomada-10a"), 300);
     const c4 = polys(b)[0];
     expect(c4.t === "poly" && c4.pts[1][0] - c4.pts[0][0]).toBe(2);
     expect(lines(b)).toEqual([
-      { t: "line", a: [0, 1], b: [0, 1.75] },
-      { t: "line", a: [-1.25, 1.75], b: [1.25, 1.75] },
-      { t: "line", a: [-1.25, 1.75], b: [-1.25, 2.5] },
-      { t: "line", a: [1.25, 1.75], b: [1.25, 2.5] },
+      { t: "line", a: [0, 1], b: [0, 1.5 * K + 1] },
+      { t: "line", a: [-2.5 * K, 1.5 * K + 1], b: [2.5 * K, 1.5 * K + 1] },
+      { t: "line", a: [-2.5 * K, 1.5 * K + 1], b: [-2.5 * K, 3 * K + 1] },
+      { t: "line", a: [2.5 * K, 1.5 * K + 1], b: [2.5 * K, 3 * K + 1] },
     ]);
     // A caixa não muda com a escala: 1:100 → 0,5 mm de papel = 5 cm reais.
     const c100 = polys(assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300, 100))[0];
@@ -110,7 +110,7 @@ describe("símbolo e legenda", () => {
   it("tomadas: triângulo a partir da ponta do risco; 20 A com círculo; altura pelo preenchimento", () => {
     const baixa = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
     const tri = polys(baixa)[1];
-    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(2.5);
+    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(3 * K + 1);
     expect(polys(baixa).some((p) => p.t === "poly" && p.fill)).toBe(false);
     const media = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 1100);
     expect(lines(media)).toHaveLength(2); // risco da caixa + risco no meio do triângulo
@@ -122,12 +122,13 @@ describe("símbolo e legenda", () => {
   it("interruptores com a letra, força com X, telecom invertida, TV com círculo no centro, condulete com diagonal", () => {
     const sw = assemblySymbol(A("embutida", "4x4", "int-simples", "int-paralelo", "int-intermediario", "int-bipolar", "int-campainha"), 1100);
     expect(sw.prims.filter((p) => p.t === "text").map((p) => p.t === "text" && p.text)).toEqual(["S", "P", "I", "B", "C"]);
+    expect(sw.prims.find((p) => p.t === "text")).toMatchObject({ height: expect.closeTo(1.5) }); // letra de 1,5 mm em 1:50
     const f = assemblySymbol(A("embutida", "4x2", "forca"), 1100);
     expect(polys(f).filter((p) => p.t === "poly" && p.fill)).toHaveLength(2);
     const d = assemblySymbol(A("embutida", "4x2", "dados"), 300);
     const tri = polys(d)[1];
     // ápice embaixo, na ponta do risco
-    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 2.5]);
+    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 3 * K + 1]);
     const tv = assemblySymbol(A("embutida", "4x2", "tv"), 300);
     expect(tv.prims.filter((p) => p.t === "circle")).toHaveLength(2);
     const ap = assemblySymbol(A("aparente", "4x2", "tomada-10a"), 300);
