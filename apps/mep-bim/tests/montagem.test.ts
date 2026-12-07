@@ -4,6 +4,7 @@ import {
   assemblySize,
   boxLabel,
   capacity,
+  componentForAssembly,
   defaultAssembly,
   deviceMaterials,
   modulesText,
@@ -14,7 +15,7 @@ import {
   type DeviceAssembly,
 } from "../src/core/devices";
 import { COMPONENT_BY_ID } from "../src/core/library";
-import { assemblySymbol } from "../src/core/plan/symbols";
+import { assemblySymbol, SYMBOL_SIZE as K } from "../src/core/plan/symbols";
 import { CoordinateSystem } from "../src/core/math";
 import { deserializePoints, newGuid, pointBBox, pointProperties, pointToElement, serializePoints, type PlacedPoint } from "../src/core/points";
 
@@ -40,21 +41,38 @@ describe("caixas e módulos", () => {
     expect(assemblySize(A("aparente", "4x2"))[1]).toBeGreaterThan(assemblySize(A("embutida", "4x2"))[1]);
   });
 
-  it("siglas dos interruptores (NBR 5444) e texto dos módulos", () => {
+  it("letras dos interruptores (S, P, I, B, C) e texto dos módulos", () => {
     expect(switchCode(["int-simples"])).toBe("S");
     expect(switchCode(["int-simples", "int-simples"])).toBe("S2");
-    expect(switchCode(["int-paralelo"])).toBe("S3W");
-    expect(switchCode(["int-intermediario"])).toBe("S4W");
-    expect(switchCode(["int-bipolar"])).toBe("S2P");
-    expect(switchCode(["int-simples", "int-paralelo", "tomada-10a"])).toBe("S+S3W");
+    expect(switchCode(["int-paralelo"])).toBe("P");
+    expect(switchCode(["int-intermediario"])).toBe("I");
+    expect(switchCode(["int-bipolar"])).toBe("B");
+    expect(switchCode(["int-campainha"])).toBe("C");
+    expect(switchCode(["int-simples", "int-paralelo", "tomada-10a"])).toBe("S+P");
     expect(modulesText(["tomada-10a", "tomada-10a", "int-paralelo"])).toBe("2× Tomada 2P+T 10 A + Interruptor paralelo (three-way)");
   });
 
-  it("montagem padrão só para tomadas e interruptores de parede", () => {
+  it("montagem padrão para tomadas, interruptores, força, dados e TV de parede", () => {
     expect(defaultAssembly(COMPONENT_BY_ID["tomada-baixa"])).toEqual(A("embutida", "4x2", "tomada-10a"));
     expect(defaultAssembly(COMPONENT_BY_ID["interruptor-bipolar"])!.modules).toEqual(["int-bipolar"]);
-    expect(supportsAssembly(COMPONENT_BY_ID["ponto-dados"])).toBe(false);
+    expect(defaultAssembly(COMPONENT_BY_ID["ponto-dados"])!.modules).toEqual(["dados"]);
+    expect(defaultAssembly(COMPONENT_BY_ID["ponto-forca"])!.modules).toEqual(["forca"]);
     expect(supportsAssembly(COMPONENT_BY_ID["tomada-piso"])).toBe(false);
+  });
+
+  it("telecom e TV dividem caixa; com módulos elétricos, não", () => {
+    expect(assemblyProblem(A("embutida", "4x2", "dados", "tv"))).toBeNull();
+    expect(assemblyProblem(A("embutida", "4x2", "dados", "tomada-10a"))).toMatch(/separadas/);
+  });
+
+  it("componente da caixa: tomada pela altura, depois força, interruptor, dados e TV", () => {
+    expect(componentForAssembly(A("embutida", "4x2", "int-simples", "tomada-10a"), 300)).toBe("tomada-baixa");
+    expect(componentForAssembly(A("embutida", "4x2", "tomada-20a"), 1100)).toBe("tomada-media");
+    expect(componentForAssembly(A("embutida", "4x2", "tomada-10a"), 2000)).toBe("tomada-alta");
+    expect(componentForAssembly(A("embutida", "4x2", "forca"), 300)).toBe("ponto-forca");
+    expect(componentForAssembly(A("embutida", "4x2", "int-paralelo"), 1100)).toBe("interruptor-paralelo");
+    expect(componentForAssembly(A("embutida", "4x2", "tv", "dados"), 300)).toBe("ponto-dados");
+    expect(componentForAssembly(A("embutida", "4x2", "tv"), 300)).toBe("ponto-tv");
   });
 
   it("quantitativo de caixas, placas e módulos", () => {
@@ -69,16 +87,56 @@ describe("caixas e módulos", () => {
 });
 
 describe("símbolo e legenda", () => {
-  it("um triângulo por tomada, 20A marcado, círculo com a sigla e moldura se aparente", () => {
-    const emb = assemblySymbol(A("embutida", "4x2", "tomada-10a", "tomada-20a", "int-paralelo"), 1100);
-    const tris = emb.prims.filter((p) => p.t === "poly" && p.pts.length === 3);
-    expect(tris).toHaveLength(2);
-    expect(emb.prims.some((p) => p.t === "text" && p.text === "20A")).toBe(true);
-    expect(emb.prims.some((p) => p.t === "text" && p.text === "S3W")).toBe(true);
-    expect(emb.description).toBe("Tomada 2P+T 10 A + Tomada 2P+T 20 A + Interruptor paralelo (three-way) (h = 1100 mm) — Caixa 4×2 embutida");
-    const ap = assemblySymbol(A("aparente", "4x2", "tomada-10a", "tomada-20a", "int-paralelo"), 1100);
-    expect(ap.prims.length).toBe(emb.prims.length + 1); // moldura
+  const polys = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "poly");
+  const lines = (sym: ReturnType<typeof assemblySymbol>) => sym.prims.filter((p) => p.t === "line");
+  it("caixa em tamanho real (1:50 → 4×2 1×1 mm, 4×4 2×1 mm); 4×2 com um risco; 4×4 bifurcada", () => {
+    const a = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
+    const caixa = polys(a)[0];
+    expect(caixa.t === "poly" && caixa.pts).toEqual([[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]);
+    expect(lines(a)).toEqual([{ t: "line", a: [0, 1], b: [0, 3 * K + 1] }]);
+    const b = assemblySymbol(A("embutida", "4x4", "tomada-10a", "tomada-10a"), 300);
+    const c4 = polys(b)[0];
+    expect(c4.t === "poly" && c4.pts[1][0] - c4.pts[0][0]).toBe(2);
+    expect(lines(b)).toEqual([
+      { t: "line", a: [0, 1], b: [0, 1.5 * K + 1] },
+      { t: "line", a: [-2.5 * K, 1.5 * K + 1], b: [2.5 * K, 1.5 * K + 1] },
+      { t: "line", a: [-2.5 * K, 1.5 * K + 1], b: [-2.5 * K, 3 * K + 1] },
+      { t: "line", a: [2.5 * K, 1.5 * K + 1], b: [2.5 * K, 3 * K + 1] },
+    ]);
+    // A caixa não muda com a escala: 1:100 → 0,5 mm de papel = 5 cm reais.
+    const c100 = polys(assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300, 100))[0];
+    expect(c100.t === "poly" && c100.pts[2]).toEqual([0.25, 0.5]);
+  });
+  it("tomadas: triângulo a partir da ponta do risco; 20 A com círculo; altura pelo preenchimento", () => {
+    const baixa = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 300);
+    const tri = polys(baixa)[1];
+    expect(tri.t === "poly" && Math.min(...tri.pts.map((p) => p[1]))).toBeCloseTo(3 * K + 1);
+    expect(polys(baixa).some((p) => p.t === "poly" && p.fill)).toBe(false);
+    const media = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 1100);
+    expect(lines(media)).toHaveLength(2); // risco da caixa + risco no meio do triângulo
+    const alta = assemblySymbol(A("embutida", "4x2", "tomada-10a"), 2000);
+    expect(polys(alta).filter((p) => p.t === "poly" && p.fill)).toHaveLength(1);
+    const t20 = assemblySymbol(A("embutida", "4x2", "tomada-20a"), 300);
+    expect(t20.prims.filter((p) => p.t === "circle")).toHaveLength(1);
+  });
+  it("interruptores com a letra, força com X, telecom invertida, TV com círculo no centro, condulete com diagonal", () => {
+    const sw = assemblySymbol(A("embutida", "4x4", "int-simples", "int-paralelo", "int-intermediario", "int-bipolar", "int-campainha"), 1100);
+    expect(sw.prims.filter((p) => p.t === "text").map((p) => p.t === "text" && p.text)).toEqual(["S", "P", "I", "B", "C"]);
+    expect(sw.prims.find((p) => p.t === "text")).toMatchObject({ height: expect.closeTo(1.25) }); // letra de 1,25 mm em 1:50
+    const f = assemblySymbol(A("embutida", "4x2", "forca"), 1100);
+    expect(polys(f).filter((p) => p.t === "poly" && p.fill)).toHaveLength(2);
+    const d = assemblySymbol(A("embutida", "4x2", "dados"), 300);
+    const tri = polys(d)[1];
+    // ápice embaixo, na ponta do risco
+    expect(tri.t === "poly" && tri.pts[2]).toEqual([0, 3 * K + 1]);
+    const tv = assemblySymbol(A("embutida", "4x2", "tv"), 300);
+    expect(tv.prims.filter((p) => p.t === "circle")).toHaveLength(2);
+    const ap = assemblySymbol(A("aparente", "4x2", "tomada-10a"), 300);
+    expect(lines(ap)).toContainEqual({ t: "line", a: [-0.5, 0], b: [0.5, 1] });
     expect(ap.description).toContain("Condulete simples aparente");
+    expect(assemblySymbol(A("embutida", "4x2", "tomada-10a", "tomada-20a", "int-paralelo"), 1100).description).toBe(
+      "Tomada 2P+T 10 A + Tomada 2P+T 20 A + Interruptor paralelo (three-way) (h = 1100 mm) — Caixa 4×2 embutida",
+    );
   });
 });
 
@@ -111,5 +169,17 @@ describe("ponto com montagem", () => {
     const json = JSON.parse(JSON.stringify(serializePoints([p], cs, null)));
     expect(json.pontos[0].montagem).toEqual({ instalacao: "aparente", caixa: "4x4", modulos: ["tomada-10a", "tomada-10a", "int-simples"] });
     expect(deserializePoints(json, cs)[0].assembly).toEqual(p.assembly);
+  });
+});
+
+describe("escala dos símbolos de ponto em caixa", () => {
+  it("segue a tabela de ampliação e interpola", async () => {
+    const { assemblyScaleFactor, assemblyPaperFactor } = await import("../src/core/plan/symbols");
+    expect(assemblyScaleFactor(50)).toBe(1);
+    expect(assemblyScaleFactor(100)).toBeCloseTo(2);
+    expect(assemblyScaleFactor(500)).toBeCloseTo(8);
+    expect(assemblyScaleFactor(150)).toBeCloseTo(2.25 + (0.75 * 25) / 75);
+    expect(assemblyPaperFactor(25)).toBe(1);
+    expect(assemblyPaperFactor(100)).toBeCloseTo(1);
   });
 });

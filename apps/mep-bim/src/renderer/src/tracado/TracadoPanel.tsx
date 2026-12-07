@@ -22,6 +22,7 @@ import {
   RUN_TYPE_BY_ID,
   segmentElementId,
   simplify,
+  arcThrough,
   type AutoRouteMode,
   type Run,
   type RunType,
@@ -114,6 +115,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [mode, setMode] = useState<Mode>("desenhar");
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<Vec3[]>([]);
+  /** Flexível: desenho em arco por 3 pontos (início = último vértice, ponto do arco, fim). */
+  const [arc, setArc] = useState(false);
+  const [arcMid, setArcMid] = useState<Vec3 | null>(null);
   const [status, setStatus] = useState("");
   const [routeMode, setRouteMode] = useState<AutoRouteMode>("cadeia");
   const [destination, setDestination] = useState<Candidate | null>(null);
@@ -213,8 +217,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   /** Altura em que a próxima rede será desenhada (m acima do piso); null na parede (acompanha as conexões). */
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings) - scheme.floor;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings };
+  const arcOn = arc && isConduitType(type) && !!type.flexible;
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid };
+  // O ponto do arco pendente vale só para o último vértice atual.
+  useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
    * O usuário mudou a altura: no teto, vira a nova distância à laje (vale para as próximas
    * redes da família); nas demais formas, passa a altura livre informada.
@@ -292,6 +299,13 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const L = live.current;
     if (isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
     return manhattanPath(last, target, last[1]);
+  }, []);
+
+  /** Arco do último vértice ao candidato, passando por `mid`; num ponto/trecho, desce/sobe até ele no fim. */
+  const arcPath = useCallback((last: Vec3, mid: Vec3, c: Candidate): Vec3[] => {
+    const end: Vec3 = [c.point[0], last[1], c.point[2]];
+    const path = arcThrough(last, mid, end);
+    return Math.abs(c.point[1] - last[1]) > 0.001 ? [...path, c.point] : path;
   }, []);
 
   const finishRun = useCallback(
@@ -400,6 +414,18 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           setStatus(`Início em ${c.label}${start.length > 1 ? ` · ${start[1][1] > c.point[1] ? "sobe" : "desce"} até a cota ${INSTALL_LABEL[L.install.mode]}` : ""} · clique para começar`);
           return segPreview(start);
         }
+        if (L.arc && !ctx.shift) {
+          const target = c.snap === "ponto" || c.snap === "trecho";
+          const pt: Vec3 = [c.point[0], last[1], c.point[2]];
+          if (!L.arcMid) {
+            setStatus("Arco: clique um ponto por onde o arco passa · A = desligar o arco");
+            return segPreview([...L.draft, pt]);
+          }
+          const path = arcPath(last, L.arcMid, c);
+          const total = runLength({ vertices: [...L.draft, ...path.slice(1)] } as Run);
+          setStatus(`Arco: ${target ? `até ${c.label} e finalizar` : "clique o ponto final"} · arco ${formatNumber(runLength({ vertices: path } as Run), 2)} m · total ${formatNumber(total, 2)} m · Backspace = refazer o ponto do arco`);
+          return segPreview([...L.draft, ...path.slice(1)]);
+        }
         const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point) : [last, c.point];
         const legLength = runLength({ vertices: tail } as Run);
         const totalLength = runLength({ vertices: [...L.draft, ...tail.slice(1)] } as Run);
@@ -426,6 +452,18 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           setDraft(startAt(c));
           return;
         }
+        if (L.arc && !ctx.shift) {
+          const pt: Vec3 = [c.point[0], last[1], c.point[2]];
+          if (!L.arcMid) {
+            if (distance(last, pt) > 0.001) setArcMid(pt);
+            return;
+          }
+          if (distance(L.arcMid, pt) < 0.001) return;
+          const path = [...L.draft, ...arcPath(last, L.arcMid, c).slice(1)];
+          if (c.snap === "ponto" || c.snap === "trecho") finishRun(path);
+          else setDraft(path);
+          return;
+        }
         if (c.snap === "ponto" || c.snap === "trecho") {
           finishRun([...L.draft, ...arriveAt(last, c.point).slice(1)]);
           return;
@@ -438,7 +476,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());
@@ -489,7 +527,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       }
       if (isTyping(e.target)) return;
       if (e.key === "Enter" && L.draft.length >= 2) finishRun(L.draft);
+      else if (e.key === "Backspace" && L.arcMid) setArcMid(null);
       else if (e.key === "Backspace" && L.draft.length) setDraft(L.draft.slice(0, -1));
+      else if (e.key.toLowerCase() === "a" && !mod && L.type.flexible && isConduitType(L.type)) setArc((v) => !v);
       else if (e.key.toLowerCase() === "e" && !mod && L.draft.length) goToWorkElevation();
       // Ctrl+Z / Ctrl+Y e Delete são tratados no app inteiro (App.tsx).
     };
@@ -640,6 +680,17 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                 {conduit ? "Só 90° (desmarque para permitir curvas de 45°)" : "Ortogonal (trechos em X, Y ou vertical)"}
               </label>
             )}
+            {conduit && type.flexible && (
+              <div className="segmented" title="A alterna entre reta e arco">
+                <button className={!arc ? "on" : ""} onClick={() => setArc(false)}>
+                  Reta
+                </button>
+                <button className={arc ? "on" : ""} onClick={() => setArc(true)}>
+                  Arco (3 pontos)
+                </button>
+              </div>
+            )}
+            {arcOn && <p className="muted small">Arco: a partir do último vértice, clique um ponto por onde o arco passa e depois o ponto final. Tecla A alterna reta/arco.</p>}
             <div className="btn-row wrap">
               <button className={`btn ${drawing ? "" : "primary"}`} onClick={() => (setDrawing(!drawing), setDraft([]))}>
                 {drawing ? "Parar de desenhar (Esc)" : "Desenhar trecho"}
