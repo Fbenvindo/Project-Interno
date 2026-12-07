@@ -248,7 +248,26 @@ export function App() {
     if (changed) setLinkData(next);
   }, [hostModel, store.links, linkData, georef]);
   const [hostPath, setHostPath] = useState<string | null>(null);
-  const files = useProjectFiles(store, model, fileName, () => setSelection([]), hostPath);
+  const files = useProjectFiles(
+    store,
+    model,
+    fileName,
+    (opened) => {
+      setSelection([]);
+      // Projeto aberto: mostra a planta do pavimento com mais pontos (e não o 3D geral do modelo).
+      const count = new Map<string, number>();
+      for (const p of opened.points) if (p.storey) count.set(p.storey, (count.get(p.storey) ?? 0) + 1);
+      const best = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (best) {
+        setStorey(best);
+        setView("planta");
+        // Só itens de teto (luminárias) nesse pavimento: planta de teto; havendo tomadas etc., a de piso.
+        const onlyCeiling = opened.points.filter((p) => p.storey === best).every((p) => COMPONENT_BY_ID[p.componentId]?.mounting === "teto");
+        setPlanKey(PLAN_PREFIX.trabalho[onlyCeiling ? "teto" : "piso"]);
+      }
+    },
+    hostPath,
+  );
   /** Editor de elementos aberto (novo ou edição de um elemento criado no app). */
   const [designing, setDesigning] = useState<ElementDesign | null>(null);
   const pointElements = useMemo(() => store.points.map(pointToElement), [store.points]);
@@ -1186,7 +1205,7 @@ export function App() {
   // Mensagens dos arquivos de projeto somem sozinhas.
   useEffect(() => {
     if (!files.message) return;
-    const t = setTimeout(() => files.setMessage(null), 6000);
+    const t = setTimeout(() => files.setMessage(null), 12000);
     return () => clearTimeout(t);
   }, [files.message, files.setMessage]);
 
