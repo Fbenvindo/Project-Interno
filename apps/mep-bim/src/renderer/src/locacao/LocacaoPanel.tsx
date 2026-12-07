@@ -100,6 +100,8 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   const def = componentId ? COMPONENT_BY_ID[componentId] : null;
   /** Pavimento onde o próximo ponto entra (pelo cursor); antes disso, o da vista. */
   const [targetStorey, setTargetStorey] = useState<string | null>(null);
+  /** Pavimento escolhido para os próximos pontos; null = automático (o da planta ou da superfície apontada). */
+  const [storeyChoice, setStoreyChoice] = useState<string | null>(null);
   const mounting = def?.mounting;
   useEffect(() => {
     if (mounting) onMounting?.(mounting);
@@ -175,8 +177,17 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
       // Tomadas/interruptores: a profundidade é a da caixa embutida ou do condulete aparente.
       const a = asm !== undefined ? asm : live.current.assembly;
       if (a && supportsAssembly(d)) d = { ...d, size: assemblySize(a) };
+      // Pavimento escolhido no painel (só para novos pontos): vale no lugar do da planta/superfície.
+      const chosen = live.current.movingPoint ? null : live.current.storeyChoice;
+      const chosenLevel = chosen ? model.storeyLevels.find((x) => x.name === chosen)?.level : undefined;
+      if (chosenLevel != null) {
+        if (d.mounting === "teto") hit = { point: hit.point, normal: [0, -1, 0], floorLevel: chosenLevel };
+        else if (d.mounting === "piso") hit = { point: [hit.point[0], chosenLevel, hit.point[2]], normal: [0, 1, 0], floorLevel: chosenLevel };
+        else hit = { ...hit, floorLevel: chosenLevel };
+      }
       let floorLevel = 0;
-      if (d.mounting === "parede") {
+      if (d.mounting === "parede" && chosenLevel != null) floorLevel = chosenLevel;
+      else if (d.mounting === "parede") {
         const floor = viewer.floorBelow(hit.point, hit.normal, acceptFloor);
         const storey = storeyAt(hit.point[1], model.storeyLevels);
         floorLevel = floor ?? model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -198,8 +209,8 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   );
 
   // Estado mais recente para os callbacks do visualizador (sem reinstalar o modo a cada mudança).
-  const live = useRef({ assembly, ceiling, def, height, rotationDeg, snapMm, system, params, mode, areaBy, rows, cols, spacing, corner, movingPoint, points, selectedSpaces });
-  live.current = { assembly, ceiling, def, height, rotationDeg, snapMm, system, params, mode, areaBy, rows, cols, spacing, corner, movingPoint, points, selectedSpaces };
+  const live = useRef({ storeyChoice, assembly, ceiling, def, height, rotationDeg, snapMm, system, params, mode, areaBy, rows, cols, spacing, corner, movingPoint, points, selectedSpaces });
+  live.current = { storeyChoice, assembly, ceiling, def, height, rotationDeg, snapMm, system, params, mode, areaBy, rows, cols, spacing, corner, movingPoint, points, selectedSpaces };
 
   const gridFor = useCallback(
     (c: SurfaceHit, hit: SurfaceHit): Placement[] => {
@@ -500,7 +511,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
             Fixação em {MOUNTING_LABEL[def.mounting]} · {def.size.join("×")} mm · etiqueta {def.tagPrefix}n
           </div>
           <div className="place-storey">
-            Pavimento: <strong>{targetStorey ?? viewStorey ?? "aponte no modelo"}</strong>
+            Pavimento: <strong>{storeyChoice ?? targetStorey ?? viewStorey ?? "aponte no modelo"}</strong>
             <span className="muted small"> · aparece na planta de {def.mounting === "teto" ? "teto" : "piso"}</span>
           </div>
           {assembly && supportsAssembly(def) && (
@@ -562,6 +573,17 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 <input type="number" value={height} step={10} onChange={(e) => setHeight(Number(e.target.value))} />
               </label>
             )}
+            <label title="Pavimento em que os próximos pontos entram. Automático: o da planta aberta (ou da superfície apontada no 3D).">
+              Pavimento
+              <select value={storeyChoice ?? ""} onChange={(e) => setStoreyChoice(e.target.value || null)}>
+                <option value="">Automático{viewStorey ? ` (${viewStorey})` : ""}</option>
+                {[...model.storeyLevels].sort((a, b) => a.level - b.level).map((x) => (
+                  <option key={x.name} value={x.name}>
+                    {x.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               Sistema
               <input list="systems-list" value={system} onChange={(e) => setSystem(e.target.value)} />
