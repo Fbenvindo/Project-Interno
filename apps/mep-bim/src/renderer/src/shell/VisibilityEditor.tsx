@@ -2,7 +2,7 @@
 // elemento, sistemas e elementos ocultos. Marcado = visível. Usado em cada vista (só nela) e no
 // projeto inteiro (todas as vistas, folhas e o 3D).
 import { useMemo, useState } from "react";
-import { getTypeLabel } from "../../../core/disciplines";
+import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import type { ElementInfo } from "../../../core/types";
 import { elementKey, toggleRule, type HideRules } from "../../../core/visibility";
 
@@ -23,12 +23,14 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
   const [open, setOpen] = useState<Record<string, boolean>>({ models: true });
   const [q, setQ] = useState("");
   const r = rules ?? {};
-  const { types, systems, byKey } = useMemo(() => {
+  const { types, systems, byKey, disciplines } = useMemo(() => {
+    const disciplines = new Map<string, number>();
     const types = new Map<string, number>();
     const systems = new Map<string, number>();
     const byKey = new Map<string, ElementInfo>();
     for (const e of catalog.elements) {
       types.set(e.ifcType, (types.get(e.ifcType) ?? 0) + 1);
+      disciplines.set(e.discipline, (disciplines.get(e.discipline) ?? 0) + 1);
       for (const s of e.systems) systems.set(s, (systems.get(s) ?? 0) + 1);
       byKey.set(elementKey(e.expressID), e);
     }
@@ -36,14 +38,24 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
       types: [...types.entries()].map(([k, n]) => ({ key: k, label: getTypeLabel(k), count: n })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
       systems: [...systems.entries()].map(([k, n]) => ({ key: k, label: k, count: n })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
       byKey,
+      disciplines: [...disciplines.entries()]
+        .map(([k, n]) => ({ key: k, label: DISCIPLINE_BY_ID[k as keyof typeof DISCIPLINE_BY_ID]?.label ?? k, count: n }))
+        .sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
     };
   }, [catalog.elements]);
   const ql = q.trim().toLowerCase();
-  const hiddenCount = (r.models?.length ?? 0) + (r.types?.length ?? 0) + (r.systems?.length ?? 0) + (r.elements?.length ?? 0);
+  const hiddenCount = (r.models?.length ?? 0) + (r.types?.length ?? 0) + (r.systems?.length ?? 0) + (r.elements?.length ?? 0) + (r.disciplines?.length ?? 0);
+  const ghostCount = (r.ghostDisciplines?.length ?? 0) + (r.ghostTypes?.length ?? 0);
 
-  const section = (k: "models" | "types" | "systems", label: string, items: { key: string; label: string; count: number }[]) => {
+  const section = (
+    k: "models" | "types" | "systems" | "disciplines",
+    label: string,
+    items: { key: string; label: string; count: number }[],
+    ghostField?: "ghostDisciplines" | "ghostTypes",
+  ) => {
     const list = ql ? items.filter((i) => i.label.toLowerCase().includes(ql)) : items;
     const hidden = new Set(r[k] ?? []);
+    const ghost = new Set(ghostField ? (r[ghostField] ?? []) : []);
     return (
       <div className="vis-section" key={k}>
         <button className="vb-head sub" onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>
@@ -57,6 +69,23 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
                   <input type="checkbox" checked={!hidden.has(i.key)} onChange={(e) => onChange(toggleRule(r, k, i.key, !e.target.checked))} />
                   <span className="grow">{i.label}</span>
                   <span className="muted small">{i.count}</span>
+                  {ghostField && (
+                    <button
+                      className={`vis-ghost ${ghost.has(i.key) ? "on" : ""}`}
+                      disabled={hidden.has(i.key)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onChange(toggleRule(r, ghostField, i.key, !ghost.has(i.key)));
+                      }}
+                      title={ghost.has(i.key) ? "Transparente: clique para voltar ao normal" : "Mostrar com transparência"}
+                      aria-pressed={ghost.has(i.key)}
+                    >
+                      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+                        <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                        <path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor" />
+                      </svg>
+                    </button>
+                  )}
                 </label>
               </li>
             ))}
@@ -72,17 +101,19 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
       <div className="panel-head">
         <h3>
           {title} {hiddenCount > 0 && <span className="badge">{hiddenCount} oculto(s)</span>}
+          {ghostCount > 0 && <span className="badge">{ghostCount} transparente(s)</span>}
         </h3>
-        {hiddenCount > 0 && (
+        {hiddenCount + ghostCount > 0 && (
           <button className="link" onClick={() => onChange({})} title="Mostrar tudo de novo">
             mostrar tudo
           </button>
         )}
       </div>
       <p className="muted small">{hint}</p>
-      <input className="vis-search" placeholder="Buscar tipo, sistema ou modelo…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="vis-search" placeholder="Buscar disciplina, tipo, sistema ou modelo…" value={q} onChange={(e) => setQ(e.target.value)} />
       {section("models", "Modelos IFC", catalog.models)}
-      {section("types", "Tipos de elemento", types)}
+      {section("disciplines", "Disciplinas", disciplines, "ghostDisciplines")}
+      {section("types", "Tipos de elemento", types, "ghostTypes")}
       {systems.length > 0 && section("systems", "Sistemas", systems)}
       {(r.elements?.length ?? 0) > 0 && (
         <div className="vis-section">

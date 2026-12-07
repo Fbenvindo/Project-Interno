@@ -115,6 +115,21 @@ export function pointBBox(p: PlacedPoint, def: ComponentDef): BBox {
 }
 
 /** Caixa orientada do componente (cilindros aproximados pela caixa circunscrita). */
+/**
+ * Ponta de eletroduto dentro do ponto: no volume do componente ou, nos pontos de parede, na
+ * caixa embutida atrás dele (até 8 cm para dentro da parede).
+ */
+export function endInPoint(e: Vec3, pt: PlacedPoint, def: ComponentDef | undefined): boolean {
+  if (!def) return Math.hypot(e[0] - pt.position[0], e[1] - pt.position[1], e[2] - pt.position[2]) < 0.05;
+  const o = pointOBB(pt, def);
+  const inside = (p: Vec3) =>
+    o.axes.every((ax, i) => Math.abs((p[0] - o.center[0]) * ax[0] + (p[1] - o.center[1]) * ax[1] + (p[2] - o.center[2]) * ax[2]) <= o.half[i] + 0.002);
+  if (inside(e)) return true;
+  if (def.mounting !== "parede") return false;
+  const n: Vec3 = [Math.sin(pt.rotation), 0, Math.cos(pt.rotation)];
+  return inside([e[0] + n[0] * 0.08, e[1], e[2] + n[2] * 0.08]) || inside([e[0] + n[0] * 0.04, e[1], e[2] + n[2] * 0.04]);
+}
+
 export function pointOBB(p: PlacedPoint, def: ComponentDef): OBB {
   const c = Math.cos(p.rotation);
   const s = Math.sin(p.rotation);

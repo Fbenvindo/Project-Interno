@@ -14,6 +14,11 @@ export interface HideRules {
   systems?: string[];
   /** Elementos isolados (chave do elemento: id, ou "r<id>" para o trecho inteiro). */
   elements?: string[];
+  /** Disciplinas ocultas (arquitetura, estrutura, elétrica…). */
+  disciplines?: string[];
+  /** Disciplinas e tipos exibidos com transparência (visíveis, mas translúcidos). */
+  ghostDisciplines?: string[];
+  ghostTypes?: string[];
 }
 
 export const MODEL_HOST = "principal";
@@ -25,7 +30,9 @@ export const elementKey = (id: number): string => {
   return r != null ? `r${r}` : String(id);
 };
 
-export const isEmptyRules = (r: HideRules | null | undefined) => !r || !(r.models?.length || r.types?.length || r.systems?.length || r.elements?.length);
+export const isEmptyRules = (r: HideRules | null | undefined) =>
+  !r || !(r.models?.length || r.types?.length || r.systems?.length || r.elements?.length || r.disciplines?.length);
+const noGhost = (r: HideRules | null | undefined) => !r || !(r.ghostDisciplines?.length || r.ghostTypes?.length);
 
 /** O elemento está oculto por alguma das regras. `modelOf` dá o modelo do elemento. */
 export function isHidden(e: ElementInfo, modelOf: (id: number) => string, ...rules: (HideRules | null | undefined)[]): boolean {
@@ -33,6 +40,7 @@ export function isHidden(e: ElementInfo, modelOf: (id: number) => string, ...rul
     if (!r || isEmptyRules(r)) continue;
     if (r.models?.includes(modelOf(e.expressID))) return true;
     if (r.types?.includes(e.ifcType)) return true;
+    if (r.disciplines?.includes(e.discipline)) return true;
     if (r.systems?.length && e.systems.some((s) => r.systems!.includes(s))) return true;
     if (r.elements?.length && r.elements.includes(elementKey(e.expressID))) return true;
   }
@@ -44,6 +52,16 @@ export function hiddenIds(elements: ElementInfo[], modelOf: (id: number) => stri
   const out = new Set<number>();
   if (rules.every(isEmptyRules)) return out;
   for (const e of elements) if (isHidden(e, modelOf, ...rules)) out.add(e.expressID);
+  return out;
+}
+
+/** Ids exibidos com transparência (disciplina ou tipo marcado como transparente). */
+export function ghostIds(elements: ElementInfo[], ...rules: (HideRules | null | undefined)[]): Set<number> {
+  const out = new Set<number>();
+  const rs = rules.filter((r) => !noGhost(r)) as HideRules[];
+  if (!rs.length) return out;
+  for (const e of elements)
+    if (rs.some((r) => r.ghostDisciplines?.includes(e.discipline) || r.ghostTypes?.includes(e.ifcType))) out.add(e.expressID);
   return out;
 }
 

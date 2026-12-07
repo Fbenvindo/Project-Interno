@@ -3,7 +3,7 @@ import { DISCIPLINES } from "../../../core/disciplines";
 import type { PlanLabels } from "../../../core/plan/build";
 import type { Discipline } from "../../../core/types";
 import type { SheetDef } from "../../../core/viewDrawing";
-import { DEFAULT_LABELS, primaryDisciplines, SECTION_LABEL, type ViewDef } from "../../../core/views";
+import { DEFAULT_LABELS, primaryDisciplines, SECTION_LABEL, PLAN_TYPE_LABEL, type PlanType, type ViewDef } from "../../../core/views";
 import { isFloorPlanId, parseFloorPlanId, rangeOf } from "../../../core/views";
 
 const SCALES = [10, 20, 25, 50, 75, 100, 125, 200];
@@ -32,7 +32,7 @@ type BeamFields = Pick<ViewDef, "planType" | "showBeams" | "showBeamText">;
 function BeamControls({ value, onChange, fixedType }: { value: BeamFields; onChange: (v: BeamFields) => void; fixedType?: boolean }) {
   return (
     <>
-      <div className="field-label">{fixedType ? `${(value.planType ?? "piso") === "teto" ? "Planta de teto" : "Planta de piso"} · vigas` : "Planta e vigas"}</div>
+      <div className="field-label">{fixedType ? `${PLAN_TYPE_LABEL[value.planType ?? "piso"]} · vigas` : "Planta e vigas"}</div>
       {!fixedType && <div className="segmented small">
         <button className={(value.planType ?? "piso") === "piso" ? "on" : ""} onClick={() => onChange({ ...value, planType: "piso" })} title="Vigas da laje de baixo">
           Planta de piso
@@ -55,7 +55,11 @@ function BeamControls({ value, onChange, fixedType }: { value: BeamFields; onCha
 }
 
 /** O que cada faixa mostra, por tipo de planta. */
-function rangeHint(type: "piso" | "teto", k: "below" | "above"): string {
+function rangeHint(type: PlanType, k: "below" | "above"): string {
+  if (type === "geral")
+    return k === "below"
+      ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura."
+      : "Do piso até a face inferior da laje de teto (mais esta folga): instalações; arquitetura cortada a 1,5 m; forro em hachura cinza.";
   if (type === "piso") return k === "below" ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura." : "Acima do piso: todos os elementos, até esta altura (plano de corte).";
   return k === "below" ? "Base na face inferior da laje de teto. Abaixo dela: todos os elementos e as instalações, até esta altura (plano de corte)." : "Acima da face inferior da laje: só as instalações, até esta altura.";
 }

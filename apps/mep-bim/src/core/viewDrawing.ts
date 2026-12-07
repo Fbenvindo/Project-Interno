@@ -7,7 +7,7 @@ import { draftPrims } from "./draft";
 import type { CoordinateSystem } from "./math";
 import type { TriangleMesh } from "./obb";
 import { boundsOf, buildPlan, type DoorOverride } from "./plan/build";
-import type { PlanDrawing } from "./plan/drawing";
+import { applyGhost, type PlanDrawing } from "./plan/drawing";
 import { buildSection } from "./plan/elevation";
 import type { SheetInfo, SheetFormat } from "./plan/sheet";
 import type { PlacedPoint, StoreyLevel } from "./points";
@@ -33,6 +33,8 @@ export interface ModelContext {
   projectDisciplines: Discipline[];
   /** Ids ocultos na vista (visibilidade da vista e geral). */
   hidden?: (view: ViewDef) => Set<number>;
+  /** Ids transparentes na vista (visibilidade da vista e geral). */
+  ghost?: (view: ViewDef) => Set<number>;
   /** Ajustes das portas (lado, dobradiça, sem arco). */
   doors?: Record<string, DoorOverride>;
   /** Fundos DWG/DXF por pavimento. */
@@ -74,7 +76,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
       labels: view.labels ?? DEFAULT_LABELS,
     });
     const notes = ctx.drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
-    const prims = [...applyHalftone(d.prims, f), ...notes];
+    const prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
   if ((view.kind === "planta" || view.kind === "ampliacao") && view.storey) {
@@ -98,7 +100,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
       range: view.kind === "planta" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
     });
-    let prims = applyHalftone(d.prims, f);
+    let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...ctx.drafts.filter((x) => !x.view && x.storey === view.storey).flatMap((x) => draftPrims(x, view.scale))];
@@ -116,6 +118,7 @@ export function viewSubtitle(view: ViewDef): string {
   const n = (v: number) => v.toFixed(2).replace(".", ",");
   if (fp) {
     const r = rangeOf(view, fp.type);
+    if (fp.type === "geral") return `${s} · planta geral: do piso até a laje de teto, forro em hachura`;
     return `${s} · ${fp.type === "teto" ? "planta de teto: base na laje de teto" : "planta de piso: base no piso"}, ${n(r.below)} m abaixo e ${n(r.above)} m acima`;
   }
   if (view.kind === "planta") return `${s} · corte a ${n(view.cutHeight ?? 1.2)} m do piso`;

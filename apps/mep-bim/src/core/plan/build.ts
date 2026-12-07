@@ -127,6 +127,11 @@ export const BOX_SYMBOL: Record<BoxKind, SymbolPrim[]> = {
   parede: [{ t: "poly", pts: [[-1.8, 0], [1.8, 0], [1.8, 1.4], [-1.8, 1.4]], closed: true, fill: true }],
 };
 
+/** Forro (planta geral): cinza-claro com transparência. */
+export const CEILING_FILL = "#c8c8c8";
+export const CEILING_OPACITY = 0.45;
+export const isCeilingCovering = (e: ElementInfo) => e.ifcType === "IFCCOVERING" && /CEILING/i.test(e.predefinedType ?? "");
+
 /** Tipos cortados com hachura cheia (poché). */
 const POCHE_TYPES = new Set(["IFCWALL", "IFCWALLSTANDARDCASE", "IFCCOLUMN", "IFCCURTAINWALL", "IFCMEMBER", "IFCPILE"]);
 const OPENING_TYPES = new Set(["IFCDOOR", "IFCWINDOW"]);
@@ -141,12 +146,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   const level = idx >= 0 ? levels[idx].level : 0;
   const nextLevel = idx >= 0 && idx < levels.length - 1 ? levels[idx + 1].level : Infinity;
   const R = input.range;
-  const cutY = R ? (R.type === "piso" ? R.base + R.above : R.base - R.below) : level + input.cutHeight;
+  // Piso e geral: arquitetura do piso até o corte; teto: da laje para baixo.
+  const floorLike = !!R && R.type !== "teto";
+  const cutY = R ? (R.cut ?? (floorLike ? R.base + R.above : R.base - R.below)) : level + input.cutHeight;
   // Faixas: instalações (abaixo e acima) e demais elementos (só acima no piso, só abaixo no teto).
   const mepLo = R ? R.base - R.below : -Infinity;
   const mepHi = R ? R.base + R.above : Infinity;
-  const archLo = R ? (R.type === "piso" ? R.base : R.base - R.below) : -Infinity;
-  const archHi = R ? (R.type === "piso" ? R.base + R.above : R.base) : Infinity;
+  const archLo = R ? (floorLike ? R.base : R.base - R.below) : -Infinity;
+  const archHi = R ? (floorLike ? cutY : R.base) : Infinity;
   const inStorey = R ? (y: number) => y >= mepLo - 0.02 && y <= mepHi + 0.02 : (y: number) => y >= level - 0.05 && y < nextLevel - 0.05;
   /** Faixa vertical [lo, hi] dentro da faixa de instalações. */
   const inMepRange = (lo: number, hi: number) => (R ? hi >= mepLo - 0.02 && lo <= mepHi + 0.02 : inStorey(lo));
@@ -205,7 +212,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (e.planSymbol?.length && !OPENING_TYPES.has(e.ifcType)) {
       const lo0 = e.bbox.min[1];
       const hi0 = e.bbox.max[1];
-      const inPlan = R ? R.type === "piso" && lo0 < archHi && hi0 > archLo - 0.05 : inStorey(lo0);
+      const inPlan = R ? floorLike && lo0 < archHi && hi0 > archLo - 0.05 : inStorey(lo0);
       if (inPlan) {
         const layout = isLayoutElement(e);
         for (const line of e.planSymbol) {
@@ -288,6 +295,22 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (e.ifcType === "IFCDOOR" && e.frame && R?.type !== "teto") prims.push(...doorSwing(e, mesh.positions, mesh.indices, plan, input.spaces ?? [], input.doors?.[e.globalId], R ? R.base : level));
   }
 
+  // ---- Forro (planta geral): hachura cheia cinza-claro com transparência ----------------------
+  if (R?.type === "geral") {
+    const top = R.base + R.above;
+    for (const e of input.elements) {
+      if (!isCeilingCovering(e) || !input.disciplines.has(e.discipline) || !e.bbox) continue;
+      const lo = e.bbox.min[1];
+      if (lo < R.base + 1.8 || lo > top) continue;
+      const mesh = input.meshes.get(e.expressID);
+      if (!mesh) continue;
+      const y = (lo + e.bbox.max[1]) / 2;
+      const segs = cutMesh(mesh.positions, mesh.indices, y).map(({ a, b }): [P2, P2] => [plan(a), plan(b)]);
+      for (const ch of chainSegments(segs))
+        if (ch.closed) prims.push({ t: "poly", pts: ch.points, closed: true, weight: PEN.vista, fill: CEILING_FILL, opacity: CEILING_OPACITY, layer: "ARQ-FORRO", color: CEILING_FILL, id: e.expressID });
+    }
+  }
+
   // ---- Vigas (projeção tracejada, verde com 50% de transparência) ---------------------------
   if (bo?.show && input.disciplines.has("estrutura")) {
     // Piso: vigas da laje deste pavimento (topo junto ao nível). Teto: as do pavimento de cima.
@@ -340,7 +363,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // sem faixa: os do pavimento.
     const def = COMPONENT_BY_ID[p.componentId];
     // Na planta de piso, os pontos de parede do pavimento aparecem em qualquer altura (baixa, média, alta).
-    const wallOnFloorPlan = R?.type === "piso" && def.mounting === "parede" && p.storey === storey;
+    const wallOnFloorPlan = floorLike && def.mounting === "parede" && p.storey === storey;
     if (R ? !inStorey(p.position[1]) && !wallOnFloorPlan : p.storey !== storey) continue;
     if (!input.disciplines.has(def.discipline)) continue;
     // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
