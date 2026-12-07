@@ -62,7 +62,7 @@ export const setHostLoader = (fn: HostLoader | null) => {
 };
 
 /** Salvar, abrir e exportar o projeto do app. */
-export function useProjectFiles(store: PointsStore, model: LoadedModel | null, fileName: string | null, onOpened?: () => void, hostPath: string | null = null) {
+export function useProjectFiles(store: PointsStore, model: LoadedModel | null, fileName: string | null, onOpened?: (opened: { points: { storey: string | null; componentId: string }[] }) => void, hostPath: string | null = null) {
   const [message, setMessage] = useState<string | null>(null);
   const file = useProjectFile();
 
@@ -123,7 +123,7 @@ export function useProjectFiles(store: PointsStore, model: LoadedModel | null, f
       store.reset(d);
       setProjectFile({ path: f.path, name: f.name });
       const { points, runs, circuits } = d;
-      onOpened?.();
+      onOpened?.(d);
       setMessage(
         `Projeto ${f.name}: ${points.length} pontos, ${runs.length} trechos e ${circuits.length} circuitos.` +
           (added ? ` ${added} elemento(s) da biblioteca do projeto foram acrescentados à biblioteca deste computador.` : ""),
