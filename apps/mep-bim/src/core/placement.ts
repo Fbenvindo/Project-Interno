@@ -7,6 +7,8 @@ export interface SurfaceHit {
   point: Vec3;
   /** Normal da face atingida, apontando para o observador. */
   normal: Vec3;
+  /** Nível (Y) do piso do pavimento em que se está locando, quando conhecido (planta de um pavimento). */
+  floorLevel?: number;
 }
 
 export interface PlacementOptions {
@@ -29,6 +31,8 @@ export interface Placement {
   rotation: number;
   /** Superfície de referência: piso (parede e piso) ou teto (teto). */
   refLevel: number;
+  /** Nível do piso do pavimento do ponto, quando conhecido (decide o pavimento em vez de refLevel). */
+  storeyFloor?: number;
 }
 
 /** Dimensões do componente em metros: [largura, profundidade, altura]. */

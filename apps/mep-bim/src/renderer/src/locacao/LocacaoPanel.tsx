@@ -181,14 +181,18 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         const storey = storeyAt(hit.point[1], model.storeyLevels);
         floorLevel = floor ?? model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
       }
+      let storeyFloor = hit.floorLevel;
       if (d.mounting === "teto" && hit.normal[1] < -0.7) {
         // Forro, entreforro ou laje: o plano de referência vem do modelo ou da altura informada.
-        const floorY = floorLevelAt(hit.point[1], model.storeyLevels);
+        // Na planta, o pavimento é o da planta (a laje de cima pode ficar no nível do pavimento seguinte).
+        const floorY = hit.floorLevel ?? floorLevelAt(hit.point[1], model.storeyLevels);
+        storeyFloor = floorY;
         const y = resolveCeiling(d, mount, hit.point[0], hit.point[2], floorY);
         hit = { point: [hit.point[0], y, hit.point[2]], normal: [0, -1, 0] };
         if (mount.ref === "entreforro") h = 0;
       }
-      return computePlacement(d, hit, { height: h, rotation, snap, floorLevel });
+      const pl = computePlacement(d, hit, { height: h, rotation, snap, floorLevel });
+      return storeyFloor != null ? { ...pl, storeyFloor } : pl;
     },
     [viewer, acceptFloor, model.storeyLevels, resolveCeiling],
   );
@@ -206,7 +210,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
       const r = L.areaBy === "quantidade" ? L.rows : countForSpacing(p2[2] - p1[2], L.spacing);
       const k = L.areaBy === "quantidade" ? L.cols : countForSpacing(p2[0] - p1[0], L.spacing);
       if (r * k > MAX_AREA_POINTS) return [];
-      return gridPoints(p1, p2, r, k).map((gp) => place(d, { point: gp, normal: c.normal }, L.height, (L.rotationDeg * Math.PI) / 180, 0, L.ceiling));
+      return gridPoints(p1, p2, r, k).map((gp) => place(d, { point: gp, normal: c.normal, floorLevel: c.floorLevel }, L.height, (L.rotationDeg * Math.PI) / 180, 0, L.ceiling));
     },
     [place],
   );
@@ -215,6 +219,10 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     const p = model.coordinates.worldToIfc(v);
     return [p[0], p[1]];
   };
+
+  /** Pavimento do ponto: o da planta em que se loca, quando conhecido; senão, pela superfície de fixação. */
+  const pointStorey = (d: ComponentDef, pl: Placement) =>
+    pl.storeyFloor != null ? storeyAt(pl.storeyFloor + 0.01, model.storeyLevels) : storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels);
 
   const buildPoints = (d: ComponentDef, placements: Placement[]): PlacedPoint[] => {
     const L = live.current;
@@ -233,7 +241,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         refLevel: pl.refLevel,
         ...(d.mounting === "teto" ? { ceiling: { ...L.ceiling } } : {}),
         ...(L.assembly && supportsAssembly(d) ? { assembly: { ...L.assembly, modules: [...L.assembly.modules] } } : {}),
-        storey: storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels),
+        storey: pointStorey(d, pl),
         system: L.system.trim(),
         params: { ...withoutEmptyIdent(L.params), ...(room ? { Ambiente: spaceLabel(room) } : {}) },
       };
@@ -288,7 +296,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
           : place(d, hit, L.height, (L.rotationDeg * Math.PI) / 180, L.snapMm / 1000, L.ceiling);
         if (!pl.ok) setStatus(pl.reason ?? "");
         else {
-          const storey = storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels);
+          const storey = pointStorey(d, pl);
           setTargetStorey(storey);
           setStatus(`${mp ? `Mover ${mp.tag}` : d.label} · ${storey ?? "sem pavimento"} · ${instructions(d, L.mode, L.corner != null, mp != null)}`);
         }
@@ -308,7 +316,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
             position: pl.position,
             rotation: pl.rotation,
             refLevel: pl.refLevel,
-            storey: storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels),
+            storey: pointStorey(d, pl),
           }));
           setMoveId(null);
           return;
@@ -325,7 +333,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
           if (!L.corner) {
             const pl = place(d, hit, L.height, 0, L.snapMm / 1000, L.ceiling);
             if (!pl.ok) return;
-            const snapped: SurfaceHit = { point: [pl.position[0], hit.point[1], pl.position[2]], normal: hit.normal };
+            const snapped: SurfaceHit = { point: [pl.position[0], hit.point[1], pl.position[2]], normal: hit.normal, floorLevel: hit.floorLevel };
             setCorner(snapped);
             return;
           }

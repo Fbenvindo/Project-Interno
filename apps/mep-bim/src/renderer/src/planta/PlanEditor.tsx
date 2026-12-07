@@ -362,6 +362,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
           normal: [0, 1, 0],
         };
       }
+      // A planta é de um pavimento: o ponto entra nele (o teto achado pode estar no nível do pavimento de cima).
+      if (hit) hit = { ...hit, floorLevel: level };
       const top = planToWorld(p, level + 100);
       return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint } };
     },
