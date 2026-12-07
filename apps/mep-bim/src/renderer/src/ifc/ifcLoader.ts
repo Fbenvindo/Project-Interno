@@ -3,13 +3,16 @@
 import { loadIfc, modelFromData, type LoadedModel } from "../../../ifc/loadIfc";
 import { getIfcApi } from "../platform";
 import type { WorkerRequest, WorkerResponse } from "./ifcWorker";
-import { cachePut } from "./modelCache";
+import { cachePut, type CachePutResult } from "./modelCache";
 import { isSebmod, readSebmodBytes, sebmodToData } from "../../../ifc/sebmod";
 
 export interface LoadInfo {
   fromCache: boolean;
   ms: number;
 }
+
+/** Andamento da gravação no cache, depois de o modelo aparecer. */
+export type CacheStatus = { state: "saving"; fraction: number } | { state: CachePutResult };
 
 const CACHE_PREF = "smarteasybim.modelCache";
 
@@ -33,7 +36,7 @@ export function setModelCacheEnabled(on: boolean) {
 let worker: Worker | null = null;
 let workerFailed = false;
 let nextId = 1;
-const pending = new Map<number, { name: string; resolve: (r: { model: LoadedModel; info: LoadInfo }) => void; reject: (e: Error) => void; progress: (stage: string, fraction: number) => void }>();
+const pending = new Map<number, { name: string; onCache?: (s: CacheStatus) => void; resolve: (r: { model: LoadedModel; info: LoadInfo }) => void; reject: (e: Error) => void; progress: (stage: string, fraction: number) => void }>();
 
 function getWorker(): Worker | null {
   if (worker || workerFailed) return worker;
@@ -50,7 +53,13 @@ function getWorker(): Worker | null {
           p.resolve({ model: modelFromData(msg.data), info: { fromCache: msg.fromCache, ms: msg.ms } });
           // Grava no cache em segundo plano, bloco a bloco, depois de o modelo aparecer.
           const key = msg.cacheKey;
-          if (key) setTimeout(() => void cachePut(key, p.name, msg.data), 300);
+          if (key) {
+            const report = p.onCache ?? (() => {});
+            report({ state: "saving", fraction: 0 });
+            setTimeout(() => {
+              void cachePut(key, p.name, msg.data, (fraction) => report({ state: "saving", fraction })).then((state) => report({ state }));
+            }, 300);
+          }
         } else p.reject(new Error(msg.message));
         // O WebAssembly do leitor não devolve memória: depois de processar um IFC (ou de um
         // erro, que pode deixá-lo inutilizável), o leitor é trocado por um novo.
@@ -109,7 +118,7 @@ export function warmIfcWorker() {
 export async function loadIfcModel(
   file: { name: string; data: Uint8Array },
   onProgress: (stage: string, fraction: number) => void = () => {},
-  opts: { transfer?: boolean } = {},
+  opts: { transfer?: boolean; onCache?: (s: CacheStatus) => void } = {},
 ): Promise<{ model: LoadedModel; info: LoadInfo }> {
   // Modelo exportado do Revit pelo plugin (.sebmod): já vem pronto, sem o leitor IFC.
   if (isSebmod(file.name, file.data)) {
@@ -126,7 +135,7 @@ export async function loadIfcModel(
     try {
       return await new Promise((resolve, reject) => {
         const id = nextId++;
-        pending.set(id, { name: file.name, resolve, reject, progress: onProgress });
+        pending.set(id, { name: file.name, onCache: opts.onCache, resolve, reject, progress: onProgress });
         const req: WorkerRequest = { id, name: file.name, bytes: file.data, wasmPath: new URL("wasm/", document.baseURI).href, useCache: modelCacheEnabled() };
         w.postMessage(req, opts.transfer ? [file.data.buffer] : []);
       });

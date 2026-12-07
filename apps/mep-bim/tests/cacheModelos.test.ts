@@ -5,7 +5,7 @@ import { IfcAPI } from "web-ifc";
 import { ifcDataBuffers } from "../src/ifc/ifcDataBuffers";
 import { extractIfc, modelFromData, type IfcData } from "../src/ifc/loadIfc";
 import { chunksOfMeshes, meshesOfChunks } from "../src/ifc/meshChunks";
-import { entriesToEvict } from "../src/renderer/src/ifc/modelCache";
+import { cacheLimitFor, CACHE_CEIL_BYTES, CACHE_MAX_BYTES, entriesToEvict } from "../src/renderer/src/ifc/modelCache";
 
 let data: IfcData;
 
@@ -68,5 +68,15 @@ describe("cotas dos pavimentos", () => {
     const bad = extractIfc(api, new Uint8Array(Buffer.from(shifted, "latin1")));
     expect(bad.storeyLevels.map((s) => s.level.toFixed(3))).toEqual(ok.storeyLevels.map((s) => s.level.toFixed(3)));
     expect(ok.storeyLevels.map((s) => Math.round(s.level * 100) / 100)).toEqual([ok.storeyLevels[0].level, ok.storeyLevels[0].level + 3].map((v) => Math.round(v * 100) / 100));
+  });
+});
+
+describe("limite do cache", () => {
+  const GB = 1024 ** 3;
+  it("acompanha a cota do disco entre 3 GB e 40 GB", () => {
+    expect(cacheLimitFor(undefined)).toBe(CACHE_MAX_BYTES);
+    expect(cacheLimitFor(2 * GB)).toBe(CACHE_MAX_BYTES);
+    expect(cacheLimitFor(20 * GB)).toBe(10 * GB);
+    expect(cacheLimitFor(500 * GB)).toBe(CACHE_CEIL_BYTES);
   });
 });

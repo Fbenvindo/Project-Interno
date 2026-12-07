@@ -13,6 +13,28 @@ const META = "indice";
 /** Limites do cache: o que passar disso sai, do usado há mais tempo para o mais recente. */
 export const CACHE_MAX_BYTES = 3 * 1024 ** 3;
 export const CACHE_MAX_ENTRIES = 12;
+/** Teto do cache quando o disco tem espaço (modelos de várias centenas de MB passam de 3 GB). */
+export const CACHE_CEIL_BYTES = 40 * 1024 ** 3;
+
+/**
+ * Limite do cache neste computador: metade da cota do navegador/app (que acompanha o espaço
+ * livre do disco), entre 3 GB e 40 GB.
+ */
+export function cacheLimitFor(quota: number | undefined): number {
+  if (!quota || !Number.isFinite(quota)) return CACHE_MAX_BYTES;
+  return Math.min(CACHE_CEIL_BYTES, Math.max(CACHE_MAX_BYTES, Math.floor(quota * 0.5)));
+}
+
+export async function cacheLimitBytes(): Promise<number> {
+  try {
+    const est = await navigator.storage?.estimate?.();
+    return cacheLimitFor(est?.quota);
+  } catch {
+    return CACHE_MAX_BYTES;
+  }
+}
+
+export type CachePutResult = "saved" | "too-large" | "failed";
 
 export interface CacheEntry {
   key: string;
@@ -101,10 +123,13 @@ export async function cacheGet(key: string): Promise<IfcData | null> {
  * travar a interface por muito tempo nem copiar o modelo inteiro de uma vez. O índice é gravado
  * por último: uma gravação interrompida não é usada. Modelos maiores que o limite não entram.
  */
-export async function cachePut(key: string, name: string, d: IfcData): Promise<boolean> {
+export async function cachePut(key: string, name: string, d: IfcData, onProgress: (fraction: number) => void = () => {}): Promise<CachePutResult> {
   const bytes = dataBytes(d);
-  if (bytes > CACHE_MAX_BYTES) return false;
+  const limit = await cacheLimitBytes();
+  if (bytes > limit) return "too-large";
   try {
+    // Pede ao navegador/app para não apagar o cache sozinho quando o disco aperta.
+    await navigator.storage?.persist?.().catch(() => false);
     const db = await open();
     try {
       const { geometry, ...base } = d;
@@ -115,20 +140,23 @@ export async function cachePut(key: string, name: string, d: IfcData): Promise<b
         tx = db.transaction(DATA, "readwrite");
         tx.objectStore(DATA).put(geometry[i], chunkKey(key, i));
         await done(tx);
+        onProgress((i + 1) / geometry.length);
         // Deixa a interface respirar entre um bloco e outro.
         await new Promise((r) => setTimeout(r, 0));
       }
       tx = db.transaction(META, "readwrite");
       tx.objectStore(META).put({ key, name, bytes, usedAt: Date.now(), chunks: geometry.length } satisfies CacheEntry);
       await done(tx);
-      await evict(db);
-      return true;
+      await evict(db, limit);
+      return "saved";
     } finally {
       db.close();
     }
   } catch (e) {
     console.warn("Não foi possível gravar o modelo no cache:", e);
-    return false;
+    // Gravação incompleta: tira os blocos já gravados para não ocupar espaço à toa.
+    void cacheDelete(key);
+    return "failed";
   }
 }
 
@@ -148,11 +176,26 @@ export function entriesToEvict(entries: CacheEntry[], maxBytes = CACHE_MAX_BYTES
   return out;
 }
 
-async function evict(db: IDBDatabase) {
+async function cacheDelete(key: string) {
+  try {
+    const db = await open();
+    try {
+      const tx = db.transaction(DATA, "readwrite");
+      tx.objectStore(DATA).delete(IDBKeyRange.bound(key, `${key}\uffff`));
+      await done(tx);
+    } finally {
+      db.close();
+    }
+  } catch {
+    /* sem cache */
+  }
+}
+
+async function evict(db: IDBDatabase, maxBytes: number) {
   const tx = db.transaction([DATA, META], "readwrite");
   const all = (await request(tx.objectStore(META).getAll())) as CacheEntry[];
   const byKey = new Map(all.map((e) => [e.key, e]));
-  for (const key of entriesToEvict(all)) {
+  for (const key of entriesToEvict(all, maxBytes)) {
     tx.objectStore(DATA).delete(key);
     for (let i = 0; i < (byKey.get(key)?.chunks ?? 0); i++) tx.objectStore(DATA).delete(chunkKey(key, i));
     tx.objectStore(META).delete(key);
