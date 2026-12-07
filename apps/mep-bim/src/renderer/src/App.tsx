@@ -670,10 +670,30 @@ export function App() {
           setProgress(stage);
           setProgressFrac(f);
         },
-        { transfer: true },
+        {
+          transfer: true,
+          // Depois de processado, o modelo é guardado no cache para abrir rápido da próxima vez.
+          onCache: (c) =>
+            setLoadNote((note) => {
+              const base = (note ?? "").split(" · ")[0];
+              const tail =
+                c.state === "saving"
+                  ? `guardando no cache ${Math.round(c.fraction * 100)}% (não feche o app)`
+                  : c.state === "saved"
+                    ? "guardado no cache: a próxima abertura será rápida"
+                    : c.state === "too-large"
+                      ? "grande demais para o cache deste computador"
+                      : "não foi possível guardar no cache (espaço em disco?)";
+              return `${base} · ${tail}`;
+            }),
+        },
       );
       const secs = info.ms < 100 ? "menos de 0,1" : (info.ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
-      setLoadNote(info.fromCache ? `Aberto do cache em ${secs} s` : `Processado em ${secs} s`);
+      setLoadNote((note) => {
+        const head = info.fromCache ? `Aberto do cache em ${secs} s` : `Processado em ${secs} s`;
+        const tail = note?.includes(" · ") && !info.fromCache ? note.slice(note.indexOf(" · ")) : "";
+        return head + tail;
+      });
       setProgress("Montando a vista 3D");
       await new Promise((r) => setTimeout(r, 20));
       modelRef.current = loaded;
