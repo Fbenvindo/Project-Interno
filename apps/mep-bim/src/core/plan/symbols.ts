@@ -296,7 +296,9 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
   // Caixa em tamanho real: mm do modelo / escala = mm de papel.
   const bh = BOX_REAL_MM.profundidade / scale;
   const bw = (asm.box === "4x2" ? BOX_REAL_MM.largura4x2 : BOX_REAL_MM.largura4x4) / scale;
-  const prims: SymbolPrim[] = [box(bw, bh, [0, bh / 2])];
+  // Embutida: a caixa fica dentro da parede (atrás da face, y < 0); condulete aparente: fora, no ambiente.
+  const out = asm.install === "aparente" ? bh : 0;
+  const prims: SymbolPrim[] = [box(bw, bh, [0, out - bh / 2])];
   if (asm.install === "aparente") prims.push({ t: "line", a: [-bw / 2, 0], b: [bw / 2, bh] });
 
   // Riscos e módulos no tamanho-base, com origem no topo da caixa; depois ampliados e deslocados.
@@ -314,12 +316,12 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     sym.push(...st.prims);
     top = Math.max(top, st.top);
   }
-  prims.push(...shiftPrims(scalePrims(sym, k), bh));
+  prims.push(...shiftPrims(scalePrims(sym, k), out));
 
   return {
     footprint: false,
     prims,
-    labelOffset: bh + (top + 1.8) * k,
+    labelOffset: out + (top + 1.8) * k,
     description: `${modulesText(asm.modules)} (h = ${Math.round(heightMm)} mm) — ${boxLabel(asm)}`,
   };
 }

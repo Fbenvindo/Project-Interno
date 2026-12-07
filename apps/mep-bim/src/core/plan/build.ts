@@ -338,8 +338,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   for (const p of input.points) {
     // Com faixa: os pontos pela altura (inclusive os do pavimento de baixo, junto à laje);
     // sem faixa: os do pavimento.
-    if (R ? !inStorey(p.position[1]) : p.storey !== storey) continue;
     const def = COMPONENT_BY_ID[p.componentId];
+    // Na planta de piso, os pontos de parede do pavimento aparecem em qualquer altura (baixa, média, alta).
+    const wallOnFloorPlan = R?.type === "piso" && def.mounting === "parede" && p.storey === storey;
+    if (R ? !inStorey(p.position[1]) && !wallOnFloorPlan : p.storey !== storey) continue;
     if (!input.disciplines.has(def.discipline)) continue;
     // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
     const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
@@ -372,6 +374,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
           prims.push({ t: "poly", pts: [pts[0], pts[1], pts[2]], closed: true, weight: PEN.simbolo, fill: color, layer: `${prefix}-PONTOS`, color, id: p.id });
         }
       }
+    }
+    if (own && !wall) {
+      // Símbolo próprio em tamanho real (mm): cada polilinha fechada é um contorno.
+      const closed = own.filter((l) => l.length > 2 && Math.hypot(l[0][0] - l[l.length - 1][0], l[0][1] - l[l.length - 1][1]) < 1e-6);
+      if (closed.length) stops.push({ c: center, prims: closed.map((l): SymbolPrim => ({ t: "poly", pts: l.map(([x, z]): P2 => [x / 1000, z / 1000]), closed: true })), r, f, k: 1 });
     }
     if (!own && !wall) {
       if (sym.footprint) {

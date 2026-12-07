@@ -185,6 +185,19 @@ describe("planta do pavimento", () => {
     expect(end[0]).toBeCloseTo(Math.min(...xs), 6);
   });
 
+  it("caixa octogonal na laje: octógono de 100 mm em tamanho real; o eletroduto para na face", () => {
+    const co = point("caixa-octogonal-laje", [3, 6, 3], [0, 0, -1], "CO1");
+    const c = model.coordinates.worldToIfc(co.position);
+    const r = run("eletroduto-pvc", [[1, c[1], 2.8], [c[0], c[1], 2.8]], "ELD-3");
+    const d = buildPlan(input({ runs: [r], points: [co] }));
+    const oct = byLayer(d.prims, "ELE-PONTOS").find((p) => p.t === "poly" && p.id === co.id) as Extract<Prim, { t: "poly" }>;
+    expect(oct.pts).toHaveLength(9);
+    const xs = oct.pts.map((q) => q[0]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.1, 3); // 100 mm entre faces
+    const l = byLayer(d.prims, "ELE-TRECHOS").find((p) => p.t === "line") as Extract<Prim, { t: "line" }>;
+    expect(Math.max(l.a[0], l.b[0])).toBeCloseTo(c[0] - 0.05, 3);
+  });
+
   it("nome e área dos ambientes no centro", () => {
     const d = buildPlan(input({ spaces: model.spaces }));
     const texts = byLayer(d.prims, "ARQ-AMBIENTES").map((p) => (p.t === "text" ? p.text : ""));

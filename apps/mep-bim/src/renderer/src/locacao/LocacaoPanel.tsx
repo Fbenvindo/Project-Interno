@@ -53,6 +53,10 @@ interface Props {
   groups?: string[];
   /** Componente escolhido na faixa de ferramentas (n muda a cada clique). */
   preset?: { componentId: string; n: number } | null;
+  /** Pavimento da vista ativa (mostrado no painel até o cursor apontar o modelo). */
+  storey?: string;
+  /** Fixação do componente escolhido: a planta passa a ser a de teto (itens de teto) ou a de piso. */
+  onMounting?: (mounting: ComponentDef["mounting"]) => void;
 }
 
 type Mode = "ponto" | "area" | "ambiente";
@@ -70,7 +74,7 @@ const FLOOR_TYPES = new Set(["IFCSLAB", "IFCCOVERING", "IFCROOF", "IFCRAMP", "IF
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
 
-export function LocacaoPanel({ model, fileName, store, viewer, elementById, selection, onSelect, systems, groups, preset }: Props) {
+export function LocacaoPanel({ model, fileName, store, viewer, elementById, selection, onSelect, systems, groups, preset, storey: viewStorey, onMounting }: Props) {
   const [componentId, setComponentId] = useState<string | null>(null);
   const [height, setHeight] = useState(0);
   const [ceiling, setCeiling] = useState<CeilingMount>(DEFAULT_CEILING);
@@ -94,6 +98,13 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   const [caixa, setCaixa] = useState<string | null>(null);
 
   const def = componentId ? COMPONENT_BY_ID[componentId] : null;
+  /** Pavimento onde o próximo ponto entra (pelo cursor); antes disso, o da vista. */
+  const [targetStorey, setTargetStorey] = useState<string | null>(null);
+  const mounting = def?.mounting;
+  useEffect(() => {
+    if (mounting) onMounting?.(mounting);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounting]);
   const points = store.points;
   const movingPoint = moveId != null ? points.find((p) => p.id === moveId) ?? null : null;
   const selectedPoints = useMemo(() => points.filter((p) => selection.includes(p.id)), [points, selection]);
@@ -107,6 +118,8 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     const d = COMPONENT_BY_ID[id];
     setHeight(d.defaultHeight);
     setSystem(d.system);
+    // Caixa octogonal: embutida na laje (não no forro).
+    if (id === "caixa-octogonal-laje") setCeiling((c) => ({ ...c, ref: "laje" }));
     setParams(defaultParams(d));
     setAssembly(defaultAssembly(d));
     setMode("ponto");
@@ -276,6 +289,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         if (!pl.ok) setStatus(pl.reason ?? "");
         else {
           const storey = storeyForMounting(d.mounting, pl.refLevel, model.storeyLevels);
+          setTargetStorey(storey);
           setStatus(`${mp ? `Mover ${mp.tag}` : d.label} · ${storey ?? "sem pavimento"} · ${instructions(d, L.mode, L.corner != null, mp != null)}`);
         }
         return [preview(d, pl, mp ? (mp.assembly ?? null) : L.assembly)];
@@ -476,6 +490,10 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
           </h3>
           <div className="muted small">
             Fixação em {MOUNTING_LABEL[def.mounting]} · {def.size.join("×")} mm · etiqueta {def.tagPrefix}n
+          </div>
+          <div className="place-storey">
+            Pavimento: <strong>{targetStorey ?? viewStorey ?? "aponte no modelo"}</strong>
+            <span className="muted small"> · aparece na planta de {def.mounting === "teto" ? "teto" : "piso"}</span>
           </div>
           {assembly && supportsAssembly(def) && (
             <div className="assembly-config">
