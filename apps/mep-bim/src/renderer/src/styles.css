@@ -2984,3 +2984,11 @@ h3 {
   border: 1px solid var(--border-strong);
   vertical-align: middle;
 }
+
+.place-storey {
+  margin: 6px 0 2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft, rgba(14, 116, 144, 0.08));
+  font-size: 12px;
+}

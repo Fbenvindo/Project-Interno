@@ -1921,6 +1921,12 @@ export function App() {
             systems={allSystems}
             groups={disc?.groups}
             preset={{ componentId: tool.componentId, n: tool.n }}
+            storey={storey}
+            onMounting={(mt) => {
+              // Itens de teto aparecem na planta de teto; os de parede e piso, na de piso.
+              const want = mt === "teto" ? "teto" : "piso";
+              if (view === "planta" && floorPlan && floorPlan.type !== want) setPlanKey(PLAN_PREFIX[floorPlan.section][want]);
+            }}
           />
         );
       case "tracado":

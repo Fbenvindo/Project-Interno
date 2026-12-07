@@ -73,6 +73,13 @@ const P = {
 type Def = Omit<ComponentDef, "params"> & { params?: ComponentParam[] };
 const def = (d: Def): ComponentDef => ({ params: [], ...d });
 
+/** Octógono da caixa 4×4 (100 mm entre faces), em mm, fechado. */
+const OCTAGON_100: [number, number][] = Array.from({ length: 9 }, (_, i): [number, number] => {
+  const t = (((i % 8) + 0.5) * Math.PI) / 4;
+  const r = 50 / Math.cos(Math.PI / 8);
+  return [Math.round(r * Math.cos(t) * 100) / 100, Math.round(r * Math.sin(t) * 100) / 100];
+});
+
 export const COMPONENTS: ComponentDef[] = [
   // ---- Iluminação ----------------------------------------------------------
   def({ id: "lum-embutir-6060", group: "Iluminação", label: "Luminária de embutir 600×600", discipline: "eletrica", ifcType: "IFCLIGHTFIXTURE", predefinedType: "POINTSOURCE", mounting: "teto", defaultHeight: 0, size: [600, 600, 80], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "L", params: [P.potW(40), P.fluxo(3600), P.tensao(220), P.circuito()] }),
@@ -92,6 +99,8 @@ export const COMPONENTS: ComponentDef[] = [
   def({ id: "interruptor-intermediario", group: "Tomadas e comandos", label: "Interruptor intermediário (four-way)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "TOGGLESWITCH", mounting: "parede", defaultHeight: 1100, size: [60, 40, 105], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "S", params: [P.circuito()] }),
   def({ id: "interruptor-bipolar", group: "Tomadas e comandos", label: "Interruptor bipolar", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "TOGGLESWITCH", mounting: "parede", defaultHeight: 1100, size: [60, 40, 105], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "S", params: [P.circuito()] }),
   def({ id: "quadro-distribuicao", group: "Tomadas e comandos", label: "Quadro de distribuição", discipline: "eletrica", ifcType: "IFCELECTRICDISTRIBUTIONBOARD", predefinedType: "DISTRIBUTIONBOARD", mounting: "parede", defaultHeight: 1500, size: [500, 150, 700], shape: "caixa", system: "Distribuição", systemType: "ELECTRICAL", tagPrefix: "QD", params: [{ name: "Sistema", default: "3F-127/220" }] }),
+  // Caixa octogonal 4×4 embutida na laje (ponto de luz): em planta, o octógono em tamanho real.
+  def({ id: "caixa-octogonal-laje", group: "Tomadas e comandos", label: "Caixa octogonal 4×4 (laje)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "cilindro", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CO", params: [P.circuito()], planLines: [OCTAGON_100] }),
   def({ id: "caixa-passagem-teto", group: "Tomadas e comandos", label: "Caixa de passagem (teto)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "cilindro", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CP" }),
 
   // ---- Telecom e segurança -------------------------------------------------
