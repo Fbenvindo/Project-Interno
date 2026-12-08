@@ -2719,6 +2719,30 @@ h3 {
   font-size: 12px;
   padding: 1px 0;
 }
+.vis-ghost {
+  border: 1px solid transparent;
+  background: none;
+  color: var(--muted, #888);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.vis-ghost:hover:not(:disabled) {
+  opacity: 1;
+  border-color: var(--border);
+}
+.vis-ghost.on {
+  opacity: 1;
+  color: var(--accent, #2f80ed);
+  border-color: currentColor;
+}
+.vis-ghost:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
 .hide-bar {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
@@ -2991,4 +3015,53 @@ h3 {
   border-radius: 6px;
   background: var(--accent-soft, rgba(14, 116, 144, 0.08));
   font-size: 12px;
+}
+
+/* Grupos de instalações */
+.group-edit-bar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 6px 10px;
+  border: 1px solid var(--accent, #2f80ed);
+  border-radius: 6px;
+  background: var(--panel, #fff);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-size: 12px;
+}
+.grupos-panel .grupo-sel,
+.grupos-panel .grupo-new,
+.grupos-panel .grupo-edit {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.grupos-panel .grupo-edit {
+  border-color: var(--accent, #2f80ed);
+  font-size: 12px;
+}
+.grupo-list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+.grupo-list > li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.grupo-floors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
 }

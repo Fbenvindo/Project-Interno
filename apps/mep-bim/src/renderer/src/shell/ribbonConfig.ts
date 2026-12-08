@@ -37,6 +37,7 @@ export type ToolSpec =
   | { kind: "instalacoes" }
   | { kind: "perfil" }
   | { kind: "visibilidade" }
+  | { kind: "grupos" }
   | { kind: "desenho"; cmd: DraftCmd }
   | { kind: "arq"; elem: ArchKind; structural?: boolean }
   | { kind: "gestao" }
@@ -240,6 +241,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     {
       label: "Modificar",
       buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio")],
+    },
+    {
+      label: "Repetir",
+      buttons: [{ key: "grupos", label: "Grupos", icon: "predio", tool: { kind: "grupos" }, needsModel: true }],
     },
   ],
   geral: [

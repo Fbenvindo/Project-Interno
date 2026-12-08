@@ -7,7 +7,7 @@ import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
 import type { LoadedModel } from "../../ifc/loadIfc";
 import { cancelIfcLoad, loadIfcModel, warmIfcWorker } from "./ifc/ifcLoader";
-import { addToRule, elementKey, hiddenIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
+import { addToRule, elementKey, ghostIds, hiddenIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { ViewCube } from "./viewer/ViewCube";
 import { archIdOf, archProperties, buildArch, moveArch, raiseArch, storeyZ as archStoreyZ, worldMesh } from "../../core/arch";
@@ -39,7 +39,7 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { beamOptions, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
@@ -86,6 +86,8 @@ import { NovoProjetoDwg, type DwgFloorInput } from "./fundos/NovoProjetoDwg";
 import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
+import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
+import { finishEdit } from "../../core/groups";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
 
@@ -137,6 +139,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   instalacoes: "Medidas de cada forma de instalação dos eletrodutos neste empreendimento",
   perfil: "Torres, pavimentos comuns ou por torre, alturas e cotas do empreendimento",
   visibilidade: "O que fica oculto em todas as vistas, folhas e no 3D: modelos IFC, tipos de elemento, sistemas e elementos",
+  grupos: "Conjuntos de pontos e trechos repetidos (banheiro, apartamento ou pavimento tipo): editar uma cópia atualiza as demais",
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
@@ -189,6 +192,8 @@ export function App() {
   /** Nível de laje aberto em cada pavimento (0 = o primeiro). */
   const [subByStorey, setSubByStorey] = useState<Record<string, number>>({});
   const [storeyView, setStoreyView] = useState<string | null>(null);
+  /** Edição de um grupo em andamento (cópia sendo editada). */
+  const [groupEdit, setGroupEdit] = useState<GroupEdit | null>(null);
   const [editorCut, setEditorCut] = useState(1.2);
   const [section, setSection] = useState<SectionState>(NO_SECTION);
   const [sectionOpen, setSectionOpen] = useState(false);
@@ -306,6 +311,8 @@ export function App() {
   }, [allElements, fedLinks, modelOf, fileName]);
   /** Ids ocultos numa vista (regras da vista e gerais). */
   const hiddenFor = useCallback((v: ViewDef | null) => hiddenIds(allElements, modelOf, store.visibility, v?.hidden), [allElements, modelOf, store.visibility]);
+  /** Ids transparentes numa vista (regras da vista e gerais). */
+  const ghostFor = useCallback((v: ViewDef | null) => ghostIds(allElements, store.visibility, v?.hidden), [allElements, store.visibility]);
   const connected = useMemo(() => connectedPairs(store.runs, store.points), [store.runs, store.points]);
   const meshById = useMemo(() => new Map(planModel?.meshes.map((m) => [m.expressID, m]) ?? []), [planModel]);
 
@@ -410,6 +417,7 @@ export function App() {
       views: store.views,
       projectDisciplines: store.disciplines,
       hidden: hiddenFor,
+      ghost: ghostFor,
       doors: store.doors,
       underlays: store.underlays,
     };
@@ -447,7 +455,7 @@ export function App() {
     };
     const result = renderSheetViews(vps, sheet.format, info, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
@@ -968,7 +976,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -1289,7 +1297,7 @@ export function App() {
     v === "planta"
       ? activeViewDef && planKey.startsWith("view:")
         ? activeViewDef.name
-        : `${planTypeOpen === "teto" ? "Planta de teto" : "Planta de piso"} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`
+        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`
       : v === "3d"
         ? "Vista 3D"
         : v === "prancha"
@@ -1297,6 +1305,12 @@ export function App() {
           : "Fluxograma";
   /** Ids ocultos na planta aberta (visibilidade da vista e geral). */
   const planHidden = useMemo(() => hiddenFor(activeViewDef), [hiddenFor, activeViewDef]);
+  const planGhost = useMemo(() => ghostFor(activeViewDef), [ghostFor, activeViewDef]);
+  // 3D: transparência da vista 3D aberta (e da geral).
+  useEffect(() => {
+    if (!model) return;
+    viewerRef.current?.setTransparent(ghostFor(view === "3d" ? view3dDef : view === "planta" ? activeViewDef : null));
+  }, [model, ghostFor, view, view3dDef, activeViewDef, allElements]);
   /** Grava a vista (as plantas de documentação passam a existir no projeto na primeira alteração). */
   const updateView = useCallback(
     (def: ViewDef) => store.setViews((l) => (l.some((x) => x.id === def.id) ? l.map((x) => (x.id === def.id ? def : x)) : [...l, def]), def.id),
@@ -1499,7 +1513,7 @@ export function App() {
   const archLevels = useMemo(() => {
     if (!model) return { baseZ: 0, nextZ: 3 };
     const { z, next } = archStoreyZ(model.storeyLevels, archStorey, model.coordinates);
-    const base = planRange?.type === "piso" ? model.coordinates.worldToIfc([0, planRange.base, 0])[2] : z;
+    const base = planRange && planRange.type !== "teto" ? model.coordinates.worldToIfc([0, planRange.base, 0])[2] : z;
     return { baseZ: base, nextZ: Math.max(next, base + 0.5) };
   }, [model, archStorey, planRange]);
   const archTool = useArchTool({
@@ -1908,6 +1922,20 @@ export function App() {
       return <ProgramaTiposOnly onSection={(section) => chooseTool({ kind: "programa", section })} />;
     if (!model || !viewer) return <div className="empty-side">Abra um modelo IFC em Arquivo › Abrir IFC.</div>;
     switch (tool.kind) {
+      case "grupos":
+        return (
+          <GruposPanel
+            store={store}
+            viewer={viewer}
+            selection={selection}
+            onSelect={selectPoints}
+            storeyLevels={model.storeyLevels}
+            storey={storey}
+            editing={groupEdit}
+            onEdit={setGroupEdit}
+            onMessage={files.setMessage}
+          />
+        );
       case "fundos":
         return (
           <FundosPanel
@@ -1964,7 +1992,7 @@ export function App() {
             onMounting={(mt) => {
               // Itens de teto aparecem na planta de teto; os de parede e piso, na de piso.
               const want = mt === "teto" ? "teto" : "piso";
-              if (view === "planta" && floorPlan && floorPlan.type !== want) setPlanKey(PLAN_PREFIX[floorPlan.section][want]);
+              if (view === "planta" && floorPlan && floorPlan.type !== "geral" && floorPlan.type !== want) setPlanKey(PLAN_PREFIX[floorPlan.section][want]);
             }}
           />
         );
@@ -2348,7 +2376,7 @@ export function App() {
                     <button className={`view-tab ${view === "planta" ? "active" : ""}`} title={viewTabTitle("planta")} onClick={() => setView("planta")}>
                       {activeViewDef && planKey.startsWith("view:")
                         ? activeViewDef.name
-                        : `${planTypeOpen === "teto" ? "Planta de teto" : "Planta de piso"} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`}
+                        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`}
                     </button>
                     <button className="tab-close" title="Fechar esta aba" aria-label="Fechar planta" onClick={() => closeTab("planta")}>
                       ×
@@ -2402,15 +2430,15 @@ export function App() {
             <div className="view-tools">
             {model && view === "planta" && floorPlan && (
               <>
-                <div className="segmented small" role="group" aria-label="Planta de piso ou de teto">
-                  {(["piso", "teto"] as const).map((t) => (
+                <div className="segmented small" role="group" aria-label="Planta de piso, de teto ou geral">
+                  {(["piso", "teto", "geral"] as const).map((t) => (
                     <button
                       key={t}
                       className={floorPlan.type === t ? "on" : ""}
                       onClick={() => setPlanKey(PLAN_PREFIX[floorPlan.section][t])}
-                      title={t === "teto" ? "Vigas do pavimento de cima" : "Vigas da laje de baixo"}
+                      title={t === "teto" ? "Vigas do pavimento de cima" : t === "geral" ? "Do piso até o teto, com o forro hachurado" : "Vigas da laje de baixo"}
                     >
-                      {t === "piso" ? "Piso" : "Teto"}
+                      {t === "piso" ? "Piso" : t === "teto" ? "Teto" : "Geral"}
                     </button>
                   ))}
                 </div>
@@ -2451,10 +2479,12 @@ export function App() {
                     className="cut-input"
                     title={
                       k === "below"
-                        ? floorPlan.type === "piso"
+                        ? floorPlan.type !== "teto"
                           ? "Corte inferior: instalações abaixo do piso até esta altura"
                           : "Corte inferior: todos os elementos abaixo da laje até esta altura"
-                        : floorPlan.type === "piso"
+                        : floorPlan.type === "geral"
+                          ? "Folga acima da face inferior da laje de teto: instalações até esta altura"
+                          : floorPlan.type === "piso"
                           ? "Corte superior: todos os elementos acima do piso até esta altura"
                           : "Corte superior: instalações acima da face inferior da laje até esta altura"
                     }
@@ -2500,6 +2530,30 @@ export function App() {
 
           <div className="viewport">
             <div ref={viewerHost} className="viewer-host" />
+            {groupEdit && model && (
+              <div className="group-edit-bar" role="status">
+                <span>
+                  Editando o grupo <b>{store.groups.types.find((t) => t.id === store.groups.instances.find((i) => i.id === groupEdit.instanceId)?.typeId)?.name ?? ""}</b>: altere esta cópia
+                  (pontos e trechos criados agora entram no grupo).
+                </span>
+                <button
+                  className="btn small primary"
+                  onClick={() => {
+                    const inst = store.groups.instances.find((i) => i.id === groupEdit.instanceId);
+                    const added = [...store.points.map((p) => p.guid), ...store.runs.map((r) => r.guid)].filter((g) => !groupEdit.start.has(g));
+                    const others = inst ? store.groups.instances.filter((i) => i.typeId === inst.typeId && i.id !== inst.id).length : 0;
+                    store.mutate((cur) => ({ ...cur, ...finishEdit(cur, groupEdit.instanceId, added, model.storeyLevels) }));
+                    setGroupEdit(null);
+                    files.setMessage(`Grupo atualizado: ${others} outra(s) cópia(s) acompanharam a edição.`);
+                  }}
+                >
+                  Concluir
+                </button>
+                <button className="btn small" onClick={() => setGroupEdit(null)} title="Sai da edição sem atualizar as outras cópias">
+                  Cancelar
+                </button>
+              </div>
+            )}
             {view === "vazio" && model && (
               <div className="empty-view">
                 <p>Nenhuma aba aberta.</p>
@@ -2546,6 +2600,7 @@ export function App() {
                 range={planRange}
                 hidden={planHidden}
                 mepStyle={(activeViewDef ?? workDisplay).mepStyle ?? "simbolica"}
+                ghost={planGhost}
                 doors={store.doors}
                 onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}
               />

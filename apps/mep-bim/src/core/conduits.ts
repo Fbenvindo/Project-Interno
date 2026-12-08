@@ -791,3 +791,40 @@ export function applyInstall(
   }
   return { install, typeId, size, vertices: clean };
 }
+
+// ---- Ligação na mesma parede -------------------------------------------------------------
+
+/**
+ * Dois pontos de parede na mesma parede e na mesma altura (ex.: duas tomadas baixas): o
+ * eletroduto vai reto de uma caixa à outra pela lateral, embutido na alvenaria (ou aparente,
+ * entre conduletes), sem subir ao teto nem descer ao piso. Null se não for o caso.
+ * `depth`: profundidade (m) de cada ponto, cujo centro fica à frente da face da parede.
+ */
+export function sameWallLink(
+  a: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
+  b: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
+  depth: [number, number],
+): { vertices: Vec3[]; mode: InstallMode } | null {
+  const pa = a.position;
+  const pb = b.position;
+  if (Math.abs(pa[1] - pb[1]) > 0.05) return null;
+  // Mesma orientação (normal da parede para dentro do ambiente).
+  if (Math.cos(a.rotation - b.rotation) < 0.99) return null;
+  const n: Vec3 = [Math.sin(a.rotation), 0, Math.cos(a.rotation)];
+  const d: Vec3 = [pb[0] - pa[0], 0, pb[2] - pa[2]];
+  const along = Math.hypot(d[0], d[2]);
+  if (along < 0.05) return null;
+  // Mesmo plano de parede: o afastamento entre os centros, na direção da normal, é pequeno.
+  const off = d[0] * n[0] + d[2] * n[2] - (depth[1] - depth[0]) / 2;
+  if (Math.abs(off) > 0.08) return null;
+  const apparent = a.assembly?.install === "aparente" && b.assembly?.install === "aparente";
+  // Embutido: no meio da caixa, dentro da parede; aparente: na linha dos conduletes.
+  const inset = (p: Vec3, dep: number): Vec3 => {
+    const k = apparent ? 0 : -(dep / 2 + EMBED_DEPTH / 2);
+    return [p[0] + n[0] * k, p[1], p[2] + n[2] * k];
+  };
+  const y = (pa[1] + pb[1]) / 2;
+  const va = inset([pa[0], y, pa[2]], depth[0]);
+  const vb = inset([pb[0], y, pb[2]], depth[1]);
+  return { vertices: [va, vb], mode: apparent ? "alvenaria-aparente" : "alvenaria" };
+}

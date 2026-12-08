@@ -78,3 +78,12 @@ export const LAYER_PREFIX: Record<Discipline, string> = {
 
 /** Espessuras de pena (mm), seguindo a gradação usual (NBR 8403). */
 export const PEN = { corte: 0.35, vista: 0.13, porta: 0.18, mep: 0.35, simbolo: 0.25, fino: 0.13 };
+
+/** Opacidade dos elementos transparentes pela Visibilidade da vista. */
+export const GHOST_OPACITY = 0.3;
+
+/** Elementos marcados como transparentes na vista: desenhados translúcidos. */
+export function applyGhost<T extends Prim>(prims: T[], ghost: Set<number> | null | undefined): T[] {
+  if (!ghost?.size) return prims;
+  return prims.map((p) => (p.id != null && ghost.has(p.id) ? { ...p, opacity: Math.min(p.opacity ?? 1, GHOST_OPACITY) } : p));
+}

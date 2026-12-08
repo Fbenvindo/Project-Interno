@@ -65,7 +65,7 @@ export interface ViewDef {
   /** Instalações em símbolos (padrão) ou nas dimensões reais (faixa translúcida e linha de centro). */
   mepStyle?: "simbolica" | "real";
   /** Plantas: de piso (vigas da laje de baixo) ou de teto (vigas do pavimento de cima). */
-  planType?: "piso" | "teto";
+  planType?: PlanType;
   /** Fluxograma: blocos, ligações, pavimentos e torres. */
   flow?: FlowData;
   /** Vigas em projeção e o texto de cada uma (podem ser ocultados separadamente). */
@@ -88,14 +88,21 @@ export const DEFAULT_LABELS: PlanLabels = { tags: true, circuits: true, power: t
 let seq = 0;
 export const newViewId = (kind: ViewKind) => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
-export type PlanType = "piso" | "teto";
-export const PLAN_TYPE_LABEL: Record<PlanType, string> = { piso: "Planta de piso", teto: "Planta de teto" };
+/** Piso, teto ou geral (do piso até o teto, com o forro hachurado). */
+export type PlanType = "piso" | "teto" | "geral";
+export const PLAN_TYPES: PlanType[] = ["piso", "teto", "geral"];
+export const PLAN_TYPE_LABEL: Record<PlanType, string> = { piso: "Planta de piso", teto: "Planta de teto", geral: "Planta geral" };
 
 /** Alturas padrão da faixa de visualização (m abaixo e acima do nível base). */
 export const DEFAULT_RANGE: Record<PlanType, { below: number; above: number }> = {
   piso: { below: 1.0, above: 1.5 },
   teto: { below: 1.5, above: 0.2 },
+  // Geral: base no piso; abaixo, instalações; acima, instalações até a face inferior da laje de
+  // teto mais esta altura. O corte da arquitetura fica a 1,5 m do piso, como na planta de piso.
+  geral: { below: 1.0, above: 0.2 },
 };
+/** Plano de corte da arquitetura na planta geral (m acima do piso). */
+export const GENERAL_CUT = 1.5;
 export const rangeOf = (v: Pick<ViewDef, "range"> | null, type: PlanType) => ({ ...DEFAULT_RANGE[type], ...(v?.range ?? {}) });
 
 /**
@@ -104,8 +111,8 @@ export const rangeOf = (v: Pick<ViewDef, "range"> | null, type: PlanType) => ({ 
  * prefixo + pavimento (+ "::n" para o n-ésimo nível de laje, a partir do segundo).
  */
 const FLOOR_PREFIX = {
-  trabalho: { piso: "trab-planta", teto: "trab-teto" },
-  documentacao: { piso: "doc-planta", teto: "doc-teto" },
+  trabalho: { piso: "trab-planta", teto: "trab-teto", geral: "trab-geral" },
+  documentacao: { piso: "doc-planta", teto: "doc-teto", geral: "doc-geral" },
 } as const;
 export function floorPlanId(section: ViewSection, type: PlanType, storey: string, sub = 0): string {
   return `${FLOOR_PREFIX[section][type]}:${storey}${sub > 0 ? `::${sub}` : ""}`;
@@ -115,7 +122,7 @@ export function parseFloorPlanId(id: string): { section: ViewSection; type: Plan
   if (i < 0) return null;
   const pre = id.slice(0, i);
   for (const section of ["trabalho", "documentacao"] as const)
-    for (const type of ["piso", "teto"] as const)
+    for (const type of PLAN_TYPES)
       if (FLOOR_PREFIX[section][type] === pre) {
         const rest = id.slice(i + 1);
         const m = /::(\d+)$/.exec(rest);
@@ -140,7 +147,7 @@ export function floorPlanOf(views: ViewDef[], section: ViewSection, type: PlanTy
   const id = floorPlanId(section, type, storey, sub);
   const found = views.find((v) => v.id === id);
   if (found) return found;
-  const name = `${type === "teto" ? "Planta de teto" : "Planta"} — ${storey}${levelLabel ? ` (${levelLabel})` : sub ? ` (nível ${sub + 1})` : ""}`;
+  const name = `${type === "teto" ? "Planta de teto" : type === "geral" ? "Planta geral" : "Planta"} — ${storey}${levelLabel ? ` (${levelLabel})` : sub ? ` (nível ${sub + 1})` : ""}`;
   const base: ViewDef = { id, name, kind: "planta", section, storey, scale: 50, cutHeight: 1.2, labels: DEFAULT_LABELS, planType: type, range: { ...DEFAULT_RANGE[type] } };
   return section === "documentacao" ? { ...base, refDisciplines: [], background: true, halftoneBackground: true } : base;
 }
@@ -370,7 +377,7 @@ export function nextViewName(views: ViewDef[], kind: ViewKind, storey?: string):
 
 /** Opções de vigas de uma planta (padrão: planta de piso, vigas e textos visíveis). */
 export const beamOptions = (v: Pick<ViewDef, "planType" | "showBeams" | "showBeamText"> | null) => ({
-  mode: v?.planType ?? ("piso" as const),
+  mode: v?.planType === "teto" ? ("teto" as const) : ("piso" as const),
   show: v?.showBeams !== false,
   text: v?.showBeamText !== false,
 });
