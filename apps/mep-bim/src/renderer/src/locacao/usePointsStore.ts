@@ -17,6 +17,7 @@ import type { DoorOverride } from "../../../core/plan/build";
 import type { ArchElement } from "../../../core/arch";
 import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
+import { EMPTY_GROUPS, type GroupData } from "../../../core/groups";
 
 interface ProjectState {
   points: PlacedPoint[];
@@ -48,6 +49,8 @@ interface ProjectState {
   underlays: Underlay[];
   /** Projeto sem IFC: pavimentos do modelo base gerado (null = o modelo base é um IFC). */
   base: DwgBase | null;
+  /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
+  groups: GroupData;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -62,7 +65,7 @@ interface History {
 }
 
 const LIMIT = 200;
-const EMPTY: ProjectState = { points: [], runs: [], circuits: [], program: EMPTY_PROGRAM, links: [], georef: null, drafts: [], views: [], sheets: [], disciplines: [], choices: EMPTY_CHOICES, installSettings: DEFAULT_INSTALL_SETTINGS, profile: null, visibility: {}, doors: {}, arch: [], cde: EMPTY_CDE, underlays: [], base: null };
+const EMPTY: ProjectState = { points: [], runs: [], circuits: [], program: EMPTY_PROGRAM, links: [], georef: null, drafts: [], views: [], sheets: [], disciplines: [], choices: EMPTY_CHOICES, installSettings: DEFAULT_INSTALL_SETTINGS, profile: null, visibility: {}, doors: {}, arch: [], cde: EMPTY_CDE, underlays: [], base: null, groups: EMPTY_GROUPS };
 
 type Patch<T> = (item: T) => Partial<T>;
 
@@ -234,6 +237,7 @@ export function usePointsStore() {
       cde: h.present.cde ?? EMPTY_CDE,
       underlays: h.present.underlays ?? [],
       base: h.present.base ?? null,
+      groups: h.present.groups ?? EMPTY_GROUPS,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,

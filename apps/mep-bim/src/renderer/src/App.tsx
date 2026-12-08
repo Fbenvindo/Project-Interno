@@ -86,6 +86,8 @@ import { NovoProjetoDwg, type DwgFloorInput } from "./fundos/NovoProjetoDwg";
 import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
+import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
+import { finishEdit } from "../../core/groups";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
 
@@ -137,6 +139,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   instalacoes: "Medidas de cada forma de instalação dos eletrodutos neste empreendimento",
   perfil: "Torres, pavimentos comuns ou por torre, alturas e cotas do empreendimento",
   visibilidade: "O que fica oculto em todas as vistas, folhas e no 3D: modelos IFC, tipos de elemento, sistemas e elementos",
+  grupos: "Conjuntos de pontos e trechos repetidos (banheiro, apartamento ou pavimento tipo): editar uma cópia atualiza as demais",
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
@@ -189,6 +192,8 @@ export function App() {
   /** Nível de laje aberto em cada pavimento (0 = o primeiro). */
   const [subByStorey, setSubByStorey] = useState<Record<string, number>>({});
   const [storeyView, setStoreyView] = useState<string | null>(null);
+  /** Edição de um grupo em andamento (cópia sendo editada). */
+  const [groupEdit, setGroupEdit] = useState<GroupEdit | null>(null);
   const [editorCut, setEditorCut] = useState(1.2);
   const [section, setSection] = useState<SectionState>(NO_SECTION);
   const [sectionOpen, setSectionOpen] = useState(false);
@@ -971,7 +976,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -1917,6 +1922,20 @@ export function App() {
       return <ProgramaTiposOnly onSection={(section) => chooseTool({ kind: "programa", section })} />;
     if (!model || !viewer) return <div className="empty-side">Abra um modelo IFC em Arquivo › Abrir IFC.</div>;
     switch (tool.kind) {
+      case "grupos":
+        return (
+          <GruposPanel
+            store={store}
+            viewer={viewer}
+            selection={selection}
+            onSelect={selectPoints}
+            storeyLevels={model.storeyLevels}
+            storey={storey}
+            editing={groupEdit}
+            onEdit={setGroupEdit}
+            onMessage={files.setMessage}
+          />
+        );
       case "fundos":
         return (
           <FundosPanel
@@ -2499,6 +2518,30 @@ export function App() {
 
           <div className="viewport">
             <div ref={viewerHost} className="viewer-host" />
+            {groupEdit && model && (
+              <div className="group-edit-bar" role="status">
+                <span>
+                  Editando o grupo <b>{store.groups.types.find((t) => t.id === store.groups.instances.find((i) => i.id === groupEdit.instanceId)?.typeId)?.name ?? ""}</b>: altere esta cópia
+                  (pontos e trechos criados agora entram no grupo).
+                </span>
+                <button
+                  className="btn small primary"
+                  onClick={() => {
+                    const inst = store.groups.instances.find((i) => i.id === groupEdit.instanceId);
+                    const added = [...store.points.map((p) => p.guid), ...store.runs.map((r) => r.guid)].filter((g) => !groupEdit.start.has(g));
+                    const others = inst ? store.groups.instances.filter((i) => i.typeId === inst.typeId && i.id !== inst.id).length : 0;
+                    store.mutate((cur) => ({ ...cur, ...finishEdit(cur, groupEdit.instanceId, added, model.storeyLevels) }));
+                    setGroupEdit(null);
+                    files.setMessage(`Grupo atualizado: ${others} outra(s) cópia(s) acompanharam a edição.`);
+                  }}
+                >
+                  Concluir
+                </button>
+                <button className="btn small" onClick={() => setGroupEdit(null)} title="Sai da edição sem atualizar as outras cópias">
+                  Cancelar
+                </button>
+              </div>
+            )}
             {view === "vazio" && model && (
               <div className="empty-view">
                 <p>Nenhuma aba aberta.</p>

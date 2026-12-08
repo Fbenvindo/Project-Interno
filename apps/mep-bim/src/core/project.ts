@@ -1,6 +1,7 @@
 // Arquivo de projeto (.locacao.json): pontos locados e trechos, em
 // coordenadas do IFC de origem. Versão 2 acrescenta "trechos"; a versão 1
 // (só pontos) continua sendo lida.
+import { pruneGroups, readGroups, writeGroups, type GroupData, type StoredGroups } from "./groups";
 import type { CoordinateSystem } from "./math";
 import { deserializePoints, serializePoints, type LocacaoFile, type PlacedPoint } from "./points";
 import { newRunId, RUN_TYPE_BY_ID, type Run } from "./runs";
@@ -66,6 +67,8 @@ export interface ProjectData {
   underlays?: Underlay[];
   /** Projeto sem IFC: pavimentos do modelo base gerado. */
   base?: DwgBase | null;
+  /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
+  groups?: GroupData;
 }
 
 interface StoredCircuit {
@@ -118,6 +121,7 @@ export interface ProjectFile extends LocacaoFile {
   fundos?: Underlay[];
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
+  grupos?: StoredGroups;
   vinculos?: { id: string; nome: string; caminho: string | null; disciplina: LinkMeta["discipline"]; visivel: boolean; transparente: boolean; alinhamento?: LinkMeta["align"]; cde?: LinkMeta["cde"] }[];
 }
 
@@ -169,6 +173,10 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.arch?.length ? { arquitetura: writeArch(data.arch) } : {}),
     ...(data.underlays?.length ? { fundos: data.underlays } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
+    ...(() => {
+      const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
+      return g ? { grupos: g } : {};
+    })(),
     ...(data.cde && (data.cde.coding.projeto || data.cde.emissoes.length || Object.keys(data.cde.modelos).length || data.cde.servidor) ? { gestao: data.cde } : {}),
     ...(data.links?.length
       ? { vinculos: data.links.map((l) => ({ id: l.id, nome: l.name, caminho: l.path, disciplina: l.discipline, visivel: l.visible, transparente: l.translucent, ...(l.align ? { alinhamento: l.align } : {}), ...(l.cde ? { cde: l.cde } : {}) })) }
@@ -242,6 +250,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
           }
         : EMPTY_CDE,
     underlays: readUnderlays(file.fundos),
+    groups: readGroups(file.grupos, (v) => cs.ifcToWorld(v)),
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };
 }
