@@ -214,7 +214,7 @@ export function App() {
   /** Planta aberta: "trab" ou "doc" do pavimento atual, ou "view:<id>" (ampliação, corte, planta extra). */
   const [planKey, setPlanKey] = useState<string>("trab");
   /** Plantas de trabalho: tipo (piso/teto) e vigas — as de documentação guardam isso na própria vista. */
-  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText">>({ planType: "piso", showBeams: true, showBeamText: true });
+  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
   const [view3dId, setView3dId] = useState<string | null>(null);
   // ---- Fluxogramas (vistas do tipo "fluxograma") ----
   const [flowId, setFlowId] = useState<string | null>(null);
@@ -2442,6 +2442,18 @@ export function App() {
                     </button>
                   ))}
                 </div>
+                <div className="segmented small" role="group" aria-label="Representação das instalações">
+                  {(["simbolica", "real"] as const).map((st) => (
+                    <button
+                      key={st}
+                      className={((activeViewDef ?? workDisplay).mepStyle ?? "simbolica") === st ? "on" : ""}
+                      onClick={() => (activeViewDef ? updateView({ ...activeViewDef, mepStyle: st }) : setWorkDisplay((w) => ({ ...w, mepStyle: st })))}
+                      title={st === "real" ? "Tubulações, equipamentos e caixas nas dimensões reais (preenchidos a 50%, linha de centro traço-ponto)" : "Símbolos e linhas, como nas plantas 2D"}
+                    >
+                      {st === "real" ? "Real" : "Simbólica"}
+                    </button>
+                  ))}
+                </div>
                 <div className="segmented small" role="group" aria-label="Seção da planta">
                   <button className={floorPlan.section === "trabalho" ? "on" : ""} onClick={() => setPlanKey(PLAN_PREFIX.trabalho[floorPlan.type])} title="Tudo visível">
                     Trabalho
@@ -2587,6 +2599,7 @@ export function App() {
                 beams={beamOptions(activeViewDef ?? { ...workDisplay, planType: planTypeOpen })}
                 range={planRange}
                 hidden={planHidden}
+                mepStyle={(activeViewDef ?? workDisplay).mepStyle ?? "simbolica"}
                 ghost={planGhost}
                 doors={store.doors}
                 onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}

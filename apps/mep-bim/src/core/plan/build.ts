@@ -17,6 +17,7 @@ import { draftPrims, type DraftEntity } from "../draft";
 import { IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
+import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
 import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
 
 export interface PlanLabels {
@@ -64,7 +65,14 @@ export interface PlanInput {
   doors?: Record<string, DoorOverride>;
   /** Escrever nome e área dos ambientes (padrão: sim; a camada do modelo não escreve). */
   roomLabels?: boolean;
+  /**
+   * Representação das instalações: simbólica (símbolos e linhas, padrão) ou real (tubulações,
+   * equipamentos e caixas nas dimensões reais, preenchidos na cor da rede com transparência).
+   */
+  mepStyle?: MepStyle;
 }
+
+export type MepStyle = "simbolica" | "real";
 
 /** Ajuste de uma porta: inverter o lado da abertura, inverter a dobradiça ou não desenhar o arco. */
 export interface DoorOverride {
@@ -170,6 +178,18 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   const prims: Prim[] = [];
   const legend = new Map<string, LegendItem>();
+  const real = input.mepStyle === "real";
+  /** Representação real: contorno opaco e preenchimento translúcido na cor da rede. */
+  const pushReal = (shape: { pts: P2[] } | { c: P2; r: number }, layer: string, color: string, opacity: number, id?: number) => {
+    if ("pts" in shape) {
+      if (shape.pts.length < 3) return;
+      prims.push({ t: "poly", pts: shape.pts, closed: true, weight: 0.01, fill: color, opacity, layer, color, id });
+      prims.push({ t: "poly", pts: shape.pts, closed: true, weight: PEN.fino, layer, color, id });
+    } else {
+      prims.push({ t: "circle", c: shape.c, r: shape.r, weight: 0.01, fill: color, opacity, layer, color, id });
+      prims.push({ t: "circle", c: shape.c, r: shape.r, weight: PEN.fino, layer, color, id });
+    }
+  };
   const bo = input.beams;
 
   // ---- Modelo IFC cortado ---------------------------------------------------------
@@ -382,7 +402,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
     // Família com símbolo de planta próprio (linhas simbólicas do Revit): desenhado em tamanho real.
     const own = def.planLines?.length ? def.planLines : null;
-    if (own) {
+    if (real && !own) {
+      // Real: a peça no tamanho real (caixa da tomada, luminária, louça, equipamento).
+      const [w, d] = [size[0] / 1000, size[1] / 1000];
+      if (def.shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
+      else pushReal({ pts: rectAt(center, r, f, w, d) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
+    } else if (own) {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
     } else if (sym.footprint) {
@@ -398,19 +423,19 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         }
       }
     }
-    if (own && !wall) {
+    if (own && !wall && !real) {
       // Símbolo próprio em tamanho real (mm): cada polilinha fechada é um contorno.
       const closed = own.filter((l) => l.length > 2 && Math.hypot(l[0][0] - l[l.length - 1][0], l[0][1] - l[l.length - 1][1]) < 1e-6);
       if (closed.length) stops.push({ c: center, prims: closed.map((l): SymbolPrim => ({ t: "poly", pts: l.map(([x, z]): P2 => [x / 1000, z / 1000]), closed: true })), r, f, k: 1 });
     }
-    if (!own && !wall) {
+    if (!own && !wall && !real) {
       if (sym.footprint) {
         const [w, d] = [def.size[0] / 2000, def.size[1] / 2000];
         const outline: SymbolPrim = def.shape === "cilindro" ? { t: "circle", c: [0, 0], r: w } : { t: "poly", pts: [[-w, -d], [w, -d], [w, d], [-w, d]], closed: true };
         stops.push({ c: center, prims: [outline], r, f, k: 1 });
       } else stops.push({ c: center, prims: symPrims, r, f, k: m });
     }
-    if (!own) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
+    if (!own && !real) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
 
     const parts: string[] = [];
     if (labels.tags) parts.push(p.tag);
@@ -448,7 +473,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
 
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : def.id;
-    if (!legend.has(legendKey) && own) {
+    if (real && !own) {
+      if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [def.shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
+    } else if (!legend.has(legendKey) && own) {
       legend.set(legendKey, { key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
     } else if (!legend.has(legendKey)) {
       const lp: SymbolPrim[] = sym.footprint ? [{ t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }, ...sym.prims] : sym.prims.map((s) => shiftSymbol(s, wall ? -1.5 : 0));
@@ -497,6 +524,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const isConduit = t.segmentType === "IFCCABLECARRIERSEGMENT";
     const segs = runSegments(run);
     let labelSeg: { a: P2; b: P2; len: number } | null = null;
+    /** Real: trechos horizontais contínuos (cada um vira uma faixa da largura real). */
+    const chains: { pts: P2[]; id: number }[] = [];
+    const realW = Math.max(run.size.width, 1) / 1000;
 
     segs.forEach((s, i) => {
       const lowY = Math.min(s.start[1], s.end[1]);
@@ -505,6 +535,22 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const b0 = plan(s.end);
       const len0 = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
       const id = segmentElementId(run.id, i);
+      if (real) {
+        if (len0 < 0.001) {
+          // Vertical: o tubo visto de cima (círculo ou retângulo da seção).
+          if (t.profile === "retangular") pushReal({ pts: rectAt(a0, [1, 0], [0, 1], realW, Math.max(run.size.height, 1) / 1000) }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
+          else pushReal({ c: a0, r: realW / 2 }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
+          return;
+        }
+        const last = chains[chains.length - 1];
+        const tail = last?.pts[last.pts.length - 1];
+        if (tail && Math.hypot(tail[0] - a0[0], tail[1] - a0[1]) < 1e-6) last.pts.push(b0);
+        else chains.push({ pts: [a0, b0], id });
+        if (!labelSeg || len0 > labelSeg.len) labelSeg = { a: a0, b: b0, len: len0 };
+        const key = `${t.id}-real`;
+        if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
+        return;
+      }
       const a = len0 < 0.001 ? a0 : trimAt(a0, b0);
       const b = len0 < 0.001 ? b0 : trimAt(b0, a0);
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -546,6 +592,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       }
     });
 
+    for (const ch of chains) {
+      pushReal({ pts: bandOutline(ch.pts, realW) }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, ch.id);
+      // Linha de centro fina, traço-ponto.
+      prims.push({ t: "poly", pts: ch.pts, closed: false, weight: PEN.fino, dashdot: true, layer: `${prefix}-EIXOS`, color, id: ch.id });
+    }
+
     if (labelSeg && (labels.tags || labels.sizes || labels.circuits)) {
       const { a, b } = labelSeg as { a: P2; b: P2; len: number };
       let angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -566,6 +618,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const t = RUN_TYPE_BY_ID[fit.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
     if (t.segmentPredefined === "CONDUITSEGMENT") continue; // eletrodutos: a derivação é uma caixa
+    if (real) continue; // real: o tê aparece no encontro das faixas
     pushSymbol(TEE_MARK, plan(fit.position), [1, 0], [0, 1], `${LAYER_PREFIX[t.discipline]}-TRECHOS`, PRINT_COLOR[t.discipline]);
     if (!legend.has("te")) legend.set("te", { key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
   }
@@ -578,7 +631,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const { r, f } = boxFrame(b);
       const at = plan(b.position);
       const id = -(900_000 + b.index);
-      pushSymbol(BOX_SYMBOL[b.spec.kind], at, r, f, "ELE-CAIXAS", color, id);
+      if (real) pushReal({ pts: b.spec.kind === "octogonal-pvc" ? Array.from({ length: 8 }, (_, i): P2 => [at[0] + (b.spec.dims[0] / 2000) * Math.cos(((i + 0.5) * Math.PI) / 4), at[1] + (b.spec.dims[0] / 2000) * Math.sin(((i + 0.5) * Math.PI) / 4)]) : rectAt(at, r, f, b.spec.dims[0] / 1000, b.spec.dims[1] / 1000) }, "ELE-CAIXAS", color, REAL_EQUIP_OPACITY, id);
+      else pushSymbol(BOX_SYMBOL[b.spec.kind], at, r, f, "ELE-CAIXAS", color, id);
       if (labels.tags) {
         prims.push({ t: "text", p: [at[0] + f[0] * 3.6 * m, at[1] + f[1] * 3.6 * m], text: b.tag, height: 1.5 * m, anchor: "middle", layer: "ELE-TEXTOS", color, id });
       }

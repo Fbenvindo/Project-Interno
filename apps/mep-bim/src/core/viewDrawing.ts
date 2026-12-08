@@ -99,6 +99,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
       beams: beamOptions(view),
       range: view.kind === "planta" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
+      mepStyle: view.mepStyle,
     });
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];

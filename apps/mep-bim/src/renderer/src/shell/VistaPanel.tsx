@@ -121,6 +121,17 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
             </tr>
           )}
           {(view.kind === "planta" || view.kind === "ampliacao") && (
+            <tr title="Simbólica: símbolos e linhas. Real: tubulações, equipamentos e caixas nas dimensões reais, preenchidos a 50% com linha de centro traço-ponto">
+              <th>Instalações</th>
+              <td>
+                <select value={view.mepStyle ?? "simbolica"} onChange={(e) => set({ mepStyle: e.target.value as "simbolica" | "real" })}>
+                  <option value="simbolica">Simbólica</option>
+                  <option value="real">Real (dimensões reais)</option>
+                </select>
+              </td>
+            </tr>
+          )}
+          {(view.kind === "planta" || view.kind === "ampliacao") && (
             <tr title="Gira o desenho na tela e na folha; o modelo e as anotações não mudam">
               <th>Rotação</th>
               <td>
