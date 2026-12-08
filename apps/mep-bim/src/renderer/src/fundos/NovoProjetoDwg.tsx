@@ -113,7 +113,7 @@ export function NovoProjetoDwg({ onCancel, onCreate }: { onCancel: () => void; o
         </div>
         <p className="muted small">
           Um pavimento por planta. O app cria os pavimentos com as cotas e coloca cada planta como fundo da planta do pavimento: dá para locar pontos, traçar,
-          fazer circuitos e pranchas sobre ela. DXF é lido direto; DWG é convertido pelo SmartEasyWEB (precisa estar conectado).
+          fazer circuitos e pranchas sobre ela. DXF (texto ou binário) é lido direto; DWG é convertido pelo SmartEasyWEB (precisa estar conectado).
         </p>
         <label className="inline-row">
           <span style={{ width: 140 }}>Nome do projeto</span>

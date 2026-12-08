@@ -1,4 +1,4 @@
-// Leitor de DXF (ASCII) para usar plantas de arquitetura como fundo do projeto. Lê o espaço do
+// Leitor de DXF (ASCII ou binário) para usar plantas de arquitetura como fundo do projeto. Lê o espaço do
 // modelo: linhas, polilinhas (com arcos), círculos, arcos, elipses, splines, textos e blocos
 // inseridos (aninhados, com escala e rotação, inclusive os blocos de cotas). Camadas com cor e
 // situação (desligada/congelada) e a unidade do desenho ($INSUNITS).
@@ -62,6 +62,129 @@ export function decodeDxf(bytes: Uint8Array): string {
     }
     return out.join("\n");
   }
+}
+
+// ---- DXF binário -------------------------------------------------------------------------------
+
+const BINARY_SENTINEL = "AutoCAD Binary DXF\r\n\x1a\0";
+export const isBinaryDxf = (bytes: Uint8Array) => bytes.length >= 22 && String.fromCharCode(...bytes.subarray(0, 22)) === BINARY_SENTINEL;
+
+/** Tipo do valor de um grupo no DXF binário, pela faixa do código. */
+function binaryKind(code: number): "str" | "f64" | "i16" | "i32" | "i64" | "u8" | "bin" {
+  if (code <= 9 || code === 100 || code === 102 || code === 105 || code === 999) return "str";
+  if (code <= 59) return "f64";
+  if (code <= 79) return "i16";
+  if (code <= 99) return "i32";
+  if (code < 110) return "str";
+  if (code <= 149) return "f64";
+  if (code <= 159) return "f64";
+  if (code <= 169) return "i64";
+  if (code <= 179) return "i16";
+  if (code <= 209) return "i16";
+  if (code <= 239) return "f64";
+  if (code <= 289) return "i16";
+  if (code <= 299) return "u8";
+  if (code <= 309) return "str";
+  if (code <= 319) return "bin";
+  if (code <= 369) return "str";
+  if (code <= 389) return "i16";
+  if (code <= 399) return "str";
+  if (code <= 409) return "i16";
+  if (code <= 419) return "str";
+  if (code <= 429) return "i32";
+  if (code <= 439) return "str";
+  if (code <= 449) return "i32";
+  if (code <= 459) return "i64";
+  if (code <= 469) return "f64";
+  if (code <= 481) return "str";
+  if (code === 1004) return "bin";
+  if (code >= 1000 && code <= 1009) return "str";
+  if (code >= 1010 && code <= 1059) return "f64";
+  if (code >= 1060 && code <= 1070) return "i16";
+  if (code === 1071) return "i32";
+  return "str";
+}
+
+/**
+ * Grupos de um DXF binário: após a sentinela, código do grupo (2 bytes a partir do R13; 1 byte nas
+ * versões antigas, com 255 + 2 bytes para códigos maiores) e o valor no formato da faixa do código.
+ * Os valores viram texto, como no DXF ASCII, para o resto da leitura ser a mesma.
+ */
+export function binaryGroups(bytes: Uint8Array): Group[] {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const ansi = new TextDecoder("windows-1252");
+  // R13+: o primeiro grupo (0, "SECTION") começa com dois bytes zero.
+  const wide = bytes[22] === 0 && bytes[23] === 0;
+  const out: Group[] = [];
+  let i = 22;
+  const n = bytes.length;
+  const text = (start: number, end: number) => {
+    const b = bytes.subarray(start, end);
+    try {
+      return utf8.decode(b);
+    } catch {
+      return ansi.decode(b);
+    }
+  };
+  while (i < n) {
+    let code: number;
+    if (wide) {
+      if (i + 2 > n) break;
+      code = dv.getUint16(i, true);
+      i += 2;
+    } else {
+      code = bytes[i++];
+      if (code === 255) {
+        if (i + 2 > n) break;
+        code = dv.getUint16(i, true);
+        i += 2;
+      }
+    }
+    let value: string;
+    switch (binaryKind(code)) {
+      case "str": {
+        let e = i;
+        while (e < n && bytes[e] !== 0) e++;
+        value = text(i, e);
+        i = e + 1;
+        break;
+      }
+      case "f64":
+        if (i + 8 > n) return out;
+        value = String(dv.getFloat64(i, true));
+        i += 8;
+        break;
+      case "i16":
+        if (i + 2 > n) return out;
+        value = String(dv.getInt16(i, true));
+        i += 2;
+        break;
+      case "i32":
+        if (i + 4 > n) return out;
+        value = String(dv.getInt32(i, true));
+        i += 4;
+        break;
+      case "i64":
+        if (i + 8 > n) return out;
+        value = String(dv.getBigInt64(i, true));
+        i += 8;
+        break;
+      case "u8":
+        value = String(bytes[i++] ?? 0);
+        break;
+      case "bin": {
+        // R13+: 1 byte de tamanho e os dados (descartados: só servem a objetos que não lemos).
+        const len = bytes[i++] ?? 0;
+        i += len;
+        value = "";
+        break;
+      }
+    }
+    out.push({ code, value });
+    if (code === 0 && value === "EOF") break;
+  }
+  return out;
 }
 
 function groupsOf(text: string): Group[] {
@@ -237,9 +360,7 @@ export function cleanMText(raw: string): string {
 // ---- Leitura ---------------------------------------------------------------------------------------
 
 export function readDxf(input: Uint8Array | string): DxfDrawing {
-  const text = typeof input === "string" ? input : decodeDxf(input);
-  if (text.startsWith("AutoCAD Binary DXF")) throw new Error("DXF binário não é suportado: salve como DXF (ASCII) no AutoCAD.");
-  const gs = groupsOf(text);
+  const gs = typeof input !== "string" && isBinaryDxf(input) ? binaryGroups(input) : groupsOf(typeof input === "string" ? input : decodeDxf(input));
   if (!gs.some((g) => g.code === 0 && g.value.trim() === "SECTION")) throw new Error("O arquivo não parece um DXF.");
   const { out: sec, header } = sections(gs);
   const insunits = headerInsunits(header);
