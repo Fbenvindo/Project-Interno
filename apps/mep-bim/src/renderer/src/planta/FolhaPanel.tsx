@@ -166,7 +166,7 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
           <option value="">+ Adicionar vista de documentação…</option>
           {free.map((v) => (
             <option key={v.id} value={v.id}>
-              {v.name} ({v.kind === "planta" ? "planta" : v.kind === "ampliacao" ? "ampliação" : v.kind === "corte" ? "corte" : "3D"})
+              {v.name} ({v.kind === "planta" ? "planta" : v.kind === "ampliacao" ? "ampliação" : v.kind === "corte" ? "corte" : v.kind === "isometrico" ? "isométrico" : "3D"})
             </option>
           ))}
         </select>

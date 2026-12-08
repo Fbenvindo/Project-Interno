@@ -42,6 +42,7 @@ interface Props {
 const KINDS: { kind: ViewKind; label: string }[] = [
   { kind: "ampliacao", label: "Ampliações" },
   { kind: "corte", label: "Cortes" },
+  { kind: "isometrico", label: "Isométricos" },
   { kind: "fluxograma", label: "Vistas específicas" },
 ];
 const MEP = DISCIPLINES.filter((d) => d.isMep);
@@ -171,6 +172,7 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
 function emptyHint(kind: ViewKind): string {
   if (kind === "ampliacao") return "Geral › Ampliação";
   if (kind === "corte") return "Geral › Corte por linha";
+  if (kind === "isometrico") return "Hidráulica › Isométrico";
   if (kind === "3d") return "Geral › Vista 3D no local ou Corte pela seleção";
   if (kind === "fluxograma") return "Elétrica › Novo fluxograma";
   return "";

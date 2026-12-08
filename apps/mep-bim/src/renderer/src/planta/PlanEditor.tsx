@@ -27,6 +27,7 @@ import { displayTransform, transformPrims, transformSnapGeometry, viewAngle } fr
 import { draftDistance, isDraftId } from "../../../core/draft";
 import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../core/views";
+import { buildIsometric } from "../../../core/plan/isometric";
 import { buildSection } from "../../../core/plan/elevation";
 import { draftPrims } from "../../../core/draft";
 import type { Discipline } from "../../../core/types";
@@ -156,7 +157,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
 
   // Vista: trabalho (tudo) ou documentação (disciplinas do projeto + referências em meio-tom).
   const filter = useMemo(() => viewFilter(viewDef, projectDisciplines), [viewDef, projectDisciplines]);
-  const isSection = viewDef?.kind === "corte" && !!viewDef.cut;
+  const isIso = viewDef?.kind === "isometrico" && !!viewDef.iso;
+  // Cortes e isométricos: desenho fora da planta (sem locação nem ambientes).
+  const isSection = (viewDef?.kind === "corte" && !!viewDef.cut) || isIso;
   const SCALE = viewDef?.scale ?? 50;
   const draftView = viewDef && !(viewDef.kind === "planta" && viewDef.section === "trabalho") ? viewDef.id : null;
   const labels = viewDef?.labels ?? LABELS;
@@ -164,6 +167,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
 
   // Base (modelo cortado) e instalações, em camadas separadas para não recortar o IFC a cada ponto.
   const base = useMemo(() => {
+    if (isIso)
+      return buildIsometric({ cs, storeyLevels: model.storeyLevels, storey: viewDef!.storey ?? storey, points, runs, iso: viewDef!.iso!, scale: SCALE, name: viewDef!.name, labels });
     if (isSection)
       return buildSection({
         elements,
@@ -184,7 +189,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, SCALE, disciplines, beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, disciplines, beams?.mode, beams?.show, beams?.text, store.underlays]);
   const mep = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
