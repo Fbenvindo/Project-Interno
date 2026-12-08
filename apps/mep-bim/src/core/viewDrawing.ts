@@ -9,6 +9,7 @@ import type { TriangleMesh } from "./obb";
 import { boundsOf, buildPlan, type DoorOverride } from "./plan/build";
 import { applyGhost, type PlanDrawing } from "./plan/drawing";
 import { buildSection } from "./plan/elevation";
+import { buildIsometric, ISO_DIR_LABEL } from "./plan/isometric";
 import type { SheetInfo, SheetFormat } from "./plan/sheet";
 import type { PlacedPoint, StoreyLevel } from "./points";
 import { segmentElementId, type Run } from "./runs";
@@ -79,6 +80,12 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
     const prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
+  if (view.kind === "isometrico" && view.iso && view.storey) {
+    const d = buildIsometric({ cs: ctx.cs, storeyLevels: ctx.storeyLevels, storey: view.storey, points: ctx.points, runs: ctx.runs, iso: view.iso, scale: view.scale, name: view.name, labels: view.labels ?? DEFAULT_LABELS });
+    const notes = ctx.drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
+    const prims = [...applyGhost(d.prims, ctx.ghost?.(view)), ...notes];
+    return { ...d, prims, bounds: boundsOf(prims) };
+  }
   if ((view.kind === "planta" || view.kind === "ampliacao") && view.storey) {
     const d = buildPlan({
       elements: ctx.elements,
@@ -125,6 +132,7 @@ export function viewSubtitle(view: ViewDef): string {
   if (view.kind === "planta") return `${s} · corte a ${n(view.cutHeight ?? 1.2)} m do piso`;
   if (view.kind === "corte" && view.cut) return `${s} · profundidade ${view.cut.depth.toFixed(1).replace(".", ",")} m`;
   if (view.kind === "3d" || view.kind === "fluxograma") return "SEM ESCALA";
+  if (view.kind === "isometrico") return `${s} · ISOMÉTRICO · ${view.iso?.systems.join(", ").toUpperCase() ?? ""} · VISTA DE ${ISO_DIR_LABEL[view.iso?.dir ?? 0].toUpperCase()}`;
   return s;
 }
 

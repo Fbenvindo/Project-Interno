@@ -44,6 +44,8 @@ import type { ClickInfo, PlanTool, ToolQuestion } from "../planta/planTool";
 import { labelPoint, measureText, type Measure, type Measure3 } from "../../../core/measure";
 import { applyOffset } from "../../../core/runEdit";
 import { runIdOfElement, segmentIndexOf } from "../../../core/runs";
+import { isoSystemsIn } from "../../../core/plan/isometric";
+import type { StoreyLevel } from "../../../core/points";
 
 export type DraftCmd =
   | "linha"
@@ -69,6 +71,7 @@ export type DraftCmd =
   | "corte-selecao"
   | "corte-linha"
   | "ampliacao"
+  | "isometrico"
   | "vista-3d"
   | "medir-distancia"
   | "medir-area"
@@ -99,6 +102,7 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   "corte-selecao": "Corte pela seleção",
   "corte-linha": "Corte por linha",
   ampliacao: "Ampliação",
+  isometrico: "Isométrico",
   "medir-distancia": "Medir distância",
   "medir-area": "Medir área",
   "medir-angulo": "Medir ângulo",
@@ -109,7 +113,7 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
 /** Comandos que começam por uma seleção. */
 export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao"]);
 export const isMeasureCmd = (c: DraftCmd) => c === "medir-distancia" || c === "medir-area" || c === "medir-angulo";
-export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && c !== "desvio" && !isMeasureCmd(c);
+export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && c !== "isometrico" && c !== "desvio" && !isMeasureCmd(c);
 
 /** Fases de um comando com seleção. */
 export type Phase = "selecionar" | "confirmar" | "remover" | "executar";
@@ -135,6 +139,8 @@ interface Args {
   level: number;
   storeyHeight: number;
   cs: CoordinateSystem;
+  /** Níveis dos pavimentos (isométricos: tubulações do pavimento). */
+  storeyLevels?: StoreyLevel[];
   georef: Georef;
   selection: number[];
   setSelection: (ids: number[]) => void;
@@ -337,6 +343,7 @@ export function useDraftTool(a: Args) {
     "corte-linha": 3,
     "vista-3d": 2,
     ampliacao: 2,
+    isometrico: 2,
   };
 
   const state = () => editState(argsRef.current.store);
@@ -579,6 +586,28 @@ export function useDraftTool(a: Args) {
         region: { min: [Math.min(q0[0], q1[0]), Math.min(q0[1], q1[1])], max: [Math.max(q0[0], q1[0]), Math.max(q0[1], q1[1])] },
       });
     }
+    if (cmd === "isometrico") {
+      const next = [...pts, p];
+      if (next.length < 2) return setPts(next);
+      const [q0, q1] = next;
+      setPts([]);
+      if (Math.abs(q1[0] - q0[0]) < 0.2 || Math.abs(q1[1] - q0[1]) < 0.2) return setMessage("Retângulo muito pequeno.");
+      const region = { min: [Math.min(q0[0], q1[0]), Math.min(q0[1], q1[1])] as P2, max: [Math.max(q0[0], q1[0]), Math.max(q0[1], q1[1])] as P2 };
+      const found = isoSystemsIn({ cs, storeyLevels: a.storeyLevels ?? [], storey, points: store.points, runs: store.runs, region });
+      if (!found.length) return setMessage("Nenhuma tubulação hidráulica, de gás ou de incêndio nesta área do pavimento.");
+      // Água fria e quente juntas; esgoto e pluvial em outro isométrico (mudam no painel da vista).
+      const water = found.filter((x) => x === "Água Fria" || x === "Água Quente");
+      const systems = water.length ? water : found;
+      return askSection({
+        id: newViewId("isometrico"),
+        name: `${nextViewName(store.views, "isometrico", storey).replace(/^Isométrico \d+/, (t) => `${t} ${systems.join(" e ").toLowerCase()}`)}`,
+        kind: "isometrico",
+        section: "trabalho",
+        storey,
+        scale: 25,
+        iso: { region, systems, dir: 0 },
+      });
+    }
     if (cmd === "vista-3d") {
       const next = [...pts, p];
       if (next.length < 2) return setPts(next);
@@ -711,7 +740,7 @@ export function useDraftTool(a: Args) {
         }
         return out;
       }
-      if (cmd === "ampliacao" && cursor && pts.length === 1) {
+      if ((cmd === "ampliacao" || cmd === "isometrico") && cursor && pts.length === 1) {
         const [q0] = pts;
         out.push({ t: "poly", pts: [q0, [cursor[0], q0[1]], cursor, [q0[0], cursor[1]]], closed: true, weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
         return out;
@@ -892,6 +921,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     "corte-linha": ["primeiro ponto da linha de corte", "segundo ponto", "clique do lado que deve ficar visível"],
     "vista-3d": ["posição do observador", "direção para onde olhar"],
     ampliacao: ["primeiro canto da área a ampliar", "canto oposto"],
+    isometrico: ["primeiro canto da área com as tubulações do isométrico", "canto oposto"],
     "medir-distancia": ["primeiro ponto", "próximo ponto (Enter ou duplo clique encerra; vários pontos somam os trechos)"],
     "medir-area": ["primeiro vértice", "próximo vértice", "próximo vértice (Enter ou duplo clique fecha a área)"],
     "medir-angulo": ["ponto na primeira direção", "vértice do ângulo", "ponto na segunda direção"],

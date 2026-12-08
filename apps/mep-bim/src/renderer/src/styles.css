@@ -3065,3 +3065,8 @@ h3 {
   gap: 4px 12px;
   align-items: center;
 }
+
+/* Isométrico: sistemas incluídos (painel da vista) */
+.iso-systems { display: flex; flex-direction: column; gap: 2px; }
+.iso-systems label { display: flex; align-items: center; justify-content: flex-start; gap: 6px; font-size: 12px; white-space: nowrap; text-align: left; }
+.iso-systems input[type="checkbox"] { width: auto; flex: none; margin: 0; }

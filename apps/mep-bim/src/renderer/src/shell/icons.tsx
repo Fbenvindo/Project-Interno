@@ -590,6 +590,15 @@ const P: Record<string, ReactNode> = {
       <path d="M19.2 19.2 L22 22 M14 16 H18 M16 14 V18" />
     </>
   ),
+  isometrico: (
+    <>
+      <path d="M3 15 L10 19 L21 12.5" />
+      <path d="M10 19 V9 L17 5" />
+      <path d="M10 9 L4 5.5" />
+      <circle cx="17" cy="5" r="1.4" />
+      <circle cx="4" cy="5.5" r="1.4" />
+    </>
+  ),
   gVista3d: (
     <>
       <circle cx="6" cy="16" r="2.5" />

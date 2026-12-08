@@ -11,12 +11,13 @@ import type { PlanLabels } from "./plan/build";
 import type { P2 } from "./plan/section";
 import type { Discipline, Vec3 } from "./types";
 import type { HideRules } from "./visibility";
+import type { IsoDef } from "./plan/isometric";
 
 export type ViewSection = "trabalho" | "documentacao";
-export type ViewKind = "planta" | "ampliacao" | "corte" | "3d" | "fluxograma";
+export type ViewKind = "planta" | "ampliacao" | "corte" | "3d" | "fluxograma" | "isometrico";
 
 export const SECTION_LABEL: Record<ViewSection, string> = { trabalho: "Trabalho", documentacao: "Documentação" };
-export const KIND_LABEL: Record<ViewKind, string> = { planta: "Plantas", ampliacao: "Ampliações", corte: "Cortes", "3d": "Vistas 3D", fluxograma: "Fluxogramas" };
+export const KIND_LABEL: Record<ViewKind, string> = { planta: "Plantas", ampliacao: "Ampliações", corte: "Cortes", "3d": "Vistas 3D", fluxograma: "Fluxogramas", isometrico: "Isométricos" };
 
 export interface ClipPlaneDef {
   normal: Vec3;
@@ -47,6 +48,8 @@ export interface ViewDef {
   /** Ampliação: retângulo da planta (coordenadas do projeto). */
   region?: { min: P2; max: P2 };
   cut?: CutDef;
+  /** Isométrico: região da planta, sistemas e lado de onde se olha. */
+  iso?: IsoDef;
   /** Vista 3D (coordenadas da cena) e planos de recorte. */
   eye?: Vec3;
   target?: Vec3;
@@ -326,8 +329,9 @@ export function viewMarkers(views: ViewDef[], storey: string, scale: number): Pr
   const base = { layer: "ANOT-VISTAS", color: MARK };
   for (const v of views) {
     if (v.section !== "documentacao") continue;
-    if (v.kind === "ampliacao" && v.region && v.storey === storey) {
-      const { min, max } = v.region;
+    const region = v.kind === "ampliacao" ? v.region : v.kind === "isometrico" ? v.iso?.region : undefined;
+    if (region && v.storey === storey) {
+      const { min, max } = region;
       out.push({ t: "poly", pts: [min, [max[0], min[1]], max, [min[0], max[1]]], closed: true, weight: 0.25, dashed: true, ...base });
       out.push({ t: "text", p: [min[0], max[1] + 2.5 * m], text: v.name, height: 2.5 * m, anchor: "start", ...base });
     }
@@ -370,7 +374,7 @@ export function nextViewName(views: ViewDef[], kind: ViewKind, storey?: string):
       if (!used.has(s)) return `Corte ${s}`;
     }
   }
-  const label = kind === "ampliacao" ? "Ampliação" : kind === "3d" ? "Vista 3D" : "Planta";
+  const label = kind === "ampliacao" ? "Ampliação" : kind === "3d" ? "Vista 3D" : kind === "isometrico" ? "Isométrico" : "Planta";
   const n = views.filter((v) => v.kind === kind).length + 1;
   return `${label} ${n}${storey ? ` — ${storey}` : ""}`;
 }

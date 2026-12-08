@@ -1489,6 +1489,7 @@ export function App() {
     store,
     storey,
     level: storeyLevel,
+    storeyLevels: model?.storeyLevels,
     storeyHeight,
     cs: (model ?? hostModel)?.coordinates ?? IDENTITY_CS,
     georef,
@@ -1501,7 +1502,7 @@ export function App() {
     cutHeight: activeViewDef?.cutHeight ?? editorCut,
     onDone: () => chooseTool({ kind: "propriedades" }),
     onNotice: (msg) => files.setMessage(msg),
-    isSection: activeViewDef?.kind === "corte",
+    isSection: activeViewDef?.kind === "corte" || activeViewDef?.kind === "isometrico",
   });
   // Arquitetura e estrutura: desenho na planta do pavimento aberto.
   const [archParams, setArchParamsState] = useState<ArchParams>(readArchParams);
@@ -2505,7 +2506,7 @@ export function App() {
                 ))}
               </div>
             )}
-            {model && view === "planta" && !floorPlan && activeViewDef?.kind !== "corte" && (
+            {model && view === "planta" && !floorPlan && activeViewDef?.kind !== "corte" && activeViewDef?.kind !== "isometrico" && (
               <label className="cut-input" title="Altura do plano de corte acima do piso">
                 corte
                 <input

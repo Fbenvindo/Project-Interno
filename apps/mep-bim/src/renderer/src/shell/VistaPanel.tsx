@@ -1,6 +1,11 @@
 // Propriedades da vista aberta (aparece na paleta de Propriedades quando nada está selecionado).
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { PlanLabels } from "../../../core/plan/build";
+import { ISO_DIR_LABEL, ISO_DISCIPLINES, type IsoDir } from "../../../core/plan/isometric";
+import { RUN_TYPES } from "../../../core/runs";
+
+/** Sistemas de tubulação que podem entrar num isométrico. */
+const ISO_SYSTEMS = [...new Set(RUN_TYPES.filter((t) => ISO_DISCIPLINES.includes(t.discipline)).map((t) => t.system))];
 import type { Discipline } from "../../../core/types";
 import type { SheetDef } from "../../../core/viewDrawing";
 import { DEFAULT_LABELS, primaryDisciplines, SECTION_LABEL, PLAN_TYPE_LABEL, type PlanType, type ViewDef } from "../../../core/views";
@@ -178,6 +183,42 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
               <th>Altura de corte (m)</th>
               <td>
                 <input type="number" step={0.05} min={0.1} value={view.cutHeight ?? 1.2} onChange={(e) => set({ cutHeight: Math.max(0.1, Number(e.target.value) || 1.2) })} />
+              </td>
+            </tr>
+          )}
+          {view.kind === "isometrico" && view.iso && (
+            <tr>
+              <th>Sistemas</th>
+              <td>
+                <div className="iso-systems">
+                  {ISO_SYSTEMS.map((sys) => (
+                    <label key={sys}>
+                      <input
+                        type="checkbox"
+                        checked={view.iso!.systems.includes(sys)}
+                        onChange={(e) => {
+                          const systems = e.target.checked ? [...view.iso!.systems, sys] : view.iso!.systems.filter((x) => x !== sys);
+                          if (systems.length) set({ iso: { ...view.iso!, systems: ISO_SYSTEMS.filter((x) => systems.includes(x)) } });
+                        }}
+                      />
+                      {sys}
+                    </label>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          )}
+          {view.kind === "isometrico" && view.iso && (
+            <tr title="Lado de onde se olha as tubulações (norte do projeto)">
+              <th>Vista de</th>
+              <td>
+                <select value={view.iso.dir} onChange={(e) => set({ iso: { ...view.iso!, dir: Number(e.target.value) as IsoDir } })}>
+                  {([0, 1, 2, 3] as IsoDir[]).map((d) => (
+                    <option key={d} value={d}>
+                      {ISO_DIR_LABEL[d][0].toUpperCase() + ISO_DIR_LABEL[d].slice(1)}
+                    </option>
+                  ))}
+                </select>
               </td>
             </tr>
           )}
