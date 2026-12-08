@@ -4,7 +4,7 @@
 import { getCategory } from "./disciplines";
 import type { OBB } from "./obb";
 import { COMPONENT_BY_ID } from "./library";
-import { pointOBB, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
+import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
 
@@ -533,10 +533,7 @@ export function connectedPairs(runs: Run[], points: PlacedPoint[]): (a: number, 
   const link = (as: number[], bs: number[]) => {
     for (const a of as) for (const b of bs) pairs.add(key(a, b));
   };
-  const inside = (p: Vec3, pt: PlacedPoint) => {
-    const o = pointOBB(pt, COMPONENT_BY_ID[pt.componentId]);
-    return o.axes.every((ax, i) => Math.abs(dot(sub(p, o.center), ax)) <= o.half[i] + 0.002);
-  };
+  const inside = (p: Vec3, pt: PlacedPoint) => endInPoint(p, pt, COMPONENT_BY_ID[pt.componentId]);
   for (const r of runs) {
     const ends = [r.vertices[0], r.vertices[r.vertices.length - 1]].filter(Boolean);
     for (const pt of points) if (ends.some((e) => inside(e, pt))) link(groups.get(r.id)!, [pt.id]);

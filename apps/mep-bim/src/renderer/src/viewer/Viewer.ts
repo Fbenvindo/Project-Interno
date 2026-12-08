@@ -66,6 +66,9 @@ interface Entry {
 const PICK_LAYER = 1;
 
 /** Visualizador 3D: modelo IFC em blocos (um THREE.Mesh por elemento para seleção), pontos locados, filtros e locação. */
+/** Opacidade dos elementos transparentes pela Visibilidade da vista. */
+const TRANSPARENT_OPACITY = 0.25;
+
 export class Viewer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -106,6 +109,8 @@ export class Viewer {
   private extraPlanes: THREE.Plane[] = [];
   private highlighted = new Set<number>();
   private ghosted = false;
+  /** Elementos transparentes nesta vista (Visibilidade: disciplina ou tipo "transparente"). */
+  private transparent = new Set<number>();
   private visible: Set<number> | null = null;
   private raycaster = new THREE.Raycaster();
   private resizeObserver: ResizeObserver;
@@ -607,6 +612,13 @@ export class Viewer {
     this.refreshMaterials();
   }
 
+  /** Elementos desenhados translúcidos (na cor de cada um), sem perder a seleção. */
+  setTransparent(ids: Set<number>) {
+    if (ids.size === 0 && this.transparent.size === 0) return;
+    this.transparent = ids;
+    this.refreshMaterials();
+  }
+
   /** Destaca elementos (ex.: par em interferência). `ghostOthers` deixa o resto translúcido. */
   setHighlight(ids: number[], ghostOthers = false) {
     this.highlighted = new Set(ids);
@@ -1004,11 +1016,17 @@ export class Viewer {
       if (this.highlighted.has(id)) mat = this.highlightMaterial;
       else if (this.ghosted) mat = this.ghostMaterial;
       else if (this.selected.has(id)) mat = this.selectionMaterial;
+      const see = !this.highlighted.has(id) && !this.ghosted && !this.selected.has(id) && this.transparent.has(id);
+      if (see) {
+        const c = (e.disciplineMaterial as THREE.MeshLambertMaterial).color;
+        const base = mat instanceof THREE.MeshLambertMaterial && !mat.vertexColors ? mat.color : c;
+        mat = this.material(base.r, base.g, base.b, TRANSPARENT_OPACITY);
+      }
       e.mesh.material = mat;
-      e.mesh.renderOrder = mat === this.ghostMaterial ? 1 : 0;
+      e.mesh.renderOrder = mat === this.ghostMaterial || see ? 1 : 0;
       if (e.layer === "model" && this.batches.has(id)) {
-        // Em destaque: some do bloco e o Mesh do elemento é desenhado com o material de destaque.
-        const special = this.highlighted.has(id) || (!this.ghosted && this.selected.has(id));
+        // Em destaque (ou transparente nesta vista): some do bloco e o Mesh do elemento é desenhado com o próprio material.
+        const special = this.highlighted.has(id) || (!this.ghosted && this.selected.has(id)) || see;
         const shown = e.mesh.visible;
         this.batches.setShown(id, shown && !special);
         if (shown && special) {

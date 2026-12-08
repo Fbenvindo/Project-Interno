@@ -177,7 +177,10 @@ function emptyHint(kind: ViewKind): string {
 }
 
 /** Prefixo da planta de pavimento aberta (estado da barra de vistas) por seção e tipo. */
-export const PLAN_PREFIX = { trabalho: { piso: "trab", teto: "trab-teto" }, documentacao: { piso: "doc", teto: "doc-teto" } } as const;
+export const PLAN_PREFIX = {
+  trabalho: { piso: "trab", teto: "trab-teto", geral: "trab-geral" },
+  documentacao: { piso: "doc", teto: "doc-teto", geral: "doc-geral" },
+} as const;
 /** Planta de pavimento pela chave do estado ("trab", "trab-teto", "doc", "doc-teto"). */
 export function parsePlanKey(key: string): { section: ViewSection; type: PlanType } | null {
   const p = key.includes(":") ? key.slice(0, key.indexOf(":")) : key;
@@ -185,5 +188,7 @@ export function parsePlanKey(key: string): { section: ViewSection; type: PlanTyp
   if (p === "trab-teto") return { section: "trabalho", type: "teto" };
   if (p === "doc") return { section: "documentacao", type: "piso" };
   if (p === "doc-teto") return { section: "documentacao", type: "teto" };
+  if (p === "trab-geral") return { section: "trabalho", type: "geral" };
+  if (p === "doc-geral") return { section: "documentacao", type: "geral" };
   return null;
 }

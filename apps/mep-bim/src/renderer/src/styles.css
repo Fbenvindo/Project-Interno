@@ -2719,6 +2719,30 @@ h3 {
   font-size: 12px;
   padding: 1px 0;
 }
+.vis-ghost {
+  border: 1px solid transparent;
+  background: none;
+  color: var(--muted, #888);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.vis-ghost:hover:not(:disabled) {
+  opacity: 1;
+  border-color: var(--border);
+}
+.vis-ghost.on {
+  opacity: 1;
+  color: var(--accent, #2f80ed);
+  border-color: currentColor;
+}
+.vis-ghost:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
 .hide-bar {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);

@@ -4,7 +4,7 @@
 // - planta de teto: face inferior da laje de teto (a laje acima do pavimento).
 import type { StoreyLevel } from "../points";
 import type { ElementInfo } from "../types";
-import { parseFloorPlanId, rangeOf, type PlanType, type ViewDef } from "../views";
+import { GENERAL_CUT, parseFloorPlanId, rangeOf, type PlanType, type ViewDef } from "../views";
 
 export interface PlanRange {
   type: PlanType;
@@ -14,6 +14,8 @@ export interface PlanRange {
   below: number;
   /** Acima do nível base (m). */
   above: number;
+  /** Plano de corte da arquitetura (Y da cena), quando não é o limite da faixa (planta geral). */
+  cut?: number;
 }
 
 const SLAB_TYPES = new Set(["IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"]);
@@ -94,6 +96,11 @@ export function planRangeOf(view: ViewDef, elements: ElementInfo[], levels: Stor
   const subs = floorSubLevels(elements, levels, p.storey);
   const floor = subs[Math.min(p.sub, subs.length - 1)];
   const r = rangeOf(view, p.type);
+  if (p.type === "geral") {
+    // Do piso até a face inferior da laje de teto (mais a folga), com o corte a 1,5 m do piso.
+    const top = ceilingBase(elements, levels, p.storey, floor);
+    return { type: "geral", base: floor, below: r.below, above: Math.max(GENERAL_CUT, top - floor) + r.above, cut: floor + GENERAL_CUT };
+  }
   return { type: p.type, base: p.type === "teto" ? ceilingBase(elements, levels, p.storey, floor) : floor, below: r.below, above: r.above };
 }
 

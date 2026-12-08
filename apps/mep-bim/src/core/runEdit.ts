@@ -2,7 +2,7 @@
 // movimento de um elemento junto com os que estão ligados a ele.
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
-import { pointOBB, type PlacedPoint } from "./points";
+import { endInPoint, type PlacedPoint } from "./points";
 import { closestOnSegment, distance, RUN_TYPE_BY_ID, type Run } from "./runs";
 import type { Vec3 } from "./types";
 
@@ -118,12 +118,7 @@ export function moveNetwork(runs: Run[], points: PlacedPoint[], sel: MoveSelecti
     movedP.add(id);
     queue.push({ kind: "p", id });
   };
-  const inPoint = (p: Vec3, pt: PlacedPoint) => {
-    const def = COMPONENT_BY_ID[pt.componentId];
-    if (!def) return distance(p, pt.position) < 0.05;
-    const o = pointOBB(pt, def);
-    return o.axes.every((ax, k) => Math.abs(dot(sub(p, o.center), ax)) <= o.half[k] + 0.002);
-  };
+  const inPoint = (p: Vec3, pt: PlacedPoint) => endInPoint(p, pt, COMPONENT_BY_ID[pt.componentId]);
   const dU = unit(d);
 
   for (const s of sel.segments) {

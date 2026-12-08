@@ -3,7 +3,8 @@ import { DISCIPLINE_BY_ID } from "../../../core/disciplines";
 import { formatNumber } from "../../../core/format";
 import { intersectRayPlane } from "../../../core/math";
 import type { SurfaceHit } from "../../../core/placement";
-import { newGuid, storeyAt } from "../../../core/points";
+import { newGuid, pointSize, storeyAt } from "../../../core/points";
+import { COMPONENT_BY_ID } from "../../../core/library";
 import {
   angleSnap,
   applySlope,
@@ -50,6 +51,7 @@ import {
   pullBoxes,
   runFloorProbeY,
   typeAllowed,
+  sameWallLink,
   wallOffset,
   type ConduitInstall,
   type InstallMode,
@@ -308,8 +310,30 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     return Math.abs(c.point[1] - last[1]) > 0.001 ? [...path, c.point] : path;
   }, []);
 
+  /**
+   * Do ponto de parede de início a outro na mesma parede e na mesma altura (ex.: duas tomadas
+   * baixas): reto de caixa a caixa, por dentro da parede, sem subir nem descer.
+   */
+  const wallLink = useCallback(
+    (draft: Vec3[], c: Candidate): { vertices: Vec3[]; mode: InstallMode } | null => {
+      const L = live.current;
+      if (c.snap !== "ponto" || !isConduitType(L.type) || !draft.length || draft.length > 2) return null;
+      const s0 = draft[0];
+      if (draft.length === 2 && Math.hypot(draft[1][0] - s0[0], draft[1][2] - s0[2]) > 1e-6) return null;
+      const same = (a: Vec3, b: Vec3) => distance(a, b) < 1e-6;
+      const a = store.points.find((p) => same(p.position, s0));
+      const b = store.points.find((p) => same(p.position, c.point));
+      if (!a || !b || a.id === b.id) return null;
+      const da = COMPONENT_BY_ID[a.componentId];
+      const db = COMPONENT_BY_ID[b.componentId];
+      if (da?.mounting !== "parede" || db?.mounting !== "parede") return null;
+      return sameWallLink(a, b, [pointSize(a, da)[1] / 1000, pointSize(b, db)[1] / 1000]);
+    },
+    [store.points],
+  );
+
   const finishRun = useCallback(
-    (vertices: Vec3[]) => {
+    (vertices: Vec3[], mode?: InstallMode) => {
       const L = live.current;
       const v = simplify(vertices);
       if (v.length < 2) return;
@@ -323,7 +347,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         slope: L.slope,
         vertices: L.slope ? applySlope(v, L.slope) : v,
         params: L.type.circuit && L.circuit.trim() ? { Circuito: L.circuit.trim() } : {},
-        install: { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}) },
+        install: mode ? { ...L.install, mode } : { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}) },
       };
       store.addRuns([run]);
       setDraft([]);
@@ -426,6 +450,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           setStatus(`Arco: ${target ? `até ${c.label} e finalizar` : "clique o ponto final"} · arco ${formatNumber(runLength({ vertices: path } as Run), 2)} m · total ${formatNumber(total, 2)} m · Backspace = refazer o ponto do arco`);
           return segPreview([...L.draft, ...path.slice(1)]);
         }
+        const link = wallLink(L.draft, c);
+        if (link) {
+          setStatus(`Ligar a ${c.label} pela parede, na mesma altura (${INSTALL_LABEL[link.mode]}) · ${formatNumber(runLength({ vertices: link.vertices } as Run), 2)} m · clique para finalizar`);
+          return segPreview(link.vertices);
+        }
         const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point) : [last, c.point];
         const legLength = runLength({ vertices: tail } as Run);
         const totalLength = runLength({ vertices: [...L.draft, ...tail.slice(1)] } as Run);
@@ -464,6 +493,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           else setDraft(path);
           return;
         }
+        const link = wallLink(L.draft, c);
+        if (link) {
+          finishRun(link.vertices, link.mode);
+          return;
+        }
         if (c.snap === "ponto" || c.snap === "trecho") {
           finishRun([...L.draft, ...arriveAt(last, c.point).slice(1)]);
           return;
@@ -476,7 +510,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());

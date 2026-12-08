@@ -9,7 +9,7 @@ import { setCursor } from "../coords/cursor";
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { SurfaceHit } from "../../../core/placement";
 import { buildPlan, boundsOf, type BeamOptions } from "../../../core/plan/build";
-import type { Prim } from "../../../core/plan/drawing";
+import { applyGhost, type Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
 import { underlayPrims } from "../../../core/dxf/underlay";
@@ -41,6 +41,8 @@ interface Props {
   range?: PlanRange;
   /** Ids ocultos nesta vista (visibilidade da vista e geral). */
   hidden?: Set<number>;
+  /** Elementos transparentes nesta vista. */
+  ghost?: Set<number>;
   /** Ajustes das portas do projeto. */
   doors?: Record<string, DoorOverride>;
   selection: number[];
@@ -139,7 +141,7 @@ function primsToSvg(prims: Prim[]): string {
     .join("");
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, doors, onMoveBy }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, ghost, doors, onMoveBy }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -225,8 +227,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [base, isSection, viewDef?.rotation]);
   const baseShown = useMemo(() => transformPrims(base.prims, T), [base, T]);
   const mepShown = useMemo(() => transformPrims(mep.prims, T), [mep, T]);
-  const baseSvg = useMemo(() => primsToSvg(applyHalftone(baseShown, filter)), [baseShown, filter]);
-  const mepSvg = useMemo(() => primsToSvg(applyHalftone(mepShown, filter)), [mepShown, filter]);
+  const baseSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(baseShown, filter), ghost)), [baseShown, filter, ghost]);
+  const mepSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(mepShown, filter), ghost)), [mepShown, filter, ghost]);
   shownRef.current = { base: baseShown, mep: mepShown, T };
 
   // ---- Vista (zoom e deslocamento) -----------------------------------------------------
