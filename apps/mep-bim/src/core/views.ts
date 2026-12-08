@@ -62,6 +62,8 @@ export interface ViewDef {
   labels?: PlanLabels;
   /** Documentação: inclui também as anotações feitas na planta de trabalho. */
   workNotes?: boolean;
+  /** Instalações em símbolos (padrão) ou nas dimensões reais (faixa translúcida e linha de centro). */
+  mepStyle?: "simbolica" | "real";
   /** Plantas: de piso (vigas da laje de baixo) ou de teto (vigas do pavimento de cima). */
   planType?: "piso" | "teto";
   /** Fluxograma: blocos, ligações, pavimentos e torres. */

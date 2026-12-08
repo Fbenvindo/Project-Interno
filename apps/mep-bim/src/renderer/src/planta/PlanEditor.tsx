@@ -41,6 +41,8 @@ interface Props {
   range?: PlanRange;
   /** Ids ocultos nesta vista (visibilidade da vista e geral). */
   hidden?: Set<number>;
+  /** Instalações em símbolos ou nas dimensões reais. */
+  mepStyle?: "simbolica" | "real";
   /** Ajustes das portas do projeto. */
   doors?: Record<string, DoorOverride>;
   selection: number[];
@@ -139,7 +141,7 @@ function primsToSvg(prims: Prim[]): string {
     .join("");
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, doors, onMoveBy }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, doors, onMoveBy }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -203,6 +205,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         drafts: store.drafts,
         draftView,
         range,
+        mepStyle,
       });
     let prims = d.prims;
     if (viewDef?.section === "documentacao" && viewDef.kind === "planta") prims = [...prims, ...viewMarkers(store.views, storey, SCALE)];
@@ -210,7 +213,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && x.storey === storey).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle]);
   const layersRef = useRef({ base: base.prims, mep: mep.prims, ready: false });
   layersRef.current = { base: base.prims, mep: mep.prims, ready: base.prims.length + mep.prims.length > 0 };
   const shownRef = useRef({ base: [] as typeof base.prims, mep: [] as typeof base.prims, T: displayTransform([0, 0], 0) });
