@@ -551,8 +551,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
         return;
       }
-      const a = len0 < 0.001 ? a0 : trimAt(a0, b0);
-      const b = len0 < 0.001 ? b0 : trimAt(b0, a0);
+      // Eletroduto flexível: chega ao centro da caixa (não é recortado no contorno do símbolo).
+      const a = len0 < 0.001 || t.flexible ? a0 : trimAt(a0, b0);
+      const b = len0 < 0.001 || t.flexible ? b0 : trimAt(b0, a0);
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len0 >= 0.001 && (len < 1e-4 || (b[0] - a[0]) * (b0[0] - a0[0]) + (b[1] - a[1]) * (b0[1] - a0[1]) <= 0)) return; // todo dentro do símbolo
       if (len0 < 0.001) {

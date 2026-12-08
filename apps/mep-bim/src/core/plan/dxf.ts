@@ -80,11 +80,12 @@ export function exportDxf(drawing: PlanDrawing, opts: DxfOptions = {}): string {
   g(3, "__ . __ . __");
   g(72, 65);
   g(73, 4);
-  g(40, 3 * paper + 0.6 * paper + 1.6 * paper);
-  g(49, 3 * paper);
-  g(49, -0.8 * paper);
+  // Traço de 6 mm, espaços de 1,5 mm e ponto, em mm de papel (como na folha).
+  g(40, 9 * paper);
+  g(49, 6 * paper);
+  g(49, -1.5 * paper);
   g(49, 0);
-  g(49, -0.8 * paper);
+  g(49, -1.5 * paper);
   g(0, "LTYPE");
   g(2, "DASHED");
   g(70, 0);

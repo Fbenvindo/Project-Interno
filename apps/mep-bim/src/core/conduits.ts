@@ -611,9 +611,10 @@ const near = (a: Vec3, b: Vec3, tol: number) => Math.hypot(a[0] - b[0], a[2] - b
 /**
  * Caixas de passagem de todos os eletrodutos: locais exigidos pelas regras, unidos
  * quando ficam próximos (até 30 cm), com tipo e dimensão para os tubos que passam.
+ * Eletrodutos flexíveis (corrugados) ficam fora: só o traçado da rede, sem caixas calculadas.
  */
 export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): PullBox[] {
-  const conduits = runs.filter(isConduitRun);
+  const conduits = runs.filter((r) => isConduitRun(r) && !RUN_TYPE_BY_ID[r.typeId]?.flexible);
   if (!conduits.length) return [];
   const pointAt = (p: Vec3) => points.some((q) => distance(q.position, p) < 0.25);
   // Derivações: ponta de um eletroduto no meio de outro.

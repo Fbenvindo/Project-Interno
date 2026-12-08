@@ -818,7 +818,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           <div className="section-title">Caixas de passagem ({boxes.length})</div>
           <p className="muted small">
             Calculadas pelas regras: até 15 m sem curva, 12 m com 1 curva, 9 m com 2 curvas e no máximo 2 curvas entre caixas; derivações e pontas livres
-            também levam caixa.
+            também levam caixa. Eletrodutos flexíveis não entram no cálculo.
           </p>
           <table className="grid-table boxes">
             <thead>
