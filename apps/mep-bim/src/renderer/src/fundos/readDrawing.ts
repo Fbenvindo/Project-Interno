@@ -1,4 +1,4 @@
-// Leitura de uma planta em DXF (no próprio app) ou DWG (convertida pelo SmartEasyWEB: a biblioteca
+// Leitura de uma planta em DXF ASCII ou binário (no próprio app) ou DWG (convertida pelo SmartEasyWEB: a biblioteca
 // que lê DWG é GPL e fica no servidor, não no app instalado).
 import { readDxf, type DxfDrawing } from "../../../core/dxf/readDxf";
 import { http, loadSession } from "../gestao/cdeClient";
@@ -8,10 +8,10 @@ export async function readDrawingFile(f: Pick<OpenedFile, "name" | "data">): Pro
   if (/\.dxf$/i.test(f.name)) return readDxf(f.data);
   if (!/\.dwg$/i.test(f.name)) throw new Error(`${f.name}: use um arquivo DWG ou DXF.`);
   const s = loadSession();
-  if (!s) throw new Error(`${f.name}: para ler DWG, entre no SmartEasyWEB (Pranchas › Documentos e emissões) ou salve o desenho como DXF no AutoCAD.`);
+  if (!s) throw new Error(`${f.name}: para ler DWG, entre no SmartEasyWEB (Pranchas › Documentos e emissões) ou salve o desenho como DXF no AutoCAD (binário é menor e abre mais rápido).`);
   const r = await http(`${s.url.replace(/\/+$/, "")}/api/app/dwg`, "POST", { "Content-Type": "application/octet-stream", Authorization: `Bearer ${s.token}` }, f.data);
   if (r.status === 401) throw new Error("Sessão do SmartEasyWEB expirada: entre de novo (Pranchas › Documentos e emissões).");
-  if (r.status === 413) throw new Error(`${f.name}: arquivo grande demais para converter pelo SmartEasyWEB. Salve como DXF no AutoCAD e importe o DXF.`);
+  if (r.status === 413) throw new Error(`${f.name}: arquivo grande demais para converter pelo SmartEasyWEB. Salve como DXF no AutoCAD (de preferência binário) e importe o DXF.`);
   if (r.status < 200 || r.status >= 300) {
     let msg = `Erro ${r.status} ao converter ${f.name}.`;
     try {
