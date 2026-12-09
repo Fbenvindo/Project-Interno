@@ -147,11 +147,41 @@ function primsToSvg(prims: Prim[]): string {
     .join("");
 }
 
+/**
+ * Desenhos-base recentes (modelo cortado), entre aberturas do editor: voltar a uma planta já
+ * vista não recorta o IFC de novo. As dependências comparam por identidade, como no useMemo.
+ */
+const MESH_MAPS = new WeakMap<LoadedModel, Map<number, LoadedModel["meshes"][number]>>();
+/** Malhas por id, uma vez por modelo (o editor é remontado ao trocar de vista). */
+function meshMapOf(model: LoadedModel) {
+  let m = MESH_MAPS.get(model);
+  if (!m) MESH_MAPS.set(model, (m = new Map(model.meshes.map((x) => [x.expressID, x]))));
+  return m;
+}
+type BaseDrawing = ReturnType<typeof buildPlan>;
+const BASE_CACHE: { deps: unknown[]; value: BaseDrawing }[] = [];
+const BASE_CACHE_SIZE = 12;
+function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () => BaseDrawing, deps: unknown[]): BaseDrawing {
+  return useMemo(() => {
+    const i = cache.findIndex((c) => c.deps.length === deps.length && c.deps.every((d, k) => Object.is(d, deps[k])));
+    if (i >= 0) {
+      const [hit] = cache.splice(i, 1);
+      cache.unshift(hit);
+      return hit.value;
+    }
+    const value = fn();
+    cache.unshift({ deps, value });
+    if (cache.length > BASE_CACHE_SIZE) cache.length = BASE_CACHE_SIZE;
+    return value;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
 export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, ghost, doors, onMoveBy }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
-  const meshes = useMemo(() => new Map(model.meshes.map((m) => [m.expressID, m])), [model]);
+  const meshes = useMemo(() => meshMapOf(model), [model]);
   // Visibilidade: elementos, pontos e trechos ocultos nesta vista ficam de fora do desenho.
   const H = hidden && hidden.size ? hidden : null;
   const elements = useMemo(() => (H ? model.elements.filter((e) => !H.has(e.expressID)) : model.elements), [model, H]);
@@ -169,7 +199,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const disciplines = viewDef ? filter.show : ALL;
 
   // Base (modelo cortado) e instalações, em camadas separadas para não recortar o IFC a cada ponto.
-  const baseFull = useMemo(() => {
+  const baseFull = useMemoCache(BASE_CACHE, () => {
     if (isIso)
       return buildIsometric({ cs, storeyLevels: model.storeyLevels, storey: viewDef!.storey ?? storey, points, runs, iso: viewDef!.iso!, scale: SCALE, name: viewDef!.name, labels });
     if (isSection)
@@ -193,8 +223,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, disciplines, beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
   const mepFull = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));

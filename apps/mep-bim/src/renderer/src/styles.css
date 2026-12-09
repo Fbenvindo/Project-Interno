@@ -1959,6 +1959,7 @@ h3 {
   padding: 2px 0 4px 30px;
 }
 .vb-new {
+  display: block;
   padding: 4px 0 6px 18px;
 }
 .vb-add {
@@ -1967,6 +1968,22 @@ h3 {
   gap: 4px;
   align-items: center;
   padding: 4px 4px 6px 18px;
+}
+.vb-arrange {
+  padding: 4px 4px 8px 18px;
+}
+.vb-arrange table {
+  width: 100%;
+  margin: 4px 0;
+}
+.vb-arrange td:first-child {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vb-arrange select {
+  max-width: 120px;
 }
 .vb-add select {
   flex: 1 1 100%;

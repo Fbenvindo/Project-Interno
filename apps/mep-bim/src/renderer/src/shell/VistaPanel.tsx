@@ -30,6 +30,9 @@ interface Props {
   /** Plantas de trabalho: tipo de planta e vigas. */
   workDisplay: BeamFields;
   onWorkDisplay: (d: BeamFields) => void;
+  /** Plantas: DWGs de fundo do pavimento e atalho para inseri-los ou ajustá-los. */
+  underlayCount?: number;
+  onUnderlays?: () => void;
 }
 
 type BeamFields = Pick<ViewDef, "planType" | "showBeams" | "showBeamText">;
@@ -60,6 +63,22 @@ function BeamControls({ value, onChange, fixedType }: { value: BeamFields; onCha
   );
 }
 
+/** Fundo DWG do pavimento: quantos há e atalho para Modelo › Fundos DWG. */
+function UnderlayRow({ count, onOpen }: { count: number; onOpen?: () => void }) {
+  if (!onOpen) return null;
+  return (
+    <>
+      <div className="field-label">Fundo DWG</div>
+      <div className="btn-row">
+        <span className="muted small">{count ? `${count} DWG/DXF neste pavimento` : "Nenhum DWG neste pavimento"}</span>
+        <button className="btn small" onClick={onOpen} title="Abre Modelo › Fundos DWG no painel da direita">
+          {count ? "Ajustar DWG…" : "Inserir DWG…"}
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** O que cada faixa mostra, por tipo de planta. */
 function rangeHint(type: PlanType, k: "below" | "above"): string {
   if (type === "geral")
@@ -76,7 +95,7 @@ const isRect = (q: P2[]) => q.every((p, i) => {
   return Math.abs(p[0] - n[0]) < 1e-9 || Math.abs(p[1] - n[1]) < 1e-9;
 });
 
-export function VistaPanel({ view, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay }: Props) {
+export function VistaPanel({ view, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay, underlayCount = 0, onUnderlays }: Props) {
   if (!view)
     return (
       <div className="vista-panel">
@@ -87,6 +106,7 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
           Vista de trabalho: tudo visível (modelo, vínculos e todas as disciplinas). Para as folhas, use a planta deste pavimento em Documentação.
         </p>
         <BeamControls value={workDisplay} onChange={(v) => onWorkDisplay({ ...v, planType: workDisplay.planType })} fixedType />
+        <UnderlayRow count={underlayCount} onOpen={onUnderlays} />
       </div>
     );
   const set = (patch: Partial<ViewDef>) => onChange({ ...view, ...patch });
@@ -286,6 +306,7 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
         </>
       )}
 
+      {(view.kind === "planta" || view.kind === "ampliacao") && <UnderlayRow count={underlayCount} onOpen={onUnderlays} />}
       {view.kind !== "3d" && view.kind !== "fluxograma" && (
         <>
           <div className="field-label">Recorte</div>

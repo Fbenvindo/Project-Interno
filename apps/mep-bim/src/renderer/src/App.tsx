@@ -43,7 +43,7 @@ import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, is
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
-import { floorGroups, floorName, principalOf, sameFloor } from "../../core/floors";
+import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
 import { connectedPairs, runElements, runFittings, runIdOfElement, segmentIndexOf, runProperties, runSegments, RUN_TYPE_BY_ID, segmentElementId, fittingElementId } from "../../core/runs";
@@ -378,7 +378,14 @@ export function App() {
   const titleBlocks = useTitleBlocks();
   const activeSheet = store.sheets.find((x) => x.id === sheetId) ?? null;
   /** Andares do modelo: os níveis do mesmo andar (osso, acabado, forro) viram um só pavimento. */
-  const floors = useMemo(() => (model ? floorGroups(model.storeyLevels) : []), [model]);
+  // Pavimentos pelo conteúdo do modelo (paredes e lajes de piso de cada nível) e pelos ajustes do
+  // usuário; o agrupamento passa a valer em todo o app (plantas, pontos, filtros).
+  const floors = useMemo(() => {
+    if (!model) return [];
+    const g = analyzeFloors(model.storeyLevels, model.elements, store.floorMap);
+    setFloorGroups(model.storeyLevels, g);
+    return g;
+  }, [model, store.floorMap]);
   /** Níveis de cada andar (o primeiro é a planta do pavimento; os demais, níveis extras). */
   const floorLevels = useMemo(() => {
     const m = new Map<string, { sub: number; label: string }[]>();
@@ -591,6 +598,8 @@ export function App() {
     viewerRef.current?.setSelection([...new Set([...selection, ...extra])]);
   }, [selection, runElementList]);
   useEffect(() => viewerRef.current?.setColorMode(colorMode), [colorMode]);
+  // O 3D fica por baixo das outras vistas: só desenha quando está à vista (economiza GPU a cada clique).
+  useEffect(() => viewerRef.current?.setPaused(view !== "3d"), [view]);
 
   // Pontos locados na cena (recriados também após abrir outro modelo).
   useEffect(() => {
@@ -1009,7 +1018,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2265,6 +2274,8 @@ export function App() {
                       if (v) addToSheet(v.id, target);
                     }}
                     onShow3D={() => activeViewDef && showCutIn3D(activeViewDef)}
+                    underlayCount={view === "planta" ? store.underlays.filter((u) => u.storey === (activeViewDef?.storey ?? storey)).length : 0}
+                    onUnderlays={view === "planta" ? () => chooseTool({ kind: "fundos" }) : undefined}
                     onSaveCamera={() => {
                       if (!view3dDef || !viewerRef.current) return;
                       const c = viewerRef.current.getCamera();
@@ -2401,6 +2412,11 @@ export function App() {
                       if (!store.views.some((x) => x.id === v.id)) store.setViews((l) => [...l, v]);
                       openKey(floorKey(st, sub));
                     }}
+                    modelLevels={[...model.storeyLevels]
+                      .sort((a, b) => a.level - b.level)
+                      .map((l) => ({ name: l.name, label: fmtLevel(model.coordinates.worldToIfc([0, l.level, 0])[2]), floor: principalOf(model.storeyLevels, l.name) }))}
+                    onAssignLevel={(st, target) => store.setFloorMap((m) => ({ ...m, [st]: target }))}
+                    onResetFloors={Object.keys(store.floorMap).length ? () => store.setFloorMap(() => ({})) : null}
                     onAddPlanView={(st) => {
                       const name = floorName(model.storeyLevels, st);
                       const n = store.views.filter((v) => v.kind === "planta" && !isFloorPlanId(v.id) && v.storey === st).length + 2;
@@ -2594,7 +2610,17 @@ export function App() {
               </label>
             )}
             </div>
-            <button className="icon-btn" onClick={() => setRightOpen(!rightOpen)} title={rightOpen ? "Ocultar painel direito" : "Mostrar painel direito"} aria-pressed={rightOpen}>
+            <button
+              className="icon-btn"
+              onClick={() =>
+                rightWidth === 0
+                  ? files.setMessage("Em Selecionar o painel direito fica vazio: as propriedades estão na coluna esquerda. Ele abre com uma ferramenta — para o DWG, use Modelo › Fundos DWG (ou “Inserir DWG…” nas propriedades da planta).")
+                  : setRightOpen(!rightOpen)
+              }
+              style={rightWidth === 0 ? { opacity: 0.45 } : undefined}
+              title={rightWidth === 0 ? "Painel direito: aparece com uma ferramenta ativa (ex.: Modelo › Fundos DWG, Elétrica, Desenho). Em Selecionar, as propriedades ficam na coluna esquerda." : rightOpen ? "Ocultar painel direito" : "Mostrar painel direito"}
+              aria-pressed={rightOpen && rightWidth > 0}
+            >
               <Icon name="painelDir" size={18} />
             </button>
           </div>

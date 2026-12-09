@@ -69,6 +69,8 @@ export interface ProjectData {
   base?: DwgBase | null;
   /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
   groups?: GroupData;
+  /** Ajustes dos pavimentos: nível do modelo → pavimento do modelo cujo andar ele integra ("" = andar próprio). */
+  floorMap?: Record<string, string>;
 }
 
 interface StoredCircuit {
@@ -119,6 +121,7 @@ export interface ProjectFile extends LocacaoFile {
   arquitetura?: Omit<ArchElement, "id">[];
   gestao?: CdeData;
   fundos?: Underlay[];
+  pavimentos?: Record<string, string>;
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   grupos?: StoredGroups;
@@ -172,6 +175,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.doors && Object.keys(data.doors).length ? { portas: data.doors } : {}),
     ...(data.arch?.length ? { arquitetura: writeArch(data.arch) } : {}),
     ...(data.underlays?.length ? { fundos: data.underlays } : {}),
+    ...(data.floorMap && Object.keys(data.floorMap).length ? { pavimentos: data.floorMap } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
     ...(() => {
       const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
@@ -250,6 +254,10 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
           }
         : EMPTY_CDE,
     underlays: readUnderlays(file.fundos),
+    floorMap:
+      file.pavimentos && typeof file.pavimentos === "object"
+        ? Object.fromEntries(Object.entries(file.pavimentos).filter(([, v]) => typeof v === "string"))
+        : {},
     groups: readGroups(file.grupos, (v) => cs.ifcToWorld(v)),
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };
