@@ -65,3 +65,19 @@ export function makeSlabProbe(viewer: Viewer, elementById: Map<number, ElementIn
     return next != null ? next - 0.15 : floorY + 2.85;
   };
 }
+
+/**
+ * Piso da edificação em (x, z): há laje de piso (topo até 60 cm abaixo do piso acabado)? Fora do
+ * limite da edificação (sem laje embaixo), a rede de piso é externa. Pavimento sem nenhuma laje
+ * de piso no modelo: considera tudo dentro da edificação.
+ */
+export function makeInsideProbe(viewer: Viewer, elements: ElementInfo[], elementById: Map<number, ElementInfo>) {
+  const hasFloor = new Map<number, boolean>();
+  return (x: number, z: number, floorY: number): boolean => {
+    const key = Math.round(floorY * 100);
+    if (!hasFloor.has(key))
+      hasFloor.set(key, elements.some((e) => e.ifcType.startsWith("IFCSLAB") && !!e.bbox && e.bbox.max[1] >= floorY - 0.6 && e.bbox.max[1] <= floorY + 0.1));
+    if (!hasFloor.get(key)) return true;
+    return !!viewer.castRay([x, floorY + 0.1, z], [0, -1, 0], 0.7, (n, id) => n[1] > 0.7 && (elementById.get(id)?.ifcType ?? "").startsWith("IFCSLAB"), true);
+  };
+}

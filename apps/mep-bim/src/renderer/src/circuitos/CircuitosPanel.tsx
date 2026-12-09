@@ -16,9 +16,10 @@ import {
   type CircuitCalc,
   type CircuitType,
 } from "../../../core/circuits";
+import { DEFAULT_INSTALL, routePoints } from "../../../core/conduits";
 import { formatNumber, toCsv } from "../../../core/format";
 import { newGuid, storeyAt } from "../../../core/points";
-import { applySlope, autoRoute, newRunId, nextRunTag, RUN_TYPES, RUN_TYPE_BY_ID, type Run } from "../../../core/runs";
+import { applySlope, newRunId, nextRunTag, RUN_TYPES, RUN_TYPE_BY_ID, type Run } from "../../../core/runs";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { PointsStore } from "../locacao/usePointsStore";
 import { saveFile } from "../platform";
@@ -119,14 +120,10 @@ export function CircuitosPanel({ model, fileName, store, selection, onSelect }: 
     const size = t.sizes.find((s) => s.label === (fromWeb ?? conduitSize)) ?? t.sizes.find((s) => s.label === t.defaultSize)!;
     const floorName = storeyAt(panel.position[1], model.storeyLevels);
     const floor = model.storeyLevels.find((s) => s.name === floorName)?.level ?? 0;
-    const paths = autoRoute(
-      pts.map((p) => p.position),
-      panel.position,
-      floor + elevation,
-      "cadeia",
-    );
+    // Em cadeia; pontos vizinhos na mesma parede e altura ligados pela lateral das caixas.
+    const routes = routePoints(pts, panel.position, floor + elevation, "cadeia");
     let all = [...store.runs];
-    const created: Run[] = paths.map((path) => {
+    const created: Run[] = routes.map(({ vertices: path, mode }) => {
       const run: Run = {
         id: newRunId(),
         guid: newGuid(),
@@ -138,6 +135,7 @@ export function CircuitosPanel({ model, fileName, store, selection, onSelect }: 
         vertices: applySlope(path, 0),
         params: { Circuito: c.name },
         circuit: c.uid,
+        ...(mode ? { install: { ...DEFAULT_INSTALL, mode } } : {}),
       };
       all = [...all, run];
       return run;

@@ -307,7 +307,8 @@ function customTitleBlock(tbDef: TitleBlock, box: { x: number; y: number; w: num
 
 function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
   const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
-  const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="3 0.8 0.6 0.8"` : "dashed" in p && p.dashed ? ` stroke-dasharray="2 1"` : "";
+  // Traço-ponto (mm de papel): traço de 6, espaços de 1,5 e ponto de 0,5.
+  const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="6 1.5 0.5 1.5"` : "dashed" in p && p.dashed ? ` stroke-dasharray="2 1"` : "";
   if (p.t === "line") {
     const [a, b] = [T(p.a), T(p.b)];
     return `<line x1="${f2(a[0])}" y1="${f2(a[1])}" x2="${f2(b[0])}" y2="${f2(b[1])}" stroke="${p.color}" stroke-width="${p.weight}" stroke-linecap="round"${dash}${id}/>`;
@@ -331,7 +332,8 @@ function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
 /** Símbolo da legenda (mm, Y para cima) desenhado com centro em (cx, cy). */
 function legendSymbol(prims: SymbolPrim[], color: string, cx: number, cy: number, dashed = false, dashdot = false): string {
   const T = ([x, y]: P2): P2 => [cx + x, cy - y];
-  const dash = dashdot ? ` stroke-dasharray="3 0.8 0.6 0.8"` : dashed ? ` stroke-dasharray="2 1"` : "";
+  // Na legenda o símbolo tem ~8 mm: padrão menor, para aparecer traço e ponto.
+  const dash = dashdot ? ` stroke-dasharray="3 1.2 0.5 1.2"` : dashed ? ` stroke-dasharray="2 1"` : "";
   return prims
     .map((s) => {
       if (s.t === "line") {

@@ -50,7 +50,7 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
+import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useTitleBlocks } from "./planta/titleBlocks";
@@ -2031,7 +2031,9 @@ export function App() {
                   const name = storeyAt(runFloorProbeY(r), model.storeyLevels);
                   const floorY = model.storeyLevels.find((l) => l.name === name)?.level ?? 0;
                   const mid = r.vertices[Math.floor(r.vertices.length / 2)];
-                  return [r.id, applyInstall(r, r.install ?? DEFAULT_INSTALL, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings: store.installSettings, points: store.points })];
+                  const below = levelBelow(model.storeyLevels, floorY);
+                  const floorSlab = below == null ? null : slabAt(mid[0], mid[2], below);
+                  return [r.id, applyInstall(r, r.install ?? DEFAULT_INSTALL, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings: store.installSettings, points: store.points, floorSlab })];
                 }),
               );
               store.updateRuns([...changes.keys()], (r) => changes.get(r.id)!);

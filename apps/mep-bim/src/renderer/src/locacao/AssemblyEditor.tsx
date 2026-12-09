@@ -1,7 +1,7 @@
 // Montagem do ponto em caixa: embutida (caixa 4×2/4×4) ou aparente (condulete simples/duplo)
 // e os módulos do conjunto (tomadas, interruptores, força, telecom e TV).
 import { useState } from "react";
-import { assemblyProblem, boxLabel, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
+import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
 
 const CHIP: Record<string, (code: string) => string> = {
   tomada: (c) => `T ${c}`,
@@ -50,6 +50,24 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
           ))}
         </div>
       </div>
+      {value.install === "embutida" && (
+        <div className="assembly-row" title="Reboco + revestimento: a caixa fica com a face na alvenaria sem acabamento e a placa na face acabada; o espaço entre elas fica vazio.">
+          <span className="assembly-label">Acabamento</span>
+          <input
+            type="number"
+            min={0}
+            max={200}
+            step={5}
+            className="assembly-finish"
+            value={value.finish ?? DEFAULT_WALL_FINISH}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v >= 0) set({ finish: v });
+            }}
+          />
+          <span className="muted small">mm entre a alvenaria e a placa</span>
+        </div>
+      )}
       <div className="assembly-row modules">
         <span className="assembly-label">
           Módulos <span className={used > cap ? "warn-text" : "muted"}>{used}/{cap}</span>

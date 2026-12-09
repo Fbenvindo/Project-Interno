@@ -145,8 +145,13 @@ describe("instalação", () => {
 
   it("cota do eixo por instalação, com as medidas do empreendimento", () => {
     const s = DEFAULT_INSTALL_SETTINGS;
-    // Terra: face superior a 60 cm do piso acabado.
-    expect(conduitElevation({ mode: "piso" }, 0, 2.9, 25, s)).toBeCloseTo(-0.6125);
+    // Térreo: face superior a 20 cm do piso acabado dentro da edificação e a 60 cm fora dela.
+    expect(conduitElevation({ mode: "piso" }, 0, 2.9, 25, s)).toBeCloseTo(-0.2125);
+    expect(conduitElevation({ mode: "piso", external: true }, 0, 2.9, 25, s)).toBeCloseTo(-0.6125);
+    // Pavimento com nível abaixo: embutido na laje de piso (face inferior 30 mm acima da face inferior da laje).
+    expect(conduitElevation({ mode: "piso" }, 3, 5.9, 25, s, 2.85)).toBeCloseTo(2.85 + 0.0425);
+    // Arquivo antigo com a profundidade única de 600 mm: passa a 200 mm dentro e 600 mm fora.
+    expect(withInstallDefaults({ piso: { profundidade: 600 } }).piso).toEqual({ profundidade: 200, externa: 600 });
     expect(conduitElevation({ mode: "canaleta" }, 0, 2.9, 25, s)).toBeCloseTo(-0.04);
     expect(conduitElevation({ mode: "canaleta" }, 0, 2.9, 25, { ...s, canaleta: { ...s.canaleta, local: "parede" } })).toBeCloseTo(0.3);
     expect(conduitElevation({ mode: "alvenaria" }, 0, 2.9, 25, { ...s, alvenaria: { altura: 2200, profundidade: 30 } })).toBeCloseTo(2.2);

@@ -4,7 +4,7 @@ import { getCategory } from "./disciplines";
 import { COMPONENT_BY_ID, type ComponentDef } from "./library";
 import type { CoordinateSystem } from "./math";
 import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placement";
-import { assemblySize, boxLabel, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
+import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -37,6 +37,63 @@ export interface PlacedPoint {
 /** Tamanho real do ponto (mm): o da montagem (caixa/condulete), senão o do componente. */
 export function pointSize(p: Pick<PlacedPoint, "assembly">, def: ComponentDef): [number, number, number] {
   return p.assembly ? assemblySize(p.assembly) : def.size;
+}
+
+/**
+ * Caixa embutida de um ponto de parede (tomada, interruptor…): face externa na alvenaria sem
+ * acabamento, atrás da placa (que fica na face acabada). Null se o ponto não tem caixa embutida.
+ * `n`: normal da parede para o ambiente; `r`: ao longo da parede; `size`: largura, altura e
+ * profundidade (m).
+ */
+export function embeddedBox(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): { center: Vec3; n: Vec3; r: Vec3; size: [number, number, number] } | null {
+  const def = COMPONENT_BY_ID[p.componentId];
+  if (!def || def.mounting !== "parede" || !p.assembly || p.assembly.install !== "embutida") return null;
+  const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+  const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+  const [w, h, d] = embeddedBoxSize(p.assembly.box).map((x) => x / 1000) as [number, number, number];
+  const finish = (p.assembly.finish ?? DEFAULT_WALL_FINISH) / 1000;
+  const k = -(pointSize(p as PlacedPoint, def)[1] / 2000 + finish + d / 2);
+  return { center: [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k], n, r, size: [w, h, d] };
+}
+
+/**
+ * Saída do eletroduto na caixa embutida, na face voltada para `toward`: base ou topo (subida e
+ * descida), lateral (ao longo da parede) ou fundo (atravessando a parede).
+ */
+export function boxExit(box: NonNullable<ReturnType<typeof embeddedBox>>, toward: Vec3): Vec3 {
+  const c = box.center;
+  const d: Vec3 = [toward[0] - c[0], toward[1] - c[1], toward[2] - c[2]];
+  const along = d[0] * box.r[0] + d[2] * box.r[2];
+  const across = d[0] * box.n[0] + d[2] * box.n[2];
+  const [w, h, dep] = box.size;
+  if (Math.abs(d[1]) >= Math.abs(along) && Math.abs(d[1]) >= Math.abs(across)) return [c[0], c[1] + Math.sign(d[1]) * (h / 2), c[2]];
+  if (Math.abs(along) >= Math.abs(across)) {
+    const k = Math.sign(along) * (w / 2);
+    return [c[0] + box.r[0] * k, c[1], c[2] + box.r[2] * k];
+  }
+  const k = Math.sign(across) * (dep / 2);
+  return [c[0] + box.n[0] * k, c[1], c[2] + box.n[2] * k];
+}
+
+/**
+ * Pontas do eletroduto no centro de uma caixa embutida passam para a face da caixa (o tubo entra
+ * pela base, pelo topo ou pela lateral, nunca pelo meio da caixa).
+ */
+export function trimAtBoxes(vertices: Vec3[], points: PlacedPoint[]): Vec3[] {
+  if (vertices.length < 2) return vertices;
+  const fix = (end: Vec3, next: Vec3): Vec3 => {
+    for (const p of points) {
+      const b = embeddedBox(p);
+      if (!b) continue;
+      if (Math.hypot(end[0] - b.center[0], end[1] - b.center[1], end[2] - b.center[2]) > 0.002) continue;
+      return boxExit(b, next);
+    }
+    return end;
+  };
+  const v = [...vertices];
+  v[0] = fix(v[0], v[1]);
+  v[v.length - 1] = fix(v[v.length - 1], v[v.length - 2]);
+  return v;
 }
 
 export interface StoreyLevel {
@@ -126,8 +183,21 @@ export function endInPoint(e: Vec3, pt: PlacedPoint, def: ComponentDef | undefin
     o.axes.every((ax, i) => Math.abs((p[0] - o.center[0]) * ax[0] + (p[1] - o.center[1]) * ax[1] + (p[2] - o.center[2]) * ax[2]) <= o.half[i] + 0.002);
   if (inside(e)) return true;
   if (def.mounting !== "parede") return false;
+  const b = embeddedBox(pt);
+  if (b) {
+    const q: Vec3 = [e[0] - b.center[0], e[1] - b.center[1], e[2] - b.center[2]];
+    const tol = 0.005;
+    if (
+      Math.abs(q[0] * b.r[0] + q[2] * b.r[2]) <= b.size[0] / 2 + tol &&
+      Math.abs(q[1]) <= b.size[1] / 2 + tol &&
+      Math.abs(q[0] * b.n[0] + q[2] * b.n[2]) <= b.size[2] / 2 + tol
+    )
+      return true;
+  }
   const n: Vec3 = [Math.sin(pt.rotation), 0, Math.cos(pt.rotation)];
-  return inside([e[0] + n[0] * 0.08, e[1], e[2] + n[2] * 0.08]) || inside([e[0] + n[0] * 0.04, e[1], e[2] + n[2] * 0.04]);
+  // Atrás do ponto, dentro da parede: centro da caixa embutida (metade da placa + 2,5 cm) e até 8 cm.
+  const box = pointSize(pt, def)[1] / 2000 + 0.025;
+  return [0.08, 0.04, box].some((k) => inside([e[0] + n[0] * k, e[1], e[2] + n[2] * k]));
 }
 
 export function pointOBB(p: PlacedPoint, def: ComponentDef): OBB {

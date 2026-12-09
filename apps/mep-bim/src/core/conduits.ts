@@ -2,8 +2,9 @@
 // eletrodutos flexíveis × rígidos, caixas de passagem (comprimento e curvas entre
 // caixas) e tipo e dimensão das caixas.
 // Coordenadas da cena: metros, Y para cima.
-import { storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, distance, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { COMPONENT_BY_ID } from "./library";
+import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
+import { closestOnSegment, derivedGuid, distance, manhattanPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -136,10 +137,19 @@ const halfSection = (t: RunType, size: RunSize) => (t.profile === "retangular" ?
  * condicionado: teto com a face superior a 20 cm da laje, terra 60 cm (esgoto e pluvial) ou
  * 30 cm (demais) abaixo do piso, contrapiso (gás em cobre).
  */
-export function runElevation(t: RunType, install: ConduitInstall, floorY: number, slabUnderside: number, size: RunSize, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): number {
+export function runElevation(
+  t: RunType,
+  install: ConduitInstall,
+  floorY: number,
+  slabUnderside: number,
+  size: RunSize,
+  settings: InstallSettings = DEFAULT_INSTALL_SETTINGS,
+  /** Face inferior da laje de piso, quando há pavimento abaixo (eletrodutos de piso vão embutidos nela). */
+  floorSlab?: number | null,
+): number {
   const r = halfSection(t, size);
   if (install.mode === "livre") return floorY + (install.height ?? 2.8);
-  if (familyOf(t) === "eletrica") return conduitElevation(install, floorY, slabUnderside, r * 2, settings);
+  if (familyOf(t) === "eletrica") return conduitElevation(install, floorY, slabUnderside, r * 2, settings, floorSlab);
   const n = settings.redes;
   switch (install.mode) {
     case "laje-aparente":
@@ -169,8 +179,12 @@ export function withCeilingClearance(t: RunType, s: InstallSettings, mm: number)
 
 /** Medidas de cada forma de instalação (mm), definidas por empreendimento. */
 export interface InstallSettings {
-  /** Embutido no piso (terra): face superior do tubo abaixo do piso acabado. */
-  piso: { profundidade: number };
+  /**
+   * Embutido no piso (terra, pavimento sem nível abaixo): face superior do tubo abaixo do piso
+   * acabado, dentro do limite da edificação e fora dela (rede externa). Nos pavimentos com nível
+   * abaixo, o eletroduto de piso vai embutido na laje de piso (medida da laje).
+   */
+  piso: { profundidade: number; externa: number };
   /** Canaleta de piso (eixo abaixo do piso) ou perimetral na parede (altura do eixo e afastamento da face). */
   canaleta: { local: "piso" | "parede"; profundidade: number; altura: number; afastamento: number };
   /** Embutido na alvenaria: altura do eixo dos trechos horizontais e profundidade do eixo a partir da face. */
@@ -188,7 +202,7 @@ export interface InstallSettings {
 }
 
 export const DEFAULT_INSTALL_SETTINGS: InstallSettings = {
-  piso: { profundidade: 600 },
+  piso: { profundidade: 200, externa: 600 },
   canaleta: { local: "piso", profundidade: 40, altura: 300, afastamento: 25 },
   alvenaria: { altura: 300, profundidade: 30 },
   alvenariaAparente: { altura: 300, afastamento: 5 },
@@ -199,10 +213,22 @@ export const DEFAULT_INSTALL_SETTINGS: InstallSettings = {
 };
 
 /** Completa as medidas de um arquivo (campos que faltarem ficam com o padrão). */
-export function withInstallDefaults(s: Partial<InstallSettings> | null | undefined): InstallSettings {
+export function withInstallDefaults(s: { [K in keyof InstallSettings]?: Partial<InstallSettings[K]> } | null | undefined): InstallSettings {
   const d = DEFAULT_INSTALL_SETTINGS;
   const m = <K extends keyof InstallSettings>(k: K): InstallSettings[K] => ({ ...d[k], ...(s?.[k] ?? {}) });
+  // Arquivos antigos: uma só profundidade de piso (600 mm, a de fora da edificação).
+  if (s?.piso && s.piso.externa == null && s.piso.profundidade != null) {
+    const old = s.piso.profundidade;
+    s = { ...s, piso: old === 600 ? { profundidade: d.piso.profundidade, externa: 600 } : { profundidade: old, externa: d.piso.externa } };
+  }
   return { piso: m("piso"), canaleta: m("canaleta"), alvenaria: m("alvenaria"), alvenariaAparente: m("alvenariaAparente"), entreforro: m("entreforro"), lajeAparente: m("lajeAparente"), laje: m("laje"), redes: m("redes") };
+}
+
+/** Nível (Y) do pavimento logo abaixo do piso floorY (null no mais baixo: térreo ou subsolo sobre o terreno). */
+export function levelBelow(levels: StoreyLevel[], floorY: number): number | null {
+  // Pares "osso"/"acabado" a poucos centímetros são o mesmo andar.
+  const below = levels.filter((l) => l.level < floorY - 1.8).map((l) => l.level);
+  return below.length ? Math.max(...below) : null;
 }
 
 /** Afastamento do eixo em relação ao piso ou à face da laje, quando embutido (m) — padrão. */
@@ -212,12 +238,14 @@ export const EMBED_DEPTH = 0.05;
  * Cota (Y) do eixo do eletroduto horizontal conforme a instalação e as medidas do empreendimento.
  * slabUnderside: face inferior da laje acima; floorY: piso acabado.
  */
-export function conduitElevation(install: ConduitInstall, floorY: number, slabUnderside: number, sizeMm: number, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): number {
+export function conduitElevation(install: ConduitInstall, floorY: number, slabUnderside: number, sizeMm: number, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS, floorSlab?: number | null): number {
   const s = settings;
   const r = sizeMm / 2;
   switch (install.mode) {
     case "piso":
-      return floorY - (s.piso.profundidade + r) / 1000;
+      // Pavimento com nível abaixo: embutido na laje de piso (face inferior acima da face inferior da laje).
+      if (floorSlab != null) return floorSlab + (s.laje.profundidade + r) / 1000;
+      return floorY - ((install.external ? s.piso.externa : s.piso.profundidade) + r) / 1000;
     case "canaleta":
       return s.canaleta.local === "parede" ? floorY + s.canaleta.altura / 1000 : floorY - s.canaleta.profundidade / 1000;
     case "alvenaria":
@@ -251,7 +279,7 @@ export function wallOffset(install: ConduitInstall, sizeMm: number, settings: In
 export function installSummary(mode: InstallMode, s: InstallSettings = DEFAULT_INSTALL_SETTINGS): string {
   switch (mode) {
     case "piso":
-      return `face superior ${s.piso.profundidade} mm abaixo do piso acabado`;
+      return `térreo: face superior ${s.piso.profundidade} mm abaixo do piso acabado na edificação e ${s.piso.externa} mm fora dela; com pavimento abaixo, embutido na laje de piso`;
     case "canaleta":
       return s.canaleta.local === "parede" ? `canaleta na parede, eixo a ${s.canaleta.altura} mm do piso` : `canaleta de piso, eixo ${s.canaleta.profundidade} mm abaixo do piso`;
     case "alvenaria":
@@ -611,9 +639,10 @@ const near = (a: Vec3, b: Vec3, tol: number) => Math.hypot(a[0] - b[0], a[2] - b
 /**
  * Caixas de passagem de todos os eletrodutos: locais exigidos pelas regras, unidos
  * quando ficam próximos (até 30 cm), com tipo e dimensão para os tubos que passam.
+ * Eletrodutos flexíveis (corrugados) ficam fora: só o traçado da rede, sem caixas calculadas.
  */
 export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): PullBox[] {
-  const conduits = runs.filter(isConduitRun);
+  const conduits = runs.filter((r) => isConduitRun(r) && !RUN_TYPE_BY_ID[r.typeId]?.flexible);
   if (!conduits.length) return [];
   const pointAt = (p: Vec3) => points.some((q) => distance(q.position, p) < 0.25);
   // Derivações: ponta de um eletroduto no meio de outro.
@@ -739,7 +768,8 @@ export function boxProperties(b: PullBox, runs: Run[]): PropertyGroup[] {
 export function runFloorProbeY(run: Run): number {
   const minY = Math.min(...run.vertices.map((v) => v[1]));
   const zone = INSTALL_ZONE[run.install?.mode ?? "laje"];
-  return zone === "piso" ? minY + 0.06 : zone === "parede" ? minY - 0.1 : minY - 0.3;
+  // Piso: até 60 cm abaixo do piso acabado (terra) ou na laje de piso; ainda é do pavimento.
+  return zone === "piso" ? minY + 1.0 : zone === "parede" ? minY - 0.1 : minY - 0.3;
 }
 
 /**
@@ -750,7 +780,7 @@ export function runFloorProbeY(run: Run): number {
 export function applyInstall(
   run: Run,
   install: ConduitInstall,
-  ctx: { floorY: number; slabUnderside: number; settings?: InstallSettings; points: PlacedPoint[] },
+  ctx: { floorY: number; slabUnderside: number; settings?: InstallSettings; points: PlacedPoint[]; floorSlab?: number | null },
 ): Partial<Run> {
   let t = RUN_TYPE_BY_ID[run.typeId];
   let size = run.size;
@@ -763,7 +793,7 @@ export function applyInstall(
   const atPoint = (p: Vec3) => ctx.points.some((q) => distance(q.position, p) < 0.25);
   // Parede: acompanha as conexões (a ponta num ponto locado, pelo centro da caixa); demais: a cota da instalação.
   const wallEnd = isWallMode(install.mode) ? [run.vertices[0], run.vertices[run.vertices.length - 1]].find(atPoint) : undefined;
-  const y = wallEnd ? wallEnd[1] : runElevation(t, install, ctx.floorY, ctx.slabUnderside, size, ctx.settings);
+  const y = wallEnd ? wallEnd[1] : runElevation(t, install, ctx.floorY, ctx.slabUnderside, size, ctx.settings, ctx.floorSlab);
   const v = run.vertices;
   const vertices: Vec3[] = [];
   v.forEach((p, i) => {
@@ -792,6 +822,69 @@ export function applyInstall(
   return { install, typeId, size, vertices: clean };
 }
 
+// ---- Ligação nos pontos ------------------------------------------------------------------
+
+/**
+ * Onde o eletroduto se liga a um ponto locado: no centro da peça; nos pontos de parede com caixa
+ * embutida (tomadas, interruptores…), no centro da caixa, dentro da parede (a posição do ponto é a
+ * da placa, na face). Aparente (condulete): no centro do condulete.
+ */
+export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): Vec3 {
+  return embeddedBox(p)?.center ?? p.position;
+}
+
+/**
+ * Traçado automático dos pontos até o destino (quadro ou ponto escolhido): cada ponto direto ao
+ * destino ("individual") ou em cadeia, do destino ao ponto mais próximo e daí ao seguinte.
+ * Na cadeia, dois pontos vizinhos na mesma parede e na mesma altura (ex.: duas tomadas baixas) são
+ * ligados pela lateral das caixas, por dentro da parede, sem subir nem descer (`sameWallLink`).
+ */
+export function routePoints(
+  points: PlacedPoint[],
+  target: Vec3,
+  elevation: number,
+  mode: "individual" | "cadeia",
+): { vertices: Vec3[]; mode?: InstallMode }[] {
+  const at = points.map(pointAnchor);
+  if (mode === "individual") return at.map((a) => ({ vertices: trimAtBoxes(manhattanPath(a, target, elevation), points) }));
+  const depth = (p: PlacedPoint) => {
+    const def = COMPONENT_BY_ID[p.componentId];
+    return def ? pointSize(p, def)[1] / 1000 : 0;
+  };
+  const isWall = (p: PlacedPoint) => COMPONENT_BY_ID[p.componentId]?.mounting === "parede";
+  const remaining = points.map((_, i) => i);
+  const out: { vertices: Vec3[]; mode?: InstallMode }[] = [];
+  let cur: number | null = null;
+  let curPos = target;
+  while (remaining.length) {
+    // Próximo: o vizinho na mesma parede, se houver; senão o mais próximo.
+    let pick = -1;
+    if (cur != null && isWall(points[cur])) {
+      let bestD = Infinity;
+      for (let k = 0; k < remaining.length; k++) {
+        const i = remaining[k];
+        if (!isWall(points[i])) continue;
+        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]);
+        const d = distance(at[i], curPos);
+        if (link && d < bestD) {
+          bestD = d;
+          pick = k;
+        }
+      }
+    }
+    if (pick < 0) {
+      pick = 0;
+      for (let k = 1; k < remaining.length; k++) if (distance(at[remaining[k]], curPos) < distance(at[remaining[pick]], curPos)) pick = k;
+    }
+    const i = remaining.splice(pick, 1)[0];
+    const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: trimAtBoxes(manhattanPath(at[i], curPos, elevation), points) });
+    cur = i;
+    curPos = at[i];
+  }
+  return out;
+}
+
 // ---- Ligação na mesma parede -------------------------------------------------------------
 
 /**
@@ -818,12 +911,19 @@ export function sameWallLink(
   const off = d[0] * n[0] + d[2] * n[2] - (depth[1] - depth[0]) / 2;
   if (Math.abs(off) > 0.08) return null;
   const apparent = a.assembly?.install === "aparente" && b.assembly?.install === "aparente";
-  // Embutido: no meio da caixa, dentro da parede; aparente: na linha dos conduletes.
+  // Embutido: da lateral de uma caixa à lateral da outra, na alvenaria; aparente: entre os conduletes.
+  const y = (pa[1] + pb[1]) / 2;
+  const ba = "componentId" in a ? embeddedBox(a as PlacedPoint) : null;
+  const bb = "componentId" in b ? embeddedBox(b as PlacedPoint) : null;
+  if (!apparent && ba && bb) {
+    const ca: Vec3 = [ba.center[0], y, ba.center[2]];
+    const cb: Vec3 = [bb.center[0], y, bb.center[2]];
+    return { vertices: [boxExit({ ...ba, center: ca }, cb), boxExit({ ...bb, center: cb }, ca)], mode: "alvenaria" };
+  }
   const inset = (p: Vec3, dep: number): Vec3 => {
     const k = apparent ? 0 : -(dep / 2 + EMBED_DEPTH / 2);
     return [p[0] + n[0] * k, p[1], p[2] + n[2] * k];
   };
-  const y = (pa[1] + pb[1]) / 2;
   const va = inset([pa[0], y, pa[2]], depth[0]);
   const vb = inset([pb[0], y, pb[2]], depth[1]);
   return { vertices: [va, vb], mode: apparent ? "alvenaria-aparente" : "alvenaria" };

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import type { PlacedPoint } from "../../../core/points";
+import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
 import type { Run } from "../../../core/runs";
 import type { Circuit } from "../../../core/circuits";
 import { EMPTY_PROGRAM, type ProgramState } from "../../../core/program";
@@ -106,7 +106,11 @@ export function usePointsStore() {
   const remove = useCallback((ids: number[]) => commit((cur) => ({ ...cur, points: removeFrom(cur.points, ids) })), [commit]);
 
   // ---- Trechos ------------------------------------------------------------------
-  const addRuns = useCallback((runs: Run[]) => runs.length && commit((cur) => ({ ...cur, runs: [...cur.runs, ...runs] })), [commit]);
+  // Pontas no centro de uma caixa embutida passam para a face da caixa (base, topo ou lateral).
+  const addRuns = useCallback(
+    (runs: Run[]) => runs.length && commit((cur) => ({ ...cur, runs: [...cur.runs, ...runs.map((r) => ({ ...r, vertices: trimAtBoxes(r.vertices, cur.points) }))] })),
+    [commit],
+  );
   const updateRuns = useCallback(
     (ids: number[], patch: Patch<Run>, key: string | null = null) =>
       commit((cur) => ({ ...cur, runs: patchList(cur.runs, ids, patch) }), key && `r:${key}:${ids.join(",")}`),

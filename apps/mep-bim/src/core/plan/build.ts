@@ -14,7 +14,7 @@ import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
-import { IDENT_PARAM, pointSize } from "../points";
+import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
@@ -407,6 +407,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const [w, d] = [size[0] / 1000, size[1] / 1000];
       if (def.shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
       else pushReal({ pts: rectAt(center, r, f, w, d) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
+      // Caixa embutida: face na alvenaria sem acabamento, atrás da placa (o vão entre elas fica vazio).
+      const box = wall ? embeddedBox(p) : null;
+      if (box) pushReal({ pts: rectAt(plan(box.center), r, f, box.size[0], box.size[2]) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
     } else if (own) {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
@@ -551,8 +554,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
         return;
       }
-      const a = len0 < 0.001 ? a0 : trimAt(a0, b0);
-      const b = len0 < 0.001 ? b0 : trimAt(b0, a0);
+      // Eletroduto flexível: chega ao centro da caixa (não é recortado no contorno do símbolo).
+      const a = len0 < 0.001 || t.flexible ? a0 : trimAt(a0, b0);
+      const b = len0 < 0.001 || t.flexible ? b0 : trimAt(b0, a0);
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len0 >= 0.001 && (len < 1e-4 || (b[0] - a[0]) * (b0[0] - a0[0]) + (b[1] - a[1]) * (b0[1] - a0[1]) <= 0)) return; // todo dentro do símbolo
       if (len0 < 0.001) {
