@@ -52,6 +52,7 @@ import {
   runFloorProbeY,
   typeAllowed,
   sameWallLink,
+  pointAnchor,
   wallOffset,
   type ConduitInstall,
   type InstallMode,
@@ -175,7 +176,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     (ctx: PointerContext): Candidate | null => {
       if (ctx.objectId == null) return null;
       const p = pointById.get(ctx.objectId);
-      if (p) return { point: p.position, snap: "ponto", label: p.tag };
+      // Eletroduto liga no centro da caixa (embutida: dentro da parede).
+      if (p) return { point: pointAnchor(p), snap: "ponto", label: p.tag };
       const runId = runIdOfElement(ctx.objectId);
       const r = runId != null ? runById.get(runId) : undefined;
       if (r && ctx.objectPoint) {
@@ -321,8 +323,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const s0 = draft[0];
       if (draft.length === 2 && Math.hypot(draft[1][0] - s0[0], draft[1][2] - s0[2]) > 1e-6) return null;
       const same = (a: Vec3, b: Vec3) => distance(a, b) < 1e-6;
-      const a = store.points.find((p) => same(p.position, s0));
-      const b = store.points.find((p) => same(p.position, c.point));
+      const a = store.points.find((p) => same(pointAnchor(p), s0));
+      const b = store.points.find((p) => same(pointAnchor(p), c.point));
       if (!a || !b || a.id === b.id) return null;
       const da = COMPONENT_BY_ID[a.componentId];
       const db = COMPONENT_BY_ID[b.componentId];
@@ -362,7 +364,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const floorY = floorAt(L.destination.point[1]);
     const elevation = conduitY(L.destination.point[0], L.destination.point[2], floorY) ?? floorY + L.workElevation;
     return autoRoute(
-      selectedPoints.map((p) => p.position),
+      selectedPoints.map(pointAnchor),
       L.destination.point,
       elevation,
       routeMode,

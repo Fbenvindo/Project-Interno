@@ -16,6 +16,7 @@ import {
   type CircuitCalc,
   type CircuitType,
 } from "../../../core/circuits";
+import { pointAnchor } from "../../../core/conduits";
 import { formatNumber, toCsv } from "../../../core/format";
 import { newGuid, storeyAt } from "../../../core/points";
 import { applySlope, autoRoute, newRunId, nextRunTag, RUN_TYPES, RUN_TYPE_BY_ID, type Run } from "../../../core/runs";
@@ -120,7 +121,7 @@ export function CircuitosPanel({ model, fileName, store, selection, onSelect }: 
     const floorName = storeyAt(panel.position[1], model.storeyLevels);
     const floor = model.storeyLevels.find((s) => s.name === floorName)?.level ?? 0;
     const paths = autoRoute(
-      pts.map((p) => p.position),
+      pts.map(pointAnchor),
       panel.position,
       floor + elevation,
       "cadeia",

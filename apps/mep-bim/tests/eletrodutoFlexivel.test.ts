@@ -29,3 +29,23 @@ describe("eletroduto flexível", () => {
     expect(span("eletroduto-pvc")).toBeLessThan(3.9);
   });
 });
+
+describe("ligação nas caixas de parede", () => {
+  it("tomada embutida: o eletroduto liga no centro da caixa, dentro da parede, e continua ligado ao ponto", async () => {
+    const { pointAnchor } = await import("../src/core/conduits");
+    const { COMPONENT_BY_ID } = await import("../src/core/library");
+    const { endInPoint } = await import("../src/core/points");
+    const { defaultAssembly } = await import("../src/core/devices");
+    const def = COMPONENT_BY_ID["tomada-baixa"];
+    for (const rotation of [0, Math.PI / 2, 2.5]) {
+      const p: PlacedPoint = { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "T1", position: [1, 0.3, 2], rotation, height: 300, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def)! };
+      const a = pointAnchor(p);
+      // Placa de 10 mm na face: centro da caixa 3 cm atrás (meia placa + meia caixa de 5 cm), na mesma altura.
+      expect(Math.hypot(a[0] - p.position[0], a[2] - p.position[2])).toBeCloseTo(0.03, 6);
+      expect(a[1]).toBe(p.position[1]);
+      expect(endInPoint(a, p, def)).toBe(true);
+      // Aparente (condulete): no centro da peça.
+      expect(pointAnchor({ ...p, assembly: { ...p.assembly!, install: "aparente" } })).toEqual(p.position);
+    }
+  });
+});

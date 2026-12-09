@@ -2,7 +2,8 @@
 // eletrodutos flexíveis × rígidos, caixas de passagem (comprimento e curvas entre
 // caixas) e tipo e dimensão das caixas.
 // Coordenadas da cena: metros, Y para cima.
-import { storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
+import { COMPONENT_BY_ID } from "./library";
+import { pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import { closestOnSegment, derivedGuid, distance, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -791,6 +792,21 @@ export function applyInstall(
     }
   }
   return { install, typeId, size, vertices: clean };
+}
+
+// ---- Ligação nos pontos ------------------------------------------------------------------
+
+/**
+ * Onde o eletroduto se liga a um ponto locado: no centro da peça; nos pontos de parede com caixa
+ * embutida (tomadas, interruptores…), no centro da caixa, dentro da parede (a posição do ponto é a
+ * da placa, na face). Aparente (condulete): no centro do condulete.
+ */
+export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): Vec3 {
+  const def = COMPONENT_BY_ID[p.componentId];
+  if (!def || def.mounting !== "parede" || !p.assembly || p.assembly.install === "aparente") return p.position;
+  const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+  const k = -(pointSize(p, def)[1] / 2000 + EMBED_DEPTH / 2);
+  return [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k];
 }
 
 // ---- Ligação na mesma parede -------------------------------------------------------------

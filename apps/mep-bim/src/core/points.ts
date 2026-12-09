@@ -127,7 +127,9 @@ export function endInPoint(e: Vec3, pt: PlacedPoint, def: ComponentDef | undefin
   if (inside(e)) return true;
   if (def.mounting !== "parede") return false;
   const n: Vec3 = [Math.sin(pt.rotation), 0, Math.cos(pt.rotation)];
-  return inside([e[0] + n[0] * 0.08, e[1], e[2] + n[2] * 0.08]) || inside([e[0] + n[0] * 0.04, e[1], e[2] + n[2] * 0.04]);
+  // Atrás do ponto, dentro da parede: centro da caixa embutida (metade da placa + 2,5 cm) e até 8 cm.
+  const box = pointSize(pt, def)[1] / 2000 + 0.025;
+  return [0.08, 0.04, box].some((k) => inside([e[0] + n[0] * k, e[1], e[2] + n[2] * k]));
 }
 
 export function pointOBB(p: PlacedPoint, def: ComponentDef): OBB {
