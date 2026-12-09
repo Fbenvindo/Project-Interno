@@ -4,7 +4,7 @@
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
 import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { closestOnSegment, derivedGuid, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, simplify, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -974,6 +974,44 @@ export function applyInstall(
  * embutida (tomadas, interruptores…), no centro da caixa, dentro da parede (a posição do ponto é a
  * da placa, na face). Aparente (condulete): no centro do condulete.
  */
+/** Caixa locada (de passagem, octogonal…): o eletroduto entra pela lateral, na altura dela. */
+export const isJunctionBox = (p: Pick<PlacedPoint, "componentId">) => COMPONENT_BY_ID[p.componentId]?.ifcType === "IFCJUNCTIONBOX";
+
+/**
+ * Pontas em caixas locadas (ex.: caixa no forro a 3 m): o eletroduto passa a correr na altura da
+ * caixa e entra pela lateral dela, mesmo que a instalação configurada dê outra altura. Com caixas
+ * em alturas diferentes nas duas pontas, a mudança de altura fica na última curva antes da segunda.
+ */
+export function fitToBoxes(v: Vec3[], points: PlacedPoint[]): Vec3[] {
+  if (v.length < 2) return v;
+  const boxAt = (p: Vec3) => points.find((q) => isJunctionBox(q) && distance(pointAnchor(q), p) < 1e-3);
+  const s = boxAt(v[0]);
+  const e = boxAt(v[v.length - 1]);
+  if (!s && !e) return v;
+  // Altura dos trechos horizontais (a de maior comprimento).
+  const len = new Map<number, number>();
+  for (let i = 0; i + 1 < v.length; i++) {
+    const h = Math.hypot(v[i + 1][0] - v[i][0], v[i + 1][2] - v[i][2]);
+    if (h > 1e-6 && Math.abs(v[i + 1][1] - v[i][1]) < 1e-6) {
+      const y = Math.round(v[i][1] * 1000) / 1000;
+      len.set(y, (len.get(y) ?? 0) + h);
+    }
+  }
+  if (!len.size) return v;
+  const h0 = [...len.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const target = s ? v[0][1] : v[v.length - 1][1];
+  let out: Vec3[] = v.map((p) => (Math.abs(p[1] - h0) < 0.0015 ? [p[0], target, p[2]] : ([...p] as Vec3)));
+  const end = out[out.length - 1];
+  if (s && e && Math.abs(end[1] - target) > 0.005) {
+    // Último vértice horizontalmente fora da caixa final: ali o eletroduto muda de altura.
+    let j = out.length - 2;
+    while (j > 0 && Math.hypot(out[j][0] - end[0], out[j][2] - end[2]) < 1e-6) j--;
+    const a = out[j];
+    out = [...out.slice(0, j + 1), [a[0], end[1], a[2]], end];
+  }
+  return simplify(out);
+}
+
 /** Normal horizontal (para o ambiente) de um ponto de parede; null nos demais. */
 export function wallNormalOf(p: Pick<PlacedPoint, "rotation" | "componentId">): Vec3 | null {
   return COMPONENT_BY_ID[p.componentId]?.mounting === "parede" ? [Math.sin(p.rotation), 0, Math.cos(p.rotation)] : null;
@@ -1001,7 +1039,7 @@ export function routePoints(
   // Ponto de parede: o eletroduto sai perpendicular à parede (nunca correndo ao longo dela).
   const nOf = points.map(wallNormalOf);
   const targetPoint = targetPointOf ?? null;
-  if (mode === "individual") return at.map((a, i) => ({ vertices: trimAtBoxes(perpendicularPath(a, target, elevation, nOf[i], targetPoint), points) }));
+  if (mode === "individual") return at.map((a, i) => ({ vertices: fitToBoxes(trimAtBoxes(perpendicularPath(a, target, elevation, nOf[i], targetPoint), points), points) }));
   const depth = (p: PlacedPoint) => {
     const def = COMPONENT_BY_ID[p.componentId];
     return def ? pointSize(p, def)[1] / 1000 : 0;
@@ -1034,7 +1072,7 @@ export function routePoints(
     const i = remaining.splice(pick, 1)[0];
     const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
     const nTo = cur != null ? nOf[cur] : targetPoint;
-    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points) });
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: fitToBoxes(trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points), points) });
     cur = i;
     curPos = at[i];
   }
