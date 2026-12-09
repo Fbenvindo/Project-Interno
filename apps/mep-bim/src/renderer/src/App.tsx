@@ -2271,6 +2271,8 @@ export function App() {
                       if (v) addToSheet(v.id, target);
                     }}
                     onShow3D={() => activeViewDef && showCutIn3D(activeViewDef)}
+                    underlayCount={view === "planta" ? store.underlays.filter((u) => u.storey === (activeViewDef?.storey ?? storey)).length : 0}
+                    onUnderlays={view === "planta" ? () => chooseTool({ kind: "fundos" }) : undefined}
                     onSaveCamera={() => {
                       if (!view3dDef || !viewerRef.current) return;
                       const c = viewerRef.current.getCamera();
@@ -2605,7 +2607,17 @@ export function App() {
               </label>
             )}
             </div>
-            <button className="icon-btn" onClick={() => setRightOpen(!rightOpen)} title={rightOpen ? "Ocultar painel direito" : "Mostrar painel direito"} aria-pressed={rightOpen}>
+            <button
+              className="icon-btn"
+              onClick={() =>
+                rightWidth === 0
+                  ? files.setMessage("Em Selecionar o painel direito fica vazio: as propriedades estão na coluna esquerda. Ele abre com uma ferramenta — para o DWG, use Modelo › Fundos DWG (ou “Inserir DWG…” nas propriedades da planta).")
+                  : setRightOpen(!rightOpen)
+              }
+              style={rightWidth === 0 ? { opacity: 0.45 } : undefined}
+              title={rightWidth === 0 ? "Painel direito: aparece com uma ferramenta ativa (ex.: Modelo › Fundos DWG, Elétrica, Desenho). Em Selecionar, as propriedades ficam na coluna esquerda." : rightOpen ? "Ocultar painel direito" : "Mostrar painel direito"}
+              aria-pressed={rightOpen && rightWidth > 0}
+            >
               <Icon name="painelDir" size={18} />
             </button>
           </div>
