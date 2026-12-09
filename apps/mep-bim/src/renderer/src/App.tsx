@@ -43,7 +43,7 @@ import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, is
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
-import { floorGroups, floorName, principalOf, sameFloor } from "../../core/floors";
+import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
 import { connectedPairs, runElements, runFittings, runIdOfElement, segmentIndexOf, runProperties, runSegments, RUN_TYPE_BY_ID, segmentElementId, fittingElementId } from "../../core/runs";
@@ -378,7 +378,14 @@ export function App() {
   const titleBlocks = useTitleBlocks();
   const activeSheet = store.sheets.find((x) => x.id === sheetId) ?? null;
   /** Andares do modelo: os níveis do mesmo andar (osso, acabado, forro) viram um só pavimento. */
-  const floors = useMemo(() => (model ? floorGroups(model.storeyLevels) : []), [model]);
+  // Pavimentos pelo conteúdo do modelo (paredes e lajes de piso de cada nível) e pelos ajustes do
+  // usuário; o agrupamento passa a valer em todo o app (plantas, pontos, filtros).
+  const floors = useMemo(() => {
+    if (!model) return [];
+    const g = analyzeFloors(model.storeyLevels, model.elements, store.floorMap);
+    setFloorGroups(model.storeyLevels, g);
+    return g;
+  }, [model, store.floorMap]);
   /** Níveis de cada andar (o primeiro é a planta do pavimento; os demais, níveis extras). */
   const floorLevels = useMemo(() => {
     const m = new Map<string, { sub: number; label: string }[]>();
@@ -1009,7 +1016,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2400,6 +2407,11 @@ export function App() {
                       if (!store.views.some((x) => x.id === v.id)) store.setViews((l) => [...l, v]);
                       openKey(floorKey(st, sub));
                     }}
+                    modelLevels={[...model.storeyLevels]
+                      .sort((a, b) => a.level - b.level)
+                      .map((l) => ({ name: l.name, label: fmtLevel(model.coordinates.worldToIfc([0, l.level, 0])[2]), floor: principalOf(model.storeyLevels, l.name) }))}
+                    onAssignLevel={(st, target) => store.setFloorMap((m) => ({ ...m, [st]: target }))}
+                    onResetFloors={Object.keys(store.floorMap).length ? () => store.setFloorMap(() => ({})) : null}
                     onAddPlanView={(st) => {
                       const name = floorName(model.storeyLevels, st);
                       const n = store.views.filter((v) => v.kind === "planta" && !isFloorPlanId(v.id) && v.storey === st).length + 2;

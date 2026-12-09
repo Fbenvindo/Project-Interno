@@ -51,6 +51,8 @@ interface ProjectState {
   base: DwgBase | null;
   /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
   groups: GroupData;
+  /** Ajustes dos pavimentos: nível do modelo → pavimento cujo andar ele integra ("" = andar próprio). */
+  floorMap?: Record<string, string>;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -65,6 +67,7 @@ interface History {
 }
 
 const LIMIT = 200;
+const NO_MAP: Record<string, string> = {};
 const EMPTY: ProjectState = { points: [], runs: [], circuits: [], program: EMPTY_PROGRAM, links: [], georef: null, drafts: [], views: [], sheets: [], disciplines: [], choices: EMPTY_CHOICES, installSettings: DEFAULT_INSTALL_SETTINGS, profile: null, visibility: {}, doors: {}, arch: [], cde: EMPTY_CDE, underlays: [], base: null, groups: EMPTY_GROUPS };
 
 type Patch<T> = (item: T) => Partial<T>;
@@ -191,6 +194,7 @@ export function usePointsStore() {
   /** Fundos DWG/DXF (camadas, posição) e o modelo base de projeto DWG. */
   const setUnderlays = useCallback((fn: (u: Underlay[]) => Underlay[], key: string | null = null) => commit((cur) => ({ ...cur, underlays: fn(cur.underlays ?? []) }), key && `fd:${key}`), [commit]);
   const setBase = useCallback((b: DwgBase | null) => commit((cur) => ({ ...cur, base: b })), [commit]);
+  const setFloorMap = useCallback((fn: (m: Record<string, string>) => Record<string, string>) => commit((cur) => ({ ...cur, floorMap: fn(cur.floorMap ?? {}) })), [commit]);
   const setChoices = useCallback((fn: (c: ProjectChoices) => ProjectChoices) => commit((cur) => ({ ...cur, choices: fn(cur.choices) })), [commit]);
 
   /** Substitui todo o projeto e zera o histórico (abrir arquivo ou novo modelo). */
@@ -242,6 +246,7 @@ export function usePointsStore() {
       underlays: h.present.underlays ?? [],
       base: h.present.base ?? null,
       groups: h.present.groups ?? EMPTY_GROUPS,
+      floorMap: h.present.floorMap ?? NO_MAP,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,
@@ -274,12 +279,13 @@ export function usePointsStore() {
       setCde,
       setUnderlays,
       setBase,
+      setFloorMap,
       reset,
       markSaved,
       undo,
       redo,
     }),
-    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, reset, markSaved, undo, redo],
+    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, reset, markSaved, undo, redo],
   );
 }
 

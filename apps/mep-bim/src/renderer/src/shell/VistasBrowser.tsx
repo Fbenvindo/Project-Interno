@@ -43,6 +43,12 @@ interface Props {
   onAddLevel: (storey: string, sub: number) => void;
   /** Cria outra vista (planta independente) do andar. */
   onAddPlanView: (storey: string) => void;
+  /** Níveis do modelo (de baixo para cima), com a cota e o pavimento (principal) em que estão. */
+  modelLevels: { name: string; label: string; floor: string }[];
+  /** Passa o nível para o andar do pavimento indicado ("" = andar próprio). */
+  onAssignLevel: (storey: string, floor: string) => void;
+  /** Volta ao agrupamento automático (pelo conteúdo do modelo). */
+  onResetFloors: (() => void) | null;
   storey3d: string | null;
   /** Vista 3D: null = geral (modelo completo). */
   onOpen3d: (storey: string | null) => void;
@@ -64,7 +70,8 @@ export function parseFloorKey(key: ViewKey): { storey: string; sub: number } | n
   return i < 0 ? { storey: rest, sub: 0 } : { storey: rest.slice(0, i), sub: Number(rest.slice(i + 2)) || 0 };
 }
 
-export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onNewSheet, storeys, storey3d, onOpen3d, levelChoices, onAddLevel, onAddPlanView }: Props) {
+export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onNewSheet, storeys, storey3d, onOpen3d, levelChoices, onAddLevel, onAddPlanView, modelLevels, onAssignLevel, onResetFloors }: Props) {
+  const [arranging, setArranging] = useState(false);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   /** Formulário "novo nível ou vista do pavimento". */
   const [adding, setAdding] = useState<{ storey: string; what: string } | null>(null);
@@ -160,8 +167,48 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
         Cancelar
       </button>
     </li>
+  ) : arranging ? (
+    <li className="vb-arrange">
+      <div className="muted small">
+        Cada nível do modelo e o pavimento em que ele entra. Automático: os níveis com paredes e laje de piso são os pavimentos; forros, níveis de
+        referência e de acabamento entram no pavimento de baixo.
+      </div>
+      <table className="small">
+        <tbody>
+          {modelLevels.map((l) => (
+            <tr key={l.name}>
+              <td title={l.name}>{l.name}</td>
+              <td className="muted">{l.label}</td>
+              <td>
+                <select value={l.floor} onChange={(e) => onAssignLevel(l.name, e.target.value)}>
+                  {storeys.map((s) => (
+                    <option key={s.storey} value={s.storey}>
+                      {s.name}
+                    </option>
+                  ))}
+                  {!storeys.some((s) => s.storey === l.name) && <option value="">próprio pavimento</option>}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="inline-row">
+        {onResetFloors && (
+          <button className="link" onClick={onResetFloors}>
+            voltar ao automático
+          </button>
+        )}
+        <button className="btn small" onClick={() => setArranging(false)}>
+          Fechar
+        </button>
+      </div>
+    </li>
   ) : (
     <li>
+      <button className="link vb-new" title="Quais níveis do modelo formam cada pavimento" onClick={() => setArranging(true)}>
+        Ajustar pavimentos…
+      </button>
       <button
         className="link vb-new"
         title="Cria outro nível do pavimento (osso, forro, laje em outro nível) ou outra vista da planta"
