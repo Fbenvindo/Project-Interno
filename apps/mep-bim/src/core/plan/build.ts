@@ -14,11 +14,11 @@ import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
-import { IDENT_PARAM, pointSize } from "../points";
+import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
-import { BOX_LABEL, EMBED_DEPTH, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
 
 export interface PlanLabels {
   tags: boolean;
@@ -407,11 +407,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const [w, d] = [size[0] / 1000, size[1] / 1000];
       if (def.shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
       else pushReal({ pts: rectAt(center, r, f, w, d) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
-      // Caixa embutida: atrás da placa, dentro da parede (é nela, no centro, que o eletroduto chega).
-      if (wall && p.assembly?.install === "embutida") {
-        const k = d / 2 + EMBED_DEPTH / 2;
-        pushReal({ pts: rectAt([center[0] - f[0] * k, center[1] - f[1] * k], r, f, w, EMBED_DEPTH) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
-      }
+      // Caixa embutida: face na alvenaria sem acabamento, atrás da placa (o vão entre elas fica vazio).
+      const box = wall ? embeddedBox(p) : null;
+      if (box) pushReal({ pts: rectAt(plan(box.center), r, f, box.size[0], box.size[2]) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
     } else if (own) {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });

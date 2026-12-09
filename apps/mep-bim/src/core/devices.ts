@@ -49,7 +49,18 @@ export interface DeviceAssembly {
   install: Install;
   box: BoxSize;
   modules: ModuleKind[];
+  /**
+   * Embutida: espessura do acabamento da parede (mm, reboco + revestimento). A caixa fica com a
+   * face na alvenaria sem acabamento; a placa, na face acabada; o espaço entre elas fica vazio.
+   */
+  finish?: number;
 }
+
+/** Acabamento padrão da parede (mm) entre a alvenaria e a placa. */
+export const DEFAULT_WALL_FINISH = 25;
+
+/** Caixa embutida (mm): largura × altura × profundidade (4×2 vertical: 2" de largura e 4" de altura). */
+export const embeddedBoxSize = (box: BoxSize): [number, number, number] => (box === "4x2" ? [51, 102, 50] : [102, 102, 50]);
 
 export const capacity = (box: BoxSize) => (box === "4x2" ? 3 : 6);
 export const slotsUsed = (modules: ModuleKind[]) => modules.reduce((s, m) => s + (MODULES[m]?.slots ?? 1), 0);
@@ -76,7 +87,7 @@ export function normalizeAssembly(a: DeviceAssembly): DeviceAssembly {
   let modules = [...a.modules];
   while (slotsUsed(modules) > 6) modules = modules.slice(0, -1);
   const box: BoxSize = slotsUsed(modules) > 3 ? "4x4" : a.box;
-  return { install: a.install, box, modules };
+  return { ...a, box, modules };
 }
 
 /** Dimensões (mm) do ponto montado: largura × profundidade (para fora da parede) × altura. */

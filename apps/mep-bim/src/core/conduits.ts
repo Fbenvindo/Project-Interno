@@ -3,7 +3,7 @@
 // caixas) e tipo e dimensão das caixas.
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
-import { pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
+import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
 import { closestOnSegment, derivedGuid, distance, manhattanPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -802,11 +802,7 @@ export function applyInstall(
  * da placa, na face). Aparente (condulete): no centro do condulete.
  */
 export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): Vec3 {
-  const def = COMPONENT_BY_ID[p.componentId];
-  if (!def || def.mounting !== "parede" || !p.assembly || p.assembly.install === "aparente") return p.position;
-  const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
-  const k = -(pointSize(p, def)[1] / 2000 + EMBED_DEPTH / 2);
-  return [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k];
+  return embeddedBox(p)?.center ?? p.position;
 }
 
 /**
@@ -822,7 +818,7 @@ export function routePoints(
   mode: "individual" | "cadeia",
 ): { vertices: Vec3[]; mode?: InstallMode }[] {
   const at = points.map(pointAnchor);
-  if (mode === "individual") return at.map((a) => ({ vertices: manhattanPath(a, target, elevation) }));
+  if (mode === "individual") return at.map((a) => ({ vertices: trimAtBoxes(manhattanPath(a, target, elevation), points) }));
   const depth = (p: PlacedPoint) => {
     const def = COMPONENT_BY_ID[p.componentId];
     return def ? pointSize(p, def)[1] / 1000 : 0;
@@ -854,7 +850,7 @@ export function routePoints(
     }
     const i = remaining.splice(pick, 1)[0];
     const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
-    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: manhattanPath(at[i], curPos, elevation) });
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: trimAtBoxes(manhattanPath(at[i], curPos, elevation), points) });
     cur = i;
     curPos = at[i];
   }
@@ -887,12 +883,19 @@ export function sameWallLink(
   const off = d[0] * n[0] + d[2] * n[2] - (depth[1] - depth[0]) / 2;
   if (Math.abs(off) > 0.08) return null;
   const apparent = a.assembly?.install === "aparente" && b.assembly?.install === "aparente";
-  // Embutido: no meio da caixa, dentro da parede; aparente: na linha dos conduletes.
+  // Embutido: da lateral de uma caixa à lateral da outra, na alvenaria; aparente: entre os conduletes.
+  const y = (pa[1] + pb[1]) / 2;
+  const ba = "componentId" in a ? embeddedBox(a as PlacedPoint) : null;
+  const bb = "componentId" in b ? embeddedBox(b as PlacedPoint) : null;
+  if (!apparent && ba && bb) {
+    const ca: Vec3 = [ba.center[0], y, ba.center[2]];
+    const cb: Vec3 = [bb.center[0], y, bb.center[2]];
+    return { vertices: [boxExit({ ...ba, center: ca }, cb), boxExit({ ...bb, center: cb }, ca)], mode: "alvenaria" };
+  }
   const inset = (p: Vec3, dep: number): Vec3 => {
     const k = apparent ? 0 : -(dep / 2 + EMBED_DEPTH / 2);
     return [p[0] + n[0] * k, p[1], p[2] + n[2] * k];
   };
-  const y = (pa[1] + pb[1]) / 2;
   const va = inset([pa[0], y, pa[2]], depth[0]);
   const vb = inset([pb[0], y, pb[2]], depth[1]);
   return { vertices: [va, vb], mode: apparent ? "alvenaria-aparente" : "alvenaria" };

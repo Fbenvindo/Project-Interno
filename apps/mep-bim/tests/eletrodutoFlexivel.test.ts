@@ -40,8 +40,12 @@ describe("ligação nas caixas de parede", () => {
     for (const rotation of [0, Math.PI / 2, 2.5]) {
       const p: PlacedPoint = { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "T1", position: [1, 0.3, 2], rotation, height: 300, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def)! };
       const a = pointAnchor(p);
-      // Placa de 10 mm na face: centro da caixa 3 cm atrás (meia placa + meia caixa de 5 cm), na mesma altura.
-      expect(Math.hypot(a[0] - p.position[0], a[2] - p.position[2])).toBeCloseTo(0.03, 6);
+      // Placa de 10 mm na face acabada, 25 mm de acabamento e caixa de 5 cm com a face na alvenaria:
+      // centro da caixa a 5 + 25 + 25 = 55 mm da placa, na mesma altura.
+      expect(Math.hypot(a[0] - p.position[0], a[2] - p.position[2])).toBeCloseTo(0.055, 6);
+      // Sem acabamento: a caixa encosta na placa.
+      const b = pointAnchor({ ...p, assembly: { ...p.assembly!, finish: 0 } });
+      expect(Math.hypot(b[0] - p.position[0], b[2] - p.position[2])).toBeCloseTo(0.03, 6);
       expect(a[1]).toBe(p.position[1]);
       expect(endInPoint(a, p, def)).toBe(true);
       // Aparente (condulete): no centro da peça.
@@ -67,6 +71,29 @@ describe("traçado automático em cadeia", () => {
     expect(routes[1].mode).toBe("alvenaria");
     expect(routes[1].vertices).toHaveLength(2);
     expect(routes[1].vertices.every((v) => Math.abs(v[1] - 0.3) < 1e-9)).toBe(true);
-    expect(routes[1].vertices).toEqual([pointAnchor(t2), pointAnchor(t1)]);
+    // Da lateral de uma caixa (4×2: 51 mm de largura) à lateral da outra.
+    const [a, b] = routes[1].vertices;
+    expect(a[0]).toBeCloseTo(pointAnchor(t2)[0] - 0.0255, 6);
+    expect(b[0]).toBeCloseTo(pointAnchor(t1)[0] + 0.0255, 6);
+    expect(a[2]).toBeCloseTo(pointAnchor(t2)[2], 6);
+  });
+
+  it("subida e descida saem pela base ou pelo topo da caixa, não pelo centro", async () => {
+    const { routePoints, pointAnchor } = await import("../src/core/conduits");
+    const { COMPONENT_BY_ID } = await import("../src/core/library");
+    const { defaultAssembly } = await import("../src/core/devices");
+    const { endInPoint, trimAtBoxes } = await import("../src/core/points");
+    const def = COMPONENT_BY_ID["tomada-baixa"];
+    const t: PlacedPoint = { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "T", position: [1, 0.3, 0], rotation: 0, height: 300, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def)! };
+    const c = pointAnchor(t);
+    // Para o teto: sai pelo topo (caixa 4×2 com 102 mm de altura).
+    const up = routePoints([t], [3, 2.9, 0], 2.9, "individual")[0].vertices;
+    expect(up[0][1]).toBeCloseTo(0.3 + 0.051, 6);
+    expect(up[0][0]).toBeCloseTo(c[0], 6);
+    expect(endInPoint(up[0], t, def)).toBe(true);
+    // Para o piso: pela base.
+    const down = trimAtBoxes([c, [c[0], -0.05, c[2]], [3, -0.05, 0]], [t]);
+    expect(down[0][1]).toBeCloseTo(0.3 - 0.051, 6);
+    expect(endInPoint(down[0], t, def)).toBe(true);
   });
 });

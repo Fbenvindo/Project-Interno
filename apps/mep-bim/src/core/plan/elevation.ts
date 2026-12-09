@@ -6,7 +6,7 @@ import { MEP_DISCIPLINES } from "../disciplines";
 import { COMPONENT_BY_ID } from "../library";
 import type { CoordinateSystem } from "../math";
 import type { TriangleMesh } from "../obb";
-import type { PlacedPoint, StoreyLevel } from "../points";
+import { embeddedBox, pointSize, type PlacedPoint, type StoreyLevel } from "../points";
 import { runSegments, RUN_TYPE_BY_ID, segmentElementId, type Run } from "../runs";
 import type { Discipline, ElementInfo, Vec3 } from "../types";
 import type { CutDef } from "../views";
@@ -246,9 +246,14 @@ export function buildSection(input: SectionInput): PlanDrawing {
     const def = COMPONENT_BY_ID[p.componentId];
     if (!def || !input.disciplines.has(def.discipline)) continue;
     const s = toSection(f, p.position);
-    const half = Math.max(def.size[0], def.size[1]) / 2000;
-    if (s.w < -half || s.w > depth || s.u < -half || s.u > L + half) continue;
-    const h = def.size[2] / 2000;
+    const size = pointSize(p, def);
+    // Largura vista no corte: a da peça na direção do corte (de frente, de lado ou inclinada).
+    const rr: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+    const nn: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+    const ux = (v: Vec3) => Math.abs(toSection(f, [p.position[0] + v[0], 0, p.position[2] + v[2]]).u - toSection(f, [p.position[0], 0, p.position[2]]).u);
+    const half = (ux(rr) * size[0] + ux(nn) * size[1]) / 2000;
+    if (s.w < -half - 0.2 || s.w > depth || s.u < -half || s.u > L + half) continue;
+    const h = size[2] / 2000;
     const prefix = LAYER_PREFIX[def.discipline];
     const color = PRINT_COLOR[def.discipline];
     const cutNow = Math.abs(s.w) <= half;
@@ -267,6 +272,28 @@ export function buildSection(input: SectionInput): PlanDrawing {
       color,
       id: p.id,
     });
+    // Caixa embutida (atrás da placa, na alvenaria): tracejada.
+    const box = embeddedBox(p);
+    if (box) {
+      const c = toSection(f, box.center);
+      const bh = (ux(rr) * box.size[0] + ux(nn) * box.size[2]) / 2;
+      const bv = box.size[1] / 2;
+      prims.push({
+        t: "poly",
+        pts: [
+          [c.u - bh, c.v - bv],
+          [c.u + bh, c.v - bv],
+          [c.u + bh, c.v + bv],
+          [c.u - bh, c.v + bv],
+        ],
+        closed: true,
+        weight: PEN.simbolo,
+        dashed: true,
+        layer: `${prefix}-PONTOS`,
+        color,
+        id: p.id,
+      });
+    }
     if (input.labels?.tags !== false) prims.push({ t: "text", p: [s.u, s.v + h + 2 * m], text: p.tag, height: 1.8 * m, anchor: "middle", layer: `${prefix}-TEXTOS`, color, id: p.id });
   }
 
