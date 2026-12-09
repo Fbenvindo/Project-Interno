@@ -179,7 +179,8 @@ namespace SmartEasyBIM.Revit
                 if (!et.Truncated) break;
             }
             if (et.Truncated) family.Warnings.Add($"Tipo {name}: geometria simplificada (mais de {MaxTrianglesPerType} triângulos).");
-            ReadPlanLines(fam, et);
+            try { ReadPlanLines(fam, et); }
+            catch (Exception ex) { family.Warnings.Add($"Tipo {name}: símbolo em planta não lido ({ex.Message})."); }
             if (et.Indices.Count == 0) family.Warnings.Add($"Tipo {name}: nenhuma geometria 3D encontrada.");
             return et;
         }
@@ -407,7 +408,7 @@ namespace SmartEasyBIM.Revit
         internal static void ReadPlanLines(Document fam, ExportedType et)
         {
             int count = 0;
-            foreach (var sc in new FilteredElementCollector(fam).OfClass(typeof(SymbolicCurve)).Cast<SymbolicCurve>())
+            foreach (var sc in new FilteredElementCollector(fam).OfClass(typeof(CurveElement)).OfType<SymbolicCurve>())
             {
                 try
                 {
