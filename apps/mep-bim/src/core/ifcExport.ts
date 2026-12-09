@@ -6,7 +6,7 @@ import type { CoordinateSystem } from "./math";
 import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { Circuit } from "./circuits";
 import { derivedGuid, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
-import { boxSizeLabel, INSTALL_LABEL, pullBoxes } from "./conduits";
+import { boxSizeLabel, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
 import { boxLabel, modulesText } from "./devices";
 import { degreesToCompound, type Georef } from "./georef";
 import type { Discipline, Vec3 } from "./types";
@@ -259,7 +259,10 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   };
   const toMm = (v: Vec3): Vec3 => cs.worldToIfc(v).map((c) => c * MM) as Vec3;
 
-  for (const r of runs) {
+  // Caixas calculadas e eletrodutos como na obra (dois pelo mesmo lado da caixa: lado a lado).
+  const pulls = pullBoxes(runs, points);
+  const laid = realRuns(runs, pulls);
+  for (const r of laid) {
     const t = RUN_TYPE_BY_ID[r.typeId];
     for (const seg of runSegments(r)) {
       if (seg.length < 0.0005) continue;
@@ -299,7 +302,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
     }
   }
 
-  for (const f of runFittings(runs)) {
+  for (const f of runFittings(laid)) {
     const t = RUN_TYPE_BY_ID[f.typeId];
     if (f.kind === "te" && t.segmentPredefined === "CONDUITSEGMENT") continue; // derivação em caixa de passagem
     const r = runs.find((x) => x.id === f.runId)!;
@@ -319,7 +322,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   }
 
   // ---- Caixas de passagem dos eletrodutos (IfcJunctionBox) ----------------------
-  for (const b of pullBoxes(runs, points)) {
+  for (const b of pulls) {
     const r = runs.find((x) => x.id === b.runIds[0])!;
     const [bw, bh, bd] = b.spec.dims;
     const center = toMm(b.position);

@@ -78,3 +78,25 @@ describe("eletroduto que sai de parede: perpendicular a ela", () => {
     expect(v[i][2] - v[i - 1][2]).toBeCloseTo(3 - v[i - 1][2], 6);
   });
 });
+
+describe("3D/IFC: eletrodutos que saem da caixa pelo mesmo lado não colidem", () => {
+  it("existente entre as caixas e novo saindo da mesma caixa no mesmo sentido: afastados lado a lado", async () => {
+    const { realRuns } = await import("../src/core/conduits");
+    const { closestOnSegment, runSegments } = await import("../src/core/runs");
+    // ELD-7: CP2 (0,0,−3) → CP1 (0,0,0). Novo: sai de CP1 no mesmo sentido (−Z) e vira para +X.
+    const eld7 = conduit([[0, Y, -3], [0, Y, 0]]);
+    const novo = conduit([[0, Y, 0], [0, Y, -1.4], [3, Y, -1.4]]);
+    const runs = [eld7, novo];
+    const laid = realRuns(runs, pullBoxes(runs, []));
+    // Distância mínima entre os eixos no trecho paralelo (amostrado).
+    let min = Infinity;
+    for (const s of runSegments(laid[1]))
+      for (let k = 0; k <= 20; k++) {
+        const p: Vec3 = [s.start[0] + ((s.end[0] - s.start[0]) * k) / 20, Y, s.start[2] + ((s.end[2] - s.start[2]) * k) / 20];
+        if (Math.hypot(p[0] - laid[1].vertices[0][0], p[2] - laid[1].vertices[0][2]) < 0.06) continue; // dentro da caixa
+        for (const t of runSegments(laid[0])) min = Math.min(min, Math.hypot(...(closestOnSegment(p, t.start, t.end).point.map((v, i) => v - p[i]) as [number, number, number])));
+      }
+    // Ø25: os eixos ficam a 50 mm (25 mm livres entre os tubos).
+    expect(min).toBeGreaterThan(0.045);
+  });
+});

@@ -710,12 +710,17 @@ export function boxEntries(position: Vec3, dir: Vec3, runs: Run[]): BoxEntry[] {
 /** Maior número de eletrodutos que entram por um mesmo lado. */
 export const maxPerSide = (entries: BoxEntry[]) => Math.max(0, ...[0, 1, 2, 3].map((k) => entries.filter((e) => e.side === k).length));
 
+/** Modelo 3D e IFC: as duas entradas de um lado ficam a ¼ do lado da caixa do centro (4×4": 25 mm). */
+export const realPortOffset = (b: PullBox) => b.spec.dims[0] / 4000;
+/** Eletrodutos como ficam na obra: dois pelo mesmo lado da caixa entram lado a lado (sem se sobrepor). */
+export const realRuns = (runs: Run[], boxes: PullBox[]) => shiftRunsAtBoxes(runs, boxes, realPortOffset);
+
 /**
  * Desenho: dois eletrodutos que chegam pelo mesmo lado da caixa entram lado a lado, afastados
  * `h` (m) do centro do lado. A ponta que termina na caixa é deslocada junto com o trecho reto
  * até a primeira curva (que absorve o deslocamento); quem passa pela caixa fica no centro.
  */
-export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number): Run[] {
+export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number | ((b: PullBox) => number)): Run[] {
   const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
   const byId = new Map(runs.map((r) => [r.id, r]));
   for (const b of boxes) {
@@ -733,7 +738,8 @@ export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number): Run[
         const far = e.end === "start" ? v[Math.min(2, v.length - 1)] : v[Math.max(0, v.length - 3)];
         return (far[0] - b.position[0]) * t[0] + (far[2] - b.position[2]) * t[2];
       };
-      const offs = movable.length === 2 ? [...movable].sort((x, y) => lateral(x) - lateral(y)).map((e, i) => [e, i === 0 ? -h : h] as const) : [[movable[0], lateral(movable[0]) >= 0 ? h : -h] as const];
+      const hb = typeof h === "number" ? h : h(b);
+      const offs = movable.length === 2 ? [...movable].sort((x, y) => lateral(x) - lateral(y)).map((e, i) => [e, i === 0 ? -hb : hb] as const) : [[movable[0], lateral(movable[0]) >= 0 ? hb : -hb] as const];
       for (const [e, k] of offs) {
         const cur = shifts.get(e.runId) ?? {};
         cur[e.end!] = [t[0] * k, 0, t[2] * k];
