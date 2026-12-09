@@ -49,3 +49,24 @@ describe("ligação nas caixas de parede", () => {
     }
   });
 });
+
+describe("traçado automático em cadeia", () => {
+  it("duas tomadas a 30 cm na mesma parede: ligadas pela lateral das caixas, sem subir", async () => {
+    const { routePoints, pointAnchor } = await import("../src/core/conduits");
+    const { COMPONENT_BY_ID } = await import("../src/core/library");
+    const { defaultAssembly } = await import("../src/core/devices");
+    const def = COMPONENT_BY_ID["tomada-baixa"];
+    const tom = (x: number): PlacedPoint => ({ id: newPointId(), guid: newGuid(), componentId: def.id, tag: "T", position: [x, 0.3, 0], rotation: 0, height: 300, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def)! });
+    const t1 = tom(1);
+    const t2 = tom(2.5);
+    const routes = routePoints([t1, t2], [0, 1.2, 5], 2.9, "cadeia");
+    expect(routes).toHaveLength(2);
+    // Do quadro até a tomada mais próxima: pela cota da instalação.
+    expect(Math.max(...routes[0].vertices.map((v) => v[1]))).toBeCloseTo(2.9);
+    // Entre as tomadas: reto, na altura das caixas, dentro da parede.
+    expect(routes[1].mode).toBe("alvenaria");
+    expect(routes[1].vertices).toHaveLength(2);
+    expect(routes[1].vertices.every((v) => Math.abs(v[1] - 0.3) < 1e-9)).toBe(true);
+    expect(routes[1].vertices).toEqual([pointAnchor(t2), pointAnchor(t1)]);
+  });
+});

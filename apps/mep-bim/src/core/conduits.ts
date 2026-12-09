@@ -4,7 +4,7 @@
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
 import { pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, distance, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { closestOnSegment, derivedGuid, distance, manhattanPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -807,6 +807,58 @@ export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "asse
   const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
   const k = -(pointSize(p, def)[1] / 2000 + EMBED_DEPTH / 2);
   return [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k];
+}
+
+/**
+ * Traçado automático dos pontos até o destino (quadro ou ponto escolhido): cada ponto direto ao
+ * destino ("individual") ou em cadeia, do destino ao ponto mais próximo e daí ao seguinte.
+ * Na cadeia, dois pontos vizinhos na mesma parede e na mesma altura (ex.: duas tomadas baixas) são
+ * ligados pela lateral das caixas, por dentro da parede, sem subir nem descer (`sameWallLink`).
+ */
+export function routePoints(
+  points: PlacedPoint[],
+  target: Vec3,
+  elevation: number,
+  mode: "individual" | "cadeia",
+): { vertices: Vec3[]; mode?: InstallMode }[] {
+  const at = points.map(pointAnchor);
+  if (mode === "individual") return at.map((a) => ({ vertices: manhattanPath(a, target, elevation) }));
+  const depth = (p: PlacedPoint) => {
+    const def = COMPONENT_BY_ID[p.componentId];
+    return def ? pointSize(p, def)[1] / 1000 : 0;
+  };
+  const isWall = (p: PlacedPoint) => COMPONENT_BY_ID[p.componentId]?.mounting === "parede";
+  const remaining = points.map((_, i) => i);
+  const out: { vertices: Vec3[]; mode?: InstallMode }[] = [];
+  let cur: number | null = null;
+  let curPos = target;
+  while (remaining.length) {
+    // Próximo: o vizinho na mesma parede, se houver; senão o mais próximo.
+    let pick = -1;
+    if (cur != null && isWall(points[cur])) {
+      let bestD = Infinity;
+      for (let k = 0; k < remaining.length; k++) {
+        const i = remaining[k];
+        if (!isWall(points[i])) continue;
+        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]);
+        const d = distance(at[i], curPos);
+        if (link && d < bestD) {
+          bestD = d;
+          pick = k;
+        }
+      }
+    }
+    if (pick < 0) {
+      pick = 0;
+      for (let k = 1; k < remaining.length; k++) if (distance(at[remaining[k]], curPos) < distance(at[remaining[pick]], curPos)) pick = k;
+    }
+    const i = remaining.splice(pick, 1)[0];
+    const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: manhattanPath(at[i], curPos, elevation) });
+    cur = i;
+    curPos = at[i];
+  }
+  return out;
 }
 
 // ---- Ligação na mesma parede -------------------------------------------------------------

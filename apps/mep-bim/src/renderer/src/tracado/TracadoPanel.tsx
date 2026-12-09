@@ -53,6 +53,7 @@ import {
   typeAllowed,
   sameWallLink,
   pointAnchor,
+  routePoints,
   wallOffset,
   type ConduitInstall,
   type InstallMode,
@@ -358,26 +359,24 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   );
 
   /** Caminhos do traçado automático para os pontos selecionados. */
-  const autoPaths = useCallback((): Vec3[][] => {
+  const autoRoutes = useCallback((): { vertices: Vec3[]; mode?: InstallMode }[] => {
     const L = live.current;
     if (!L.destination || !selectedPoints.length) return [];
     const floorY = floorAt(L.destination.point[1]);
     const elevation = conduitY(L.destination.point[0], L.destination.point[2], floorY) ?? floorY + L.workElevation;
-    return autoRoute(
-      selectedPoints.map(pointAnchor),
-      L.destination.point,
-      elevation,
-      routeMode,
-    );
+    // Eletrodutos: pontos vizinhos na mesma parede e altura ligados pela lateral das caixas.
+    if (isConduitType(L.type)) return routePoints(selectedPoints, L.destination.point, elevation, routeMode);
+    return autoRoute(selectedPoints.map(pointAnchor), L.destination.point, elevation, routeMode).map((vertices) => ({ vertices }));
   }, [selectedPoints, floorAt, routeMode, conduitY]);
+  const autoPaths = useCallback(() => autoRoutes().map((r) => r.vertices), [autoRoutes]);
 
   const generateAuto = () => {
     const L = live.current;
-    const paths = autoPaths();
-    if (!paths.length) return;
+    const routes = autoRoutes();
+    if (!routes.length) return;
     let all = [...store.runs];
     const created: Run[] = [];
-    for (const path of paths) {
+    for (const { vertices: path, mode: linkMode } of routes) {
       const run: Run = {
         id: newRunId(),
         guid: newGuid(),
@@ -388,7 +387,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         slope: L.slope,
         vertices: L.slope ? applySlope(path, L.slope) : path,
         params: L.type.circuit && L.circuit.trim() ? { Circuito: L.circuit.trim() } : {},
-        install: { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}) },
+        install: linkMode ? { ...L.install, mode: linkMode } : { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}) },
       };
       all = [...all, run];
       created.push(run);
