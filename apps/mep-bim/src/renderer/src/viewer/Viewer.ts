@@ -151,7 +151,9 @@ export class Viewer {
   private boxEl: HTMLDivElement;
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // Sem preserveDrawingBuffer: as capturas desenham e leem na mesma chamada, e o navegador não
+    // precisa copiar a imagem da GPU a cada quadro.
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x1b1f26);
     container.appendChild(this.renderer.domElement);
@@ -1126,8 +1128,20 @@ export class Viewer {
     this.needsRender = true;
   }
 
+  /** Vista 3D fora da tela (planta, folha, fluxograma): não desenha; volta a desenhar ao reaparecer. */
+  private paused = false;
+  setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (!paused) {
+      this.resize();
+      this.requestRender();
+    }
+  }
+
   private loop = () => {
     this.frame = requestAnimationFrame(this.loop);
+    if (this.paused) return;
     if (this.hoverDirty) {
       this.hoverDirty = false;
       this.updateHover();
