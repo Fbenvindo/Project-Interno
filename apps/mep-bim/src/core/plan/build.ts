@@ -20,7 +20,9 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
-import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, shiftRunsAtBoxes, type BoxKind, type PullBox } from "../conduits";
+/** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
+const PORT_OFFSET_MM = 0.9;
 
 export interface PlanLabels {
   tags: boolean;
@@ -390,7 +392,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
    * Contornos onde os eletrodutos param na planta (caixas e pontos de teto/piso): o trecho que
    * chega ao centro é cortado na linha externa do símbolo, sem invadi-lo.
    */
-  const stops: { c: P2; prims: SymbolPrim[]; r: P2; f: P2; k: number }[] = [];
+  /** `tol`: distância (m) do centro em que a ponta ainda é recuada (caixas: entradas lado a lado). */
+  const stops: { c: P2; prims: SymbolPrim[]; r: P2; f: P2; k: number; tol?: number }[] = [];
 
   for (const p of input.points) {
     // Com faixa: os pontos pela altura (inclusive os do pavimento de baixo, junto à laje);
@@ -515,7 +518,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   if (input.disciplines.has("eletrica")) {
     for (const b of input.boxes ?? []) {
       if (!inStorey(R ? b.position[1] : storeyProbeY(b, b.position[1]))) continue;
-      stops.push({ c: plan(b.position), prims: BOX_SYMBOL[b.spec.kind], ...boxFrame(b), k: m });
+      stops.push({ c: plan(b.position), prims: BOX_SYMBOL[b.spec.kind], ...boxFrame(b), k: m, tol: PORT_OFFSET_MM * m * 1.2 });
     }
   }
   /** Ponta do trecho em `a` recuada até o contorno do símbolo que estiver ali (em direção a `b`). */
@@ -525,7 +528,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const u: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
     let cut = 0;
     for (const st of stops) {
-      if (Math.hypot(st.c[0] - a[0], st.c[1] - a[1]) > 0.01) continue;
+      if (Math.hypot(st.c[0] - a[0], st.c[1] - a[1]) > (st.tol ?? 0.01)) continue;
       // Direção no referencial do símbolo (r, f ortonormais).
       const ul: P2 = [u[0] * st.r[0] + u[1] * st.r[1], u[0] * st.f[0] + u[1] * st.f[1]];
       cut = Math.max(cut, outlineExit(st.prims, ul) * st.k);
@@ -533,7 +536,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     return cut > 0 ? [a[0] + u[0] * Math.min(cut, len), a[1] + u[1] * Math.min(cut, len)] : a;
   };
 
-  for (const run of input.runs) {
+  // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
+  const drawnRuns = input.disciplines.has("eletrica") && input.boxes?.length ? shiftRunsAtBoxes(input.runs, input.boxes, PORT_OFFSET_MM * m) : input.runs;
+  for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
     const color = PRINT_COLOR[t.discipline];

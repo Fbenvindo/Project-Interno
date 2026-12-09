@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { boxEntries, boxSpec, maxPerSide, pullBoxes, routePoints, shiftRunsAtBoxes, type ConduitInstall } from "../src/core/conduits";
+import { COMPONENT_BY_ID } from "../src/core/library";
+import { defaultAssembly } from "../src/core/devices";
+import { newGuid, newPointId, type PlacedPoint } from "../src/core/points";
+import { newRunId, perpendicularPath, RUN_TYPE_BY_ID, type Run } from "../src/core/runs";
+import type { Vec3 } from "../src/core/types";
+
+const ENTRE: ConduitInstall = { mode: "entreforro", layout: "horizontal" };
+function conduit(vertices: Vec3[], install: ConduitInstall = ENTRE): Run {
+  const t = RUN_TYPE_BY_ID["eletroduto-pvc"];
+  const size = t.sizes.find((s) => s.label === "Ø25")!;
+  return { id: newRunId(), guid: newGuid(), typeId: t.id, tag: "ELD", size, system: "", slope: 0, vertices, params: {}, install };
+}
+const Y = 2.8;
+
+describe("caixa 4×4 no teto aparente: até 2 eletrodutos por lado", () => {
+  // Principal ao longo de X passando por (0,0); duas derivações chegando por +Z (lado de cima na planta) e uma por −Z.
+  const main = conduit([[-5, Y, 0], [5, Y, 0]]);
+  const d1 = conduit([[-2, Y, 3], [-0.0, Y, 3], [0, Y, 0]]);
+  const d2 = conduit([[2, Y, 4], [0, Y, 4], [0, Y, 0]]);
+  const d3 = conduit([[0, Y, -3], [0, Y, 0]]);
+
+  it("conta as entradas por lado", () => {
+    const e = boxEntries([0, Y, 0], [1, 0, 0], [main, d1, d2, d3]);
+    expect(e).toHaveLength(5);
+    expect(maxPerSide(e)).toBe(2);
+  });
+
+  it("com até 2 por lado: caixa 4×4\" (100 × 100); com 3 num lado: maior e com aviso", () => {
+    const boxes = pullBoxes([main, d1, d2, d3], []);
+    const b = boxes.find((x) => Math.hypot(x.position[0], x.position[2]) < 0.01)!;
+    expect(b.spec.dims.slice(0, 2)).toEqual([100, 100]);
+    expect(b.spec.label).toContain('4×4"');
+    const pvc = { size: main.size, type: RUN_TYPE_BY_ID[main.typeId] };
+    const big = boxSpec([pvc, pvc, pvc, pvc], ENTRE, 3);
+    expect(big.dims[0]).toBeGreaterThan(100);
+    expect(big.warning).toMatch(/Mais de 2/);
+    // Outras instalações não mudam.
+    expect(boxSpec([pvc, pvc], { mode: "laje" }, 1).kind).toBe("octogonal-pvc");
+  });
+
+  it("desenho: as duas que chegam pelo mesmo lado entram lado a lado, com o canto deslocado junto", () => {
+    const boxes = pullBoxes([main, d1, d2, d3], []);
+    const out = shiftRunsAtBoxes([main, d1, d2, d3], boxes, 0.05);
+    const [m2, e1, e2, e3] = out;
+    expect(m2.vertices).toEqual(main.vertices);
+    expect(e3.vertices).toEqual(d3.vertices);
+    // d1 vem da esquerda (x < 0): entra em x = −0,05; d2 da direita: x = +0,05.
+    expect(e1.vertices[2][0]).toBeCloseTo(-0.05);
+    expect(e1.vertices[1][0]).toBeCloseTo(-0.05);
+    expect(e1.vertices[0][0]).toBeCloseTo(-2);
+    expect(e2.vertices[2][0]).toBeCloseTo(0.05);
+    expect(e2.vertices[1][0]).toBeCloseTo(0.05);
+  });
+});
+
+describe("eletroduto que sai de parede: perpendicular a ela", () => {
+  it("caminho: primeiro trecho horizontal na normal da parede", () => {
+    // Parede ao longo de X (normal +Z); destino à direita e à frente.
+    const p = perpendicularPath([0, 0.3, 0], [4, 2.8, 2], 2.8, [0, 0, 1], null);
+    expect(p).toEqual([[0, 0.3, 0], [0, 2.8, 0], [0, 2.8, 2], [4, 2.8, 2]]);
+    // Destino na parede: chega perpendicular.
+    const q = perpendicularPath([4, 2.8, 2], [0, 0.3, 0], 2.8, null, [0, 0, 1]);
+    expect(q).toEqual([[4, 2.8, 2], [0, 2.8, 2], [0, 2.8, 0], [0, 0.3, 0]]);
+    // Duas paredes concorrentes: o canto é o encontro das perpendiculares.
+    const c = perpendicularPath([0, 2.8, 0], [3, 2.8, 5], 2.8, [0, 0, 1], [-1, 0, 0]);
+    expect(c).toEqual([[0, 2.8, 0], [0, 2.8, 5], [3, 2.8, 5]]);
+  });
+
+  it("traçado automático: interruptor na parede sai perpendicular, não ao longo da parede", () => {
+    const def = COMPONENT_BY_ID["tomada-baixa"];
+    const t: PlacedPoint = { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "T", position: [1, 0.3, 0], rotation: 0, height: 300, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def)! };
+    const v = routePoints([t], [4, 2.9, 3], 2.9, "individual")[0].vertices;
+    // Depois de subir, o primeiro trecho horizontal anda em Z (normal da parede), não em X.
+    const i = v.findIndex((q, k) => k > 0 && Math.abs(q[1] - 2.9) < 1e-9 && Math.hypot(q[0] - v[k - 1][0], q[2] - v[k - 1][2]) > 1e-6);
+    expect(Math.abs(v[i][0] - v[i - 1][0])).toBeLessThan(1e-6);
+    expect(v[i][2] - v[i - 1][2]).toBeCloseTo(3 - v[i - 1][2], 6);
+  });
+});

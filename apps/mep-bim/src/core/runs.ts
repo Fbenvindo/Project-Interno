@@ -220,6 +220,35 @@ export function manhattanPath(from: Vec3, to: Vec3, elevation: number, firstAxis
   return simplify([from, a, corner, b, to]);
 }
 
+/**
+ * Caminho horizontal na `elevation` que sai perpendicular à parede de origem (`nFrom`, normal
+ * horizontal) e/ou chega perpendicular à parede de destino (`nTo`): o eletroduto nunca corre
+ * ao longo da parede de onde sai. Sem normais, é o caminho ortogonal de sempre.
+ */
+export function perpendicularPath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | null, nTo: Vec3 | null): Vec3[] {
+  if (!nFrom && !nTo) return manhattanPath(from, to, elevation);
+  const a: Vec3 = [from[0], elevation, from[2]];
+  const b: Vec3 = [to[0], elevation, to[2]];
+  const d: [number, number] = [b[0] - a[0], b[2] - a[2]];
+  const at = (p: Vec3, n: Vec3, k: number): Vec3 => [p[0] + n[0] * k, elevation, p[2] + n[2] * k];
+  const dot = (n: Vec3) => d[0] * n[0] + d[1] * n[2];
+  let mid: Vec3[];
+  if (nFrom && nTo) {
+    const cr = nFrom[0] * nTo[2] - nFrom[2] * nTo[0];
+    if (Math.abs(cr) > 0.1) {
+      // Paredes concorrentes: a perpendicular de uma encontra a da outra.
+      const t = (d[0] * nTo[2] - d[1] * nTo[0]) / cr;
+      mid = [at(a, nFrom, t)];
+    } else {
+      const k = dot(nFrom);
+      // Paredes paralelas: sai, corre no meio e entra; na mesma parede, afasta 30 cm para o ambiente.
+      mid = Math.abs(k) > 0.05 ? [at(a, nFrom, k / 2), at(b, nFrom, -k / 2)] : [at(a, nFrom, 0.3), at(b, nFrom, 0.3)];
+    }
+  } else if (nFrom) mid = [at(a, nFrom, dot(nFrom))];
+  else mid = [at(b, nTo!, -dot(nTo!))];
+  return simplify([from, a, ...mid, b, to]);
+}
+
 /** Aplica declividade (%) aos trechos horizontais, no sentido do primeiro para o último vértice. */
 export function applySlope(vertices: Vec3[], slopePct: number): Vec3[] {
   if (!slopePct || vertices.length < 2) return vertices;

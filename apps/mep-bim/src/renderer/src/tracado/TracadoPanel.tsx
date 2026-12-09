@@ -11,7 +11,7 @@ import {
   autoRoute,
   closestOnSegment,
   distance,
-  manhattanPath,
+  perpendicularPath,
   newRunId,
   nextRunTag,
   orthoSnap,
@@ -53,6 +53,7 @@ import { levelBelow,
   typeAllowed,
   sameWallLink,
   pointAnchor,
+  wallNormalOf,
   routePoints,
   wallOffset,
   type ConduitInstall,
@@ -266,6 +267,28 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     if (install.mode !== "livre") setInstall({ ...install, mode: "livre", height: h });
   };
 
+  /** Normal da parede do ponto locado cuja ligação está em `p` (null se não é ponto de parede). */
+  const wallNormalAt = useCallback(
+    (p: Vec3): Vec3 | null => {
+      const pt = store.points.find((q) => distance(pointAnchor(q), p) < 1e-4);
+      return pt ? wallNormalOf(pt) : null;
+    },
+    [store.points],
+  );
+  /**
+   * Saída de um ponto de parede: enquanto o traçado ainda não andou na horizontal, o próximo
+   * trecho vai perpendicular à parede (nunca ao longo dela). Null se não se aplica.
+   */
+  const exitNormal = useCallback(
+    (draft: Vec3[]): Vec3 | null => {
+      if (!draft.length || isWallMode(live.current.install.mode)) return null;
+      const s0 = draft[0];
+      if (draft.some((v) => Math.hypot(v[0] - s0[0], v[2] - s0[2]) > 1e-6)) return null;
+      return wallNormalAt(s0);
+    },
+    [wallNormalAt],
+  );
+
   /** Próximo vértice a partir do cursor, com as restrições de desenho. */
   const nextCandidate = useCallback(
     (hit: SurfaceHit | null, ctx: PointerContext): Candidate | null => {
@@ -295,6 +318,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       let p = intersectRayPlane(ctx.ray.origin, ctx.ray.direction, last, [0, 1, 0]);
       if (!p && hit) p = [hit.point[0], last[1], hit.point[2]];
       if (!p) return null;
+      const nx = exitNormal(L.draft);
+      if (nx) {
+        // Saindo da parede: só na perpendicular a ela.
+        const k = roundStep((p[0] - last[0]) * nx[0] + (p[2] - last[2]) * nx[2]);
+        return { point: [last[0] + nx[0] * k, last[1], last[2] + nx[2] * k], snap: "plano", label: "perpendicular à parede" };
+      }
       if (isConduitType(L.type)) {
         // Rígido: curvas de 45° e 90°; flexível: curvatura livre.
         if (!L.type.flexible) p = angleSnap(last, p, L.ortho ? 90 : 45);
@@ -305,7 +334,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         label: "plano de trabalho",
       };
     },
-    [objectCandidate, conduitY, floorAt, onWall],
+    [objectCandidate, conduitY, floorAt, onWall, exitNormal],
   );
 
   /**
@@ -323,11 +352,17 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   );
 
   /** Chegada a um ponto ou trecho: horizontal até a vertical do destino e desce/sobe até ele. */
-  const arriveAt = useCallback((last: Vec3, target: Vec3): Vec3[] => {
-    const L = live.current;
-    if (isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
-    return manhattanPath(last, target, last[1]);
-  }, []);
+  const arriveAt = useCallback(
+    (last: Vec3, target: Vec3): Vec3[] => {
+      const L = live.current;
+      // Pontos de parede: sai e chega perpendicular à parede.
+      const nFrom = exitNormal(L.draft);
+      const nTo = isWallMode(L.install.mode) ? null : wallNormalAt(target);
+      if (!nFrom && !nTo && isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
+      return perpendicularPath(last, target, last[1], nFrom, nTo);
+    },
+    [exitNormal, wallNormalAt],
+  );
 
   /** Arco do último vértice ao candidato, passando por `mid`; num ponto/trecho, desce/sobe até ele no fim. */
   const arcPath = useCallback((last: Vec3, mid: Vec3, c: Candidate): Vec3[] => {
@@ -397,9 +432,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const floorY = floorAt(L.destination.point[1]);
     const elevation = conduitY(L.destination.point[0], L.destination.point[2], floorY) ?? floorY + L.workElevation;
     // Eletrodutos: pontos vizinhos na mesma parede e altura ligados pela lateral das caixas.
-    if (isConduitType(L.type)) return routePoints(selectedPoints, L.destination.point, elevation, routeMode);
+    if (isConduitType(L.type)) return routePoints(selectedPoints, L.destination.point, elevation, routeMode, L.destination.snap === "ponto" ? wallNormalAt(L.destination.point) : null);
     return autoRoute(selectedPoints.map(pointAnchor), L.destination.point, elevation, routeMode).map((vertices) => ({ vertices }));
-  }, [selectedPoints, floorAt, routeMode, conduitY]);
+  }, [selectedPoints, floorAt, routeMode, conduitY, wallNormalAt]);
   const autoPaths = useCallback(() => autoRoutes().map((r) => r.vertices), [autoRoutes]);
 
   const generateAuto = () => {

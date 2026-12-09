@@ -4,7 +4,7 @@
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
 import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, distance, manhattanPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { closestOnSegment, derivedGuid, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -545,8 +545,14 @@ export interface BoxConduit {
   type: RunType;
 }
 
-/** Tipo e dimensão da caixa para os eletrodutos que passam por ela. */
-export function boxSpec(conduits: BoxConduit[], install: ConduitInstall): BoxSpec {
+/** Eletrodutos por lado da caixa acima do qual a 4×4" não serve (aparente no teto). */
+export const MAX_PER_SIDE = 2;
+
+/**
+ * Tipo e dimensão da caixa para os eletrodutos que passam por ela. `perSide`: maior número de
+ * eletrodutos que chegam por um mesmo lado (aparente no teto: até 2 por lado, caixa 4×4").
+ */
+export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide?: number): BoxSpec {
   const ds = conduits.map((c) => c.size.width);
   const inches = conduits.map((c) => nominalInches(c.size));
   const maxInch = Math.max(...inches);
@@ -601,6 +607,14 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall): BoxSpe
 
   // Aparentes (alvenaria, entreforro, laje) e canaleta perimetral
   const steel = conduits.some((c) => c.type.conduitMaterial === "aco");
+  const ceilingApparent = install.mode === "entreforro" || install.mode === "laje-aparente";
+  // Teto aparente: caixa 4×4" com até 2 eletrodutos (até 1") por lado.
+  if (ceilingApparent && perSide != null && perSide <= MAX_PER_SIDE && maxInch <= 1 + 1e-6) {
+    const kind: BoxKind = steel ? "metalica" : "pvc-sobrepor";
+    return { kind, label: `${BOX_LABEL[kind]} 4×4"`, dims: [100, 100, steel ? 60 : 50], count: 1, required: need };
+  }
+  const sideWarning =
+    ceilingApparent && perSide != null && perSide > MAX_PER_SIDE ? `Mais de ${MAX_PER_SIDE} eletrodutos por um mesmo lado da caixa: redistribua as entradas para usar a caixa 4×4".` : undefined;
   if (steel) {
     if (maxInch <= 1 + 1e-6) {
       return { kind: "condulete", label: `${BOX_LABEL.condulete} até 1"`, dims: [ceilTo(Math.max(...ds) * 2.2, 10), ceilTo(Math.max(...ds) * 2.2, 10), 60], count: conduits.length, required: need };
@@ -612,11 +626,11 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall): BoxSpe
       dims: s ? [s, s, 100] : [ceilTo(need[0], 50), ceilTo(need[1], 50), 150],
       count: 1,
       required: need,
-      warning: maxInch > 2 + 1e-6 ? 'Eletroduto acima de 2": confira a caixa metálica com o fabricante.' : undefined,
+      warning: maxInch > 2 + 1e-6 ? 'Eletroduto acima de 2": confira a caixa metálica com o fabricante.' : sideWarning,
     };
   }
   const s = pickSquare(SQUARE_PVC, Math.max(...need));
-  return { kind: "pvc-sobrepor", label: BOX_LABEL["pvc-sobrepor"], dims: s ? [s, s, 80] : [ceilTo(need[0], 50), ceilTo(need[1], 50), 100], count: 1, required: need };
+  return { kind: "pvc-sobrepor", label: BOX_LABEL["pvc-sobrepor"], dims: s ? [s, s, 80] : [ceilTo(need[0], 50), ceilTo(need[1], 50), 100], count: 1, required: need, warning: sideWarning };
 }
 
 // ---- Caixas do projeto ------------------------------------------------------------------------
@@ -632,6 +646,128 @@ export interface PullBox {
   install: ConduitInstall;
   spec: BoxSpec;
   reasons: BoxSite["reason"][];
+  /** Entradas dos eletrodutos por lado da caixa (horizontal). */
+  entries?: BoxEntry[];
+}
+
+/** Lado da caixa por onde um eletroduto entra: 0 = +r, 1 = −r, 2 = +f, 3 = −f (r: direção da caixa). */
+export interface BoxEntry {
+  runId: number;
+  side: 0 | 1 | 2 | 3;
+  /** Ponta do eletroduto que termina na caixa (pode ser deslocada para a sua entrada); null se passa por ela. */
+  end: "start" | "end" | null;
+}
+
+/** Referencial horizontal da caixa (cena): r ao longo do eletroduto principal, f perpendicular. */
+export function boxAxes(dir: Vec3): { r: Vec3; f: Vec3 } {
+  const l = Math.hypot(dir[0], dir[2]);
+  const r: Vec3 = l > 0.3 ? [dir[0] / l, 0, dir[2] / l] : [1, 0, 0];
+  return { r, f: [-r[2], 0, r[0]] };
+}
+
+/** Por qual lado cada eletroduto entra na caixa (trechos verticais não contam). */
+export function boxEntries(position: Vec3, dir: Vec3, runs: Run[]): BoxEntry[] {
+  const { r, f } = boxAxes(dir);
+  const sideOf = (d: Vec3): 0 | 1 | 2 | 3 => {
+    const a = d[0] * r[0] + d[2] * r[2];
+    const b = d[0] * f[0] + d[2] * f[2];
+    return Math.abs(a) >= Math.abs(b) ? (a >= 0 ? 0 : 1) : b >= 0 ? 2 : 3;
+  };
+  const out: BoxEntry[] = [];
+  for (const run of runs) {
+    const v = run.vertices;
+    if (v.length < 2) continue;
+    // Ponto do trecho mais próximo da caixa.
+    let best = { seg: 0, t: 0, d: Infinity };
+    for (const s of runSegments(run)) {
+      const c = closestOnSegment(position, s.start, s.end);
+      const d = distance(c.point, position);
+      if (d < best.d) best = { seg: s.index, t: c.t, d };
+    }
+    const at: Vec3 = [v[best.seg][0] + (v[best.seg + 1][0] - v[best.seg][0]) * best.t, v[best.seg][1] + (v[best.seg + 1][1] - v[best.seg][1]) * best.t, v[best.seg][2] + (v[best.seg + 1][2] - v[best.seg][2]) * best.t];
+    /** Direção horizontal do primeiro trecho não vertical a partir de `at`, andando no sentido `step`. */
+    const arm = (step: 1 | -1): Vec3 | null => {
+      let prev = at;
+      for (let i = step === 1 ? best.seg + 1 : best.seg; i >= 0 && i < v.length; i += step) {
+        const q = v[i];
+        const h = Math.hypot(q[0] - prev[0], q[2] - prev[2]);
+        if (h > 1e-4) return [(q[0] - prev[0]) / h, 0, (q[2] - prev[2]) / h];
+        prev = q;
+      }
+      return null;
+    };
+    const startEnd = best.seg === 0 && distance(v[0], at) < 1e-3;
+    const lastEnd = best.seg === v.length - 2 && distance(v[v.length - 1], at) < 1e-3;
+    const fwd = lastEnd ? null : arm(1);
+    const back = startEnd ? null : arm(-1);
+    const ends = startEnd || lastEnd;
+    if (fwd) out.push({ runId: run.id, side: sideOf(fwd), end: ends ? "start" : null });
+    if (back) out.push({ runId: run.id, side: sideOf(back), end: ends ? "end" : null });
+  }
+  return out;
+}
+
+/** Maior número de eletrodutos que entram por um mesmo lado. */
+export const maxPerSide = (entries: BoxEntry[]) => Math.max(0, ...[0, 1, 2, 3].map((k) => entries.filter((e) => e.side === k).length));
+
+/**
+ * Desenho: dois eletrodutos que chegam pelo mesmo lado da caixa entram lado a lado, afastados
+ * `h` (m) do centro do lado. A ponta que termina na caixa é deslocada junto com o trecho reto
+ * até a primeira curva (que absorve o deslocamento); quem passa pela caixa fica no centro.
+ */
+export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number): Run[] {
+  const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
+  const byId = new Map(runs.map((r) => [r.id, r]));
+  for (const b of boxes) {
+    if (!b.entries) continue;
+    const { r, f } = boxAxes(b.dir);
+    for (const side of [0, 1, 2, 3] as const) {
+      const es = b.entries.filter((e) => e.side === side);
+      if (es.length !== 2) continue;
+      const t = side < 2 ? f : r; // tangente do lado
+      const movable = es.filter((e) => e.end != null && byId.has(e.runId));
+      if (!movable.length) continue;
+      // Ordem pela posição lateral de onde cada um vem (sem cruzar).
+      const lateral = (e: BoxEntry) => {
+        const v = byId.get(e.runId)!.vertices;
+        const far = e.end === "start" ? v[Math.min(2, v.length - 1)] : v[Math.max(0, v.length - 3)];
+        return (far[0] - b.position[0]) * t[0] + (far[2] - b.position[2]) * t[2];
+      };
+      const offs = movable.length === 2 ? [...movable].sort((x, y) => lateral(x) - lateral(y)).map((e, i) => [e, i === 0 ? -h : h] as const) : [[movable[0], lateral(movable[0]) >= 0 ? h : -h] as const];
+      for (const [e, k] of offs) {
+        const cur = shifts.get(e.runId) ?? {};
+        cur[e.end!] = [t[0] * k, 0, t[2] * k];
+        shifts.set(e.runId, cur);
+      }
+    }
+  }
+  if (!shifts.size) return runs;
+  return runs.map((run) => {
+    const s = shifts.get(run.id);
+    if (!s) return run;
+    const v = run.vertices.map((p) => [...p] as Vec3);
+    const apply = (order: number[], d: Vec3) => {
+      // Desloca a ponta e o trecho reto (e os verticais) até a primeira curva, inclusive.
+      let dir: Vec3 | null = null;
+      for (let k = 0; k < order.length; k++) {
+        const i = order[k];
+        v[i] = [v[i][0] + d[0], v[i][1], v[i][2] + d[2]];
+        const j = order[k + 1];
+        if (j == null) break;
+        const a = run.vertices[i];
+        const c = run.vertices[j];
+        const hl = Math.hypot(c[0] - a[0], c[2] - a[2]);
+        if (hl < 1e-6) continue;
+        const u: Vec3 = [(c[0] - a[0]) / hl, 0, (c[2] - a[2]) / hl];
+        if (!dir) dir = u;
+        else if (u[0] * dir[0] + u[2] * dir[2] < 1 - 1e-6) break;
+      }
+    };
+    const idx = run.vertices.map((_, i) => i);
+    if (s.start) apply(idx, s.start);
+    if (s.end) apply([...idx].reverse(), s.end);
+    return { ...run, vertices: v };
+  });
 }
 
 const near = (a: Vec3, b: Vec3, tol: number) => Math.hypot(a[0] - b[0], a[2] - b[2]) <= tol && Math.abs(a[1] - b[1]) <= 0.3;
@@ -683,18 +819,27 @@ export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): 
       });
       if (along) ids.add(r.id);
     }
+    // E os que terminam nela (derivações que chegam à caixa).
+    for (const r of conduits) {
+      if (ids.has(r.id)) continue;
+      const v = r.vertices;
+      if (near(v[0], g.position, 0.01) || near(v[v.length - 1], g.position, 0.01)) ids.add(r.id);
+    }
     const list = [...ids].map((id) => byId.get(id)!);
     const main = byId.get(g.sites[0].runId)!;
     const install = main.install ?? DEFAULT_INSTALL;
+    const dir = g.sites.find((s) => s.reason !== "derivacao")?.dir ?? g.sites[0].dir;
+    const entries = boxEntries(g.position, dir, list);
     return {
       index: i,
       tag: `CP-${i + 1}`,
       position: g.position,
-      dir: g.sites.find((s) => s.reason !== "derivacao")?.dir ?? g.sites[0].dir,
+      dir,
       runIds: [...ids],
       install,
-      spec: boxSpec(list.map((r) => ({ size: r.size, type: RUN_TYPE_BY_ID[r.typeId] })), install),
+      spec: boxSpec(list.map((r) => ({ size: r.size, type: RUN_TYPE_BY_ID[r.typeId] })), install, maxPerSide(entries)),
       reasons: [...new Set(g.sites.map((s) => s.reason))],
+      entries,
     };
   });
 }
@@ -829,6 +974,11 @@ export function applyInstall(
  * embutida (tomadas, interruptores…), no centro da caixa, dentro da parede (a posição do ponto é a
  * da placa, na face). Aparente (condulete): no centro do condulete.
  */
+/** Normal horizontal (para o ambiente) de um ponto de parede; null nos demais. */
+export function wallNormalOf(p: Pick<PlacedPoint, "rotation" | "componentId">): Vec3 | null {
+  return COMPONENT_BY_ID[p.componentId]?.mounting === "parede" ? [Math.sin(p.rotation), 0, Math.cos(p.rotation)] : null;
+}
+
 export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): Vec3 {
   return embeddedBox(p)?.center ?? p.position;
 }
@@ -844,9 +994,14 @@ export function routePoints(
   target: Vec3,
   elevation: number,
   mode: "individual" | "cadeia",
+  /** Normal da parede do destino (quadro na parede), para chegar perpendicular a ela. */
+  targetPointOf?: Vec3 | null,
 ): { vertices: Vec3[]; mode?: InstallMode }[] {
   const at = points.map(pointAnchor);
-  if (mode === "individual") return at.map((a) => ({ vertices: trimAtBoxes(manhattanPath(a, target, elevation), points) }));
+  // Ponto de parede: o eletroduto sai perpendicular à parede (nunca correndo ao longo dela).
+  const nOf = points.map(wallNormalOf);
+  const targetPoint = targetPointOf ?? null;
+  if (mode === "individual") return at.map((a, i) => ({ vertices: trimAtBoxes(perpendicularPath(a, target, elevation, nOf[i], targetPoint), points) }));
   const depth = (p: PlacedPoint) => {
     const def = COMPONENT_BY_ID[p.componentId];
     return def ? pointSize(p, def)[1] / 1000 : 0;
@@ -878,7 +1033,8 @@ export function routePoints(
     }
     const i = remaining.splice(pick, 1)[0];
     const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
-    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: trimAtBoxes(manhattanPath(at[i], curPos, elevation), points) });
+    const nTo = cur != null ? nOf[cur] : targetPoint;
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points) });
     cur = i;
     curPos = at[i];
   }
