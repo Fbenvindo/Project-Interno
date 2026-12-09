@@ -2,6 +2,7 @@
 // - planta de piso: nível do piso da arquitetura (a laje do pavimento). Se o pavimento tem
 //   lajes em níveis diferentes, cada nível vira uma planta (mesmo nome, com o nível);
 // - planta de teto: face inferior da laje de teto (a laje acima do pavimento).
+import { floorOf, sameFloor } from "../floors";
 import type { StoreyLevel } from "../points";
 import type { ElementInfo } from "../types";
 import { GENERAL_CUT, parseFloorPlanId, rangeOf, type PlanType, type ViewDef } from "../views";
@@ -35,7 +36,8 @@ function levelOf(levels: StoreyLevel[], storey: string): { level: number; next: 
   const sorted = [...levels].sort((a, b) => a.level - b.level);
   const i = sorted.findIndex((s) => s.name === storey);
   const level = i >= 0 ? sorted[i].level : 0;
-  const above = sorted.find((s) => s.level > level + MIN_STOREY_GAP);
+  // O de cima é o primeiro de outro andar (o forro do mesmo andar não conta).
+  const above = sorted.find((s) => s.level > level + MIN_STOREY_GAP && !sameFloor(levels, s.name, storey));
   return { level, next: above ? above.level : level + 3 };
 }
 
@@ -53,22 +55,30 @@ function groups(items: { y: number; w: number }[]): { y: number; w: number }[] {
 }
 
 /**
- * Níveis de piso do pavimento (Y da cena, de baixo para cima): o topo das lajes do pavimento
- * agrupado por nível. Sem lajes (ou um só nível), o nível do pavimento.
+ * Níveis de piso do pavimento (Y da cena): o topo das lajes do andar agrupado por nível (de baixo
+ * para cima; sem lajes ou com um só nível, o nível do pavimento) e, depois, os níveis dos demais
+ * pavimentos do mesmo andar (osso, forro) que não coincidem com eles. O primeiro é a planta do
+ * pavimento; os outros são níveis extras que o usuário pode criar no navegador.
  */
 export function floorSubLevels(elements: ElementInfo[], levels: StoreyLevel[], storey: string): number[] {
   const { level, next } = levelOf(levels, storey);
+  const members = new Set(floorOf(levels, storey)?.members ?? [storey]);
   const tops: { y: number; w: number }[] = [];
   for (const e of elements) {
-    if (e.storey !== storey || !SLAB_TYPES.has(e.ifcType) || !e.bbox) continue;
+    if (!e.storey || !members.has(e.storey) || !SLAB_TYPES.has(e.ifcType) || !e.bbox) continue;
     const top = e.bbox.max[1];
     const a = footprint(e);
     if (a < MIN_AREA || top < level - 1.2 || top > Math.min(next - 0.5, level + 1.8)) continue;
     tops.push({ y: top, w: a });
   }
   const g = groups(tops);
-  if (g.length <= 1) return [level];
-  return g.map((x) => x.y);
+  const out = g.length <= 1 ? [level] : g.map((x) => x.y);
+  const others = levels
+    .filter((l) => l.name !== storey && members.has(l.name))
+    .map((l) => l.level)
+    .sort((a, b) => a - b);
+  for (const y of others) if (!out.some((o) => Math.abs(o - y) <= TOL + 0.01)) out.push(y);
+  return out;
 }
 
 /** Face inferior da laje de teto do pavimento (Y da cena), a partir do nível de piso dado. */

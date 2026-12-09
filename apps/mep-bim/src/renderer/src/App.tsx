@@ -39,10 +39,11 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
+import { floorGroups, floorName, principalOf, sameFloor } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
 import { connectedPairs, runElements, runFittings, runIdOfElement, segmentIndexOf, runProperties, runSegments, RUN_TYPE_BY_ID, segmentElementId, fittingElementId } from "../../core/runs";
@@ -355,27 +356,59 @@ export function App() {
   // ---- Planta 2D e prancha ---------------------------------------------------
   const planAvailable = useMemo(() => DISCIPLINES.map((d) => d.id).filter((d) => allElements.some((e) => e.discipline === d)), [allElements]);
   useEffect(() => {
-    if (!model || model.storeys.includes(storey)) return;
+    if (!model) return;
+    // Os níveis do mesmo andar (osso, acabado, forro) abrem o pavimento principal.
+    if (model.storeys.includes(storey)) {
+      const main = principalOf(model.storeyLevels, storey);
+      if (main !== storey) setStorey(main);
+      return;
+    }
     // Pavimento padrão: o que tem mais pontos e trechos; senão, o que tem mais paredes.
     const score = new Map<string, number>();
-    for (const p of store.points) if (p.storey) score.set(p.storey, (score.get(p.storey) ?? 0) + 10);
-    for (const e of model.elements) if (e.storey && e.ifcType.startsWith("IFCWALL")) score.set(e.storey, (score.get(e.storey) ?? 0) + 1);
+    const add = (st: string, n: number) => {
+      const k = principalOf(model.storeyLevels, st);
+      score.set(k, (score.get(k) ?? 0) + n);
+    };
+    for (const p of store.points) if (p.storey) add(p.storey, 10);
+    for (const e of model.elements) if (e.storey && e.ifcType.startsWith("IFCWALL")) add(e.storey, 1);
     const best = [...score.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? model.storeys[0] ?? "";
     setStorey(best);
   }, [model, storey, store.points]);
 
   const titleBlocks = useTitleBlocks();
   const activeSheet = store.sheets.find((x) => x.id === sheetId) ?? null;
-  /** Pavimentos do navegador: um por pavimento e por nível de laje (quando o pavimento tem mais de um). */
+  /** Andares do modelo: os níveis do mesmo andar (osso, acabado, forro) viram um só pavimento. */
+  const floors = useMemo(() => (model ? floorGroups(model.storeyLevels) : []), [model]);
+  /** Níveis de cada andar (o primeiro é a planta do pavimento; os demais, níveis extras). */
+  const floorLevels = useMemo(() => {
+    const m = new Map<string, { sub: number; label: string }[]>();
+    if (!model) return m;
+    for (const f of floors) {
+      const subs = floorSubLevels(model.elements, model.storeyLevels, f.principal);
+      m.set(f.principal, subs.map((y, i) => ({ sub: i, label: fmtLevel(model.coordinates.worldToIfc([0, y, 0])[2]) })));
+    }
+    return m;
+  }, [model, floors]);
+  /** Níveis extras criados pelo usuário: os que têm alguma planta gravada no projeto. */
+  const extraSubs = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of store.views) {
+      const p = parseFloorPlanId(v.id);
+      if (p && p.sub > 0) set.add(`${p.storey}::${p.sub}`);
+    }
+    return set;
+  }, [store.views]);
+  /** Pavimentos do navegador: um por andar e, quando o usuário cria, os níveis extras do andar. */
   const floorEntries = useMemo<FloorEntry[]>(() => {
-    if (!model) return [];
     const out: FloorEntry[] = [];
-    for (const st of model.storeys) {
-      const subs = floorSubLevels(model.elements, model.storeyLevels, st);
-      subs.forEach((y, i) => out.push({ storey: st, sub: i, levelLabel: subs.length > 1 ? fmtLevel(model.coordinates.worldToIfc([0, y, 0])[2]) : null }));
+    for (const f of floors) {
+      const subs = floorLevels.get(f.principal) ?? [];
+      for (const { sub, label } of subs)
+        if (sub === 0 || extraSubs.has(`${f.principal}::${sub}`) || (f.principal === storey && sub === (subByStorey[storey] ?? 0)))
+          out.push({ storey: f.principal, sub, name: f.name, levelLabel: sub > 0 ? label : null });
     }
     return out;
-  }, [model]);
+  }, [floors, floorLevels, extraSubs, storey, subByStorey]);
   /** Vistas de documentação que podem ir para as folhas. */
   const docViews = useMemo(
     () => [
@@ -1081,7 +1114,7 @@ export function App() {
       setStoreyView(name);
       setFilters((f) => ({
         ...f,
-        hiddenStoreys: name ? new Set([...model.storeys, NO_STOREY].filter((s) => s !== name)) : new Set(),
+        hiddenStoreys: name ? new Set([...model.storeys, NO_STOREY].filter((s) => !sameFloor(model.storeyLevels, s, name))) : new Set(),
       }));
       if (name) {
         setStorey(name);
@@ -1297,7 +1330,7 @@ export function App() {
     v === "planta"
       ? activeViewDef && planKey.startsWith("view:")
         ? activeViewDef.name
-        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`
+        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${floorEntry?.name ?? storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`
       : v === "3d"
         ? "Vista 3D"
         : v === "prancha"
@@ -1335,7 +1368,7 @@ export function App() {
     (v: ViewDef) => {
       if (v.kind === "3d") return open3D(v);
       if (v.kind === "fluxograma") return openFlowRef.current(v);
-      if (v.storey && model?.storeys.includes(v.storey)) setStorey(v.storey);
+      if (v.storey && model?.storeys.includes(v.storey)) setStorey(principalOf(model.storeyLevels, v.storey));
       const fp = parseFloorPlanId(v.id);
       if (fp) {
         setSubByStorey((m) => ({ ...m, [fp.storey]: fp.sub }));
@@ -1443,16 +1476,16 @@ export function App() {
     if (a === "nova") return openSheet(newSheet().id);
     // Uma folha por pavimento com a planta de documentação (pula as que já estão em alguma folha).
     const used = new Set(store.sheets.flatMap((sh) => sh.viewports.map((vp) => vp.viewId)));
-    const todo = model.storeys.filter((st) => !used.has(docPlanOf(store.views, st).id));
+    const todo = floors.map((f) => f.principal).filter((st) => !used.has(docPlanOf(store.views, st).id));
     if (!todo.length) return files.setMessage("Todas as plantas de documentação já estão em folhas.");
     const created: SheetDef[] = todo.map((st, i) => {
       const n = store.sheets.length + i + 1;
       return {
         id: newSheetId(),
-        name: `Planta ${st}`,
+        name: `Planta ${floorName(model.storeyLevels, st)}`,
         format: "A1",
         titleBlockId: titleBlockById(defaultTitleBlockId())?.id ?? null,
-        info: { projeto: (fileName ?? "").replace(/\.(ifc|sebmod)$/i, ""), conteudo: `Planta — ${st}`, responsavel: "", data: new Date().toLocaleDateString("pt-BR"), revisao: "R00", folha: String(n).padStart(2, "0") },
+        info: { projeto: (fileName ?? "").replace(/\.(ifc|sebmod)$/i, ""), conteudo: `Planta — ${floorName(model.storeyLevels, st)}`, responsavel: "", data: new Date().toLocaleDateString("pt-BR"), revisao: "R00", folha: String(n).padStart(2, "0") },
         viewports: [{ viewId: docPlanOf(store.views, st).id }],
       };
     });
@@ -2328,6 +2361,22 @@ export function App() {
                         if (sheetId === id) setSheetId(null);
                         return;
                       }
+                      const fk = parseFloorKey(key);
+                      if (fk) {
+                        // Nível extra do pavimento: apaga as plantas desse nível (trabalho e documentação).
+                        const gone = (id: string) => {
+                          const p = parseFloorPlanId(id);
+                          return !!p && p.storey === fk.storey && p.sub === fk.sub;
+                        };
+                        store.mutate((cur) => ({
+                          ...cur,
+                          views: cur.views.filter((v) => !gone(v.id)),
+                          drafts: cur.drafts.filter((d) => !d.view || !gone(d.view)),
+                          sheets: cur.sheets.map((sh) => ({ ...sh, viewports: sh.viewports.filter((vp) => !gone(vp.viewId)) })),
+                        }));
+                        if (storey === fk.storey) setSubByStorey((m) => ({ ...m, [fk.storey]: 0 }));
+                        return;
+                      }
                       const id = key.slice(5);
                       store.mutate((cur) => ({
                         ...cur,
@@ -2339,7 +2388,25 @@ export function App() {
                       if (view3dId === id) setView3dId(null);
                     }}
                     onNewSheet={() => openSheet(newSheet().id)}
-                    storeys={model.storeys}
+                    storeys={floors.map((f) => ({ storey: f.principal, name: f.name }))}
+                    levelChoices={floors.map((f) => ({
+                      storey: f.principal,
+                      name: f.name,
+                      levels: (floorLevels.get(f.principal) ?? []).filter((l) => l.sub > 0 && !floorEntries.some((e) => e.storey === f.principal && e.sub === l.sub)),
+                    }))}
+                    onAddLevel={(st, sub) => {
+                      const label = floorLevels.get(st)?.find((l) => l.sub === sub)?.label;
+                      const v = floorPlanOf(store.views, "trabalho", "piso", st, sub, label);
+                      if (!store.views.some((x) => x.id === v.id)) store.setViews((l) => [...l, v]);
+                      openKey(floorKey(st, sub));
+                    }}
+                    onAddPlanView={(st) => {
+                      const name = floorName(model.storeyLevels, st);
+                      const n = store.views.filter((v) => v.kind === "planta" && !isFloorPlanId(v.id) && v.storey === st).length + 2;
+                      const v: ViewDef = { ...floorPlanOf(store.views, "trabalho", "piso", st), id: newViewId("planta"), name: `${name} — vista ${n}` };
+                      store.setViews((l) => [...l, v]);
+                      openViewDef(v);
+                    }}
                     storey3d={storeyView}
                     onOpen3d={(st) => {
                       setView3dId(null);
@@ -2379,7 +2446,7 @@ export function App() {
                     <button className={`view-tab ${view === "planta" ? "active" : ""}`} title={viewTabTitle("planta")} onClick={() => setView("planta")}>
                       {activeViewDef && planKey.startsWith("view:")
                         ? activeViewDef.name
-                        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`}
+                        : `${PLAN_TYPE_LABEL[planTypeOpen]} · ${floorEntry?.name ?? storey}${floorEntry?.levelLabel ? ` (${floorEntry.levelLabel})` : ""}`}
                     </button>
                     <button className="tab-close" title="Fechar esta aba" aria-label="Fechar planta" onClick={() => closeTab("planta")}>
                       ×

@@ -1,5 +1,6 @@
 // Pontos locados pelo usuário: representação, conversão para ElementInfo
 // (para quantitativos, filtros e interferências) e arquivo de projeto.
+import { principalOf } from "./floors";
 import { getCategory } from "./disciplines";
 import { COMPONENT_BY_ID, type ComponentDef } from "./library";
 import type { CoordinateSystem } from "./math";
@@ -117,13 +118,16 @@ export function newGuid(): string {
   return Array.from(bytes, (b, i) => GUID_CHARS[i === 0 ? b % 4 : b % 64]).join("");
 }
 
-/** Pavimento de uma cota: o mais alto cujo nível está abaixo (tolerância de 5 cm). */
+/**
+ * Pavimento de uma cota: o mais alto cujo nível está abaixo (tolerância de 5 cm). Os níveis do
+ * mesmo andar (osso, acabado, forro) dão o pavimento principal do andar.
+ */
 export function storeyAt(y: number, levels: StoreyLevel[]): string | null {
   if (!levels.length) return null;
   const sorted = [...levels].sort((a, b) => a.level - b.level);
   let found = sorted[0];
   for (const s of sorted) if (s.level <= y + 0.05) found = s;
-  return found.name;
+  return principalOf(levels, found.name);
 }
 
 /**

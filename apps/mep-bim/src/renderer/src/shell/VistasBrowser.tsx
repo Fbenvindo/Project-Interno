@@ -13,8 +13,11 @@ export type ViewKey = string;
 
 /** Entrada de pavimento no navegador: um por pavimento e, se houver, por nível de laje. */
 export interface FloorEntry {
+  /** Pavimento principal do andar (no modelo). */
   storey: string;
   sub: number;
+  /** Nome do andar ("TÉRREO" para "TÉRREO - ACABADO", "TÉRREO (OSSO)" e "TÉRREO FORRO"). */
+  name: string;
   /** Nível da laje (ex.: "+0,45") quando o pavimento tem mais de um. */
   levelLabel: string | null;
 }
@@ -32,8 +35,14 @@ interface Props {
   onRename: (id: string, name: string) => void;
   onDelete: (key: ViewKey) => void;
   onNewSheet: () => void;
-  /** Pavimentos do modelo (uma vista 3D para cada) e a vista 3D por pavimento aberta. */
-  storeys: string[];
+  /** Andares do modelo (uma vista 3D para cada) e a vista 3D por pavimento aberta. */
+  storeys: { storey: string; name: string }[];
+  /** Níveis de cada andar que ainda não estão no navegador (para criar). */
+  levelChoices: { storey: string; name: string; levels: { sub: number; label: string }[] }[];
+  /** Cria uma planta em outro nível do andar (sub ≥ 1). */
+  onAddLevel: (storey: string, sub: number) => void;
+  /** Cria outra vista (planta independente) do andar. */
+  onAddPlanView: (storey: string) => void;
   storey3d: string | null;
   /** Vista 3D: null = geral (modelo completo). */
   onOpen3d: (storey: string | null) => void;
@@ -55,8 +64,10 @@ export function parseFloorKey(key: ViewKey): { storey: string; sub: number } | n
   return i < 0 ? { storey: rest, sub: 0 } : { storey: rest.slice(0, i), sub: Number(rest.slice(i + 2)) || 0 };
 }
 
-export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onNewSheet, storeys, storey3d, onOpen3d }: Props) {
+export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onNewSheet, storeys, storey3d, onOpen3d, levelChoices, onAddLevel, onAddPlanView }: Props) {
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  /** Formulário "novo nível ou vista do pavimento". */
+  const [adding, setAdding] = useState<{ storey: string; what: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const toggle = (k: string) => setClosed((c) => ({ ...c, [k]: !c[k] }));
 
@@ -107,13 +118,61 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
       .filter((v) => v.kind === kind && !isFloorPlanId(v.id))
       .map((v) => item(`view:${v.id}`, v.name, { id: v.id, deletable: true, tag: tagOf(v), hint: v.section === "documentacao" ? "Documentação (vai para as folhas)" : "Trabalho" }));
 
-  const floorItems = floors.map((f) =>
-    item(floorKey(f.storey, f.sub), f.levelLabel ? `${f.storey} (${f.levelLabel})` : f.storey, {
+  // Vistas à parte de cada pavimento logo abaixo dele.
+  const planViews = views.filter((v) => v.kind === "planta" && !isFloorPlanId(v.id));
+  const viewItem = (v: ViewDef) => item(`view:${v.id}`, v.name, { id: v.id, deletable: true, tag: tagOf(v), hint: v.section === "documentacao" ? "Documentação (vai para as folhas)" : "Trabalho" });
+  const floorItems = floors.flatMap((f, i) => [
+    item(floorKey(f.storey, f.sub), f.levelLabel ? `${f.name} (${f.levelLabel})` : f.name, {
       hint: "Abre a planta de piso de trabalho; Piso/Teto e Trabalho/Documentação na barra de vistas",
+      deletable: f.sub > 0,
     }),
+    ...(floors[i + 1]?.storey === f.storey ? [] : planViews.filter((v) => v.storey === f.storey).map(viewItem)),
+  ]);
+  const choice = adding ? levelChoices.find((c) => c.storey === adding.storey) : undefined;
+  const addForm = adding ? (
+    <li className="vb-add">
+      <select value={adding.storey} onChange={(e) => setAdding({ storey: e.target.value, what: "vista" })} title="Pavimento">
+        {levelChoices.map((c) => (
+          <option key={c.storey} value={c.storey}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      <select value={adding.what} onChange={(e) => setAdding({ ...adding, what: e.target.value })} title="O que criar">
+        <option value="vista">Nova vista (planta à parte)</option>
+        {choice?.levels.map((l) => (
+          <option key={l.sub} value={String(l.sub)}>
+            Nível {l.label}
+          </option>
+        ))}
+      </select>
+      <button
+        className="btn small"
+        onClick={() => {
+          if (adding.what === "vista") onAddPlanView(adding.storey);
+          else onAddLevel(adding.storey, Number(adding.what));
+          setAdding(null);
+        }}
+      >
+        Criar
+      </button>
+      <button className="link" onClick={() => setAdding(null)}>
+        Cancelar
+      </button>
+    </li>
+  ) : (
+    <li>
+      <button
+        className="link vb-new"
+        title="Cria outro nível do pavimento (osso, forro, laje em outro nível) ou outra vista da planta"
+        onClick={() => levelChoices.length && setAdding({ storey: levelChoices[0].storey, what: "vista" })}
+      >
+        + Nível ou vista do pavimento
+      </button>
+    </li>
   );
-  // Plantas extras (de projetos antigos ou criadas à parte) entram junto dos pavimentos.
-  const extraPlans = custom("planta");
+  // Plantas extras de outros pavimentos (de projetos antigos) entram no fim.
+  const extraPlans = planViews.filter((v) => !floors.some((f) => f.storey === v.storey)).map(viewItem);
 
   const toggleDisc = (d: Discipline) => onDisciplines(disciplines.includes(d) ? disciplines.filter((x) => x !== d) : [...disciplines, d]);
 
@@ -126,16 +185,16 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
               Geral
             </button>
           </li>,
-          ...storeys.map((st) => (
-            <li key={`3d:${st}`} className={`vb-item ${storey3d === st && active === `3d:pav:${st}` ? "on" : ""}`} title={`3D só do pavimento ${st}`}>
+          ...storeys.map(({ storey: st, name }) => (
+            <li key={`3d:${st}`} className={`vb-item ${storey3d === st && active === `3d:pav:${st}` ? "on" : ""}`} title={`3D só do pavimento ${name}`}>
               <button className="vb-open" onClick={() => onOpen3d(st)}>
-                {st}
+                {name}
               </button>
             </li>
           )),
           ...custom("3d"),
         ])}
-        {group("pav", "Plantas", [...floorItems, ...extraPlans])}
+        {group("pav", "Plantas", [...floorItems, ...extraPlans], undefined, addForm)}
         {KINDS.map(({ kind, label }) => group(`k:${kind}`, label, custom(kind), emptyHint(kind)))}
         {group(
           "folhas",

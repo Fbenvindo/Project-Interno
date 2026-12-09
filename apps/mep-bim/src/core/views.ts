@@ -11,6 +11,7 @@ import type { PlanLabels } from "./plan/build";
 import type { P2 } from "./plan/section";
 import type { Discipline, Vec3 } from "./types";
 import type { HideRules } from "./visibility";
+import { storeyBase } from "./floors";
 import type { IsoDef } from "./plan/isometric";
 
 export type ViewSection = "trabalho" | "documentacao";
@@ -150,7 +151,7 @@ export function floorPlanOf(views: ViewDef[], section: ViewSection, type: PlanTy
   const id = floorPlanId(section, type, storey, sub);
   const found = views.find((v) => v.id === id);
   if (found) return found;
-  const name = `${type === "teto" ? "Planta de teto" : type === "geral" ? "Planta geral" : "Planta"} — ${storey}${levelLabel ? ` (${levelLabel})` : sub ? ` (nível ${sub + 1})` : ""}`;
+  const name = `${type === "teto" ? "Planta de teto" : type === "geral" ? "Planta geral" : "Planta"} — ${storeyBase(storey).base}${levelLabel ? ` (${levelLabel})` : sub ? ` (nível ${sub + 1})` : ""}`;
   const base: ViewDef = { id, name, kind: "planta", section, storey, scale: 50, cutHeight: 1.2, labels: DEFAULT_LABELS, planType: type, range: { ...DEFAULT_RANGE[type] } };
   return section === "documentacao" ? { ...base, refDisciplines: [], background: true, halftoneBackground: true } : base;
 }

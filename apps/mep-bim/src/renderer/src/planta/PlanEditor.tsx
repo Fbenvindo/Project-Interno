@@ -1,6 +1,7 @@
 // Editor em planta 2D: mostra o pavimento cortado (IFC + pontos + trechos) e
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
+import { sameFloor } from "../../../core/floors";
 import { findSnap, orthoSnap, snapGeometry, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
 import { activeSnaps, useDrawAids } from "../desenho/drawAids";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
@@ -217,7 +218,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     let prims = d.prims;
     if (viewDef?.section === "documentacao" && viewDef.kind === "planta") prims = [...prims, ...viewMarkers(store.views, storey, SCALE)];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
-      prims = [...prims, ...store.drafts.filter((x) => !x.view && x.storey === storey).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
+      prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle]);
@@ -325,7 +326,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         const tol = SNAP_PX * 0.6 * metersPerPx();
         let best: { id: number; d: number } | null = null;
         for (const pt of store.points) {
-          if (pt.storey !== storey) continue;
+          if (!sameFloor(model.storeyLevels, pt.storey, storey)) continue;
           const q = toPlan(pt.position);
           const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
           if (d <= tol && (!best || d < best.d)) best = { id: pt.id, d };
@@ -405,7 +406,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const storeRef = useRef(store);
   storeRef.current = store;
   const storeyDrafts = useMemo(
-    () => store.drafts.filter((d) => (d.view ?? null) === draftView && (isSection || d.storey === storey)),
+    () => store.drafts.filter((d) => (d.view ?? null) === draftView && (isSection || sameFloor(model.storeyLevels, d.storey, storey))),
     [store.drafts, storey, draftView, isSection],
   );
   /** Extensão em planta de cada elemento (para a seleção por janela). */
@@ -444,7 +445,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       snapGeometry(
         [...base.prims, ...mep.prims],
         storeyDrafts,
-        isSection ? [] : store.points.filter((pt) => pt.storey === storey).map((pt) => toPlan(pt.position)),
+        isSection ? [] : store.points.filter((pt) => sameFloor(model.storeyLevels, pt.storey, storey)).map((pt) => toPlan(pt.position)),
         // Os desenhos entram pela entidade (arcos e círculos exatos), não pelas linhas geradas.
         (q) => q.id != null && isDraftId(q.id),
       ),
@@ -487,7 +488,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       if (k <= tol && (!best || k < best.d)) best = { id: d.id, d: k };
     }
     for (const pt of store.points) {
-      if (pt.storey !== storey || isSection) continue;
+      if (!sameFloor(model.storeyLevels, pt.storey, storey) || isSection) continue;
       const q = toPlan(pt.position);
       const k = Math.hypot(q[0] - p[0], q[1] - p[1]);
       if (k <= tol * 1.5 && (!best || k < best.d)) best = { id: pt.id, d: k };
