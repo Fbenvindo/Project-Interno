@@ -17,7 +17,7 @@ import type { Space } from "./spaces";
 import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
-import { underlayPrims, type Underlay } from "./dxf/underlay";
+import { underlayHidesModel, underlayPrims, type Underlay } from "./dxf/underlay";
 
 export interface ModelContext {
   elements: ElementInfo[];
@@ -87,8 +87,10 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
     return { ...d, prims, bounds: boundsOf(prims) };
   }
   if ((view.kind === "planta" || view.kind === "ampliacao") && view.storey) {
+    // Fundo DWG no pavimento: ele é a referência e o modelo IFC não entra na planta.
+    const noModel = underlayHidesModel(ctx.underlays, view.storey);
     const d = buildPlan({
-      elements: ctx.elements,
+      elements: noModel ? [] : ctx.elements,
       meshes: ctx.meshes,
       cs: ctx.cs,
       storeyLevels: ctx.storeyLevels,
@@ -99,7 +101,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
       scale: view.scale,
       disciplines: f.show,
       labels: view.labels ?? DEFAULT_LABELS,
-      spaces: ctx.spaces,
+      spaces: noModel ? [] : ctx.spaces,
       boxes: ctx.boxes,
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,

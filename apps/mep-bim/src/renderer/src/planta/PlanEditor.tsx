@@ -12,7 +12,7 @@ import { buildPlan, boundsOf, type BeamOptions } from "../../../core/plan/build"
 import { applyGhost, type Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
-import { underlayPrims } from "../../../core/dxf/underlay";
+import { underlayHidesModel, underlayPrims } from "../../../core/dxf/underlay";
 import { closestOnSegment, distance, runIdOfElement, runSegments } from "../../../core/runs";
 import { spaceAt } from "../../../core/spaces";
 import type { ElementInfo, Vec3 } from "../../../core/types";
@@ -184,7 +184,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         labels,
       });
     // Ambientes entram para o lado de abertura das portas (o texto dos ambientes é da outra camada).
-    const d = buildPlan({ elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: model.spaces, doors, roomLabels: false });
+    // Fundo DWG no pavimento: ele é a referência e o modelo IFC não entra na planta.
+    const noModel = underlayHidesModel(store.underlays, storey);
+    const d = buildPlan({ elements: noModel ? [] : elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: noModel ? [] : model.spaces, doors, roomLabels: false });
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
@@ -207,7 +209,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         scale: SCALE,
         disciplines,
         labels,
-        spaces: model.spaces,
+        spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
         boxes: pullBoxes(runs, points),
         drafts: store.drafts,
         draftView,
@@ -220,7 +222,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && x.storey === storey).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
   const layersRef = useRef({ base: base.prims, mep: mep.prims, ready: false });
   layersRef.current = { base: base.prims, mep: mep.prims, ready: base.prims.length + mep.prims.length > 0 };
   const shownRef = useRef({ base: [] as typeof base.prims, mep: [] as typeof base.prims, T: displayTransform([0, 0], 0) });
