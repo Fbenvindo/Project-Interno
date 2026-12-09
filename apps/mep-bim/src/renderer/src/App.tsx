@@ -591,6 +591,8 @@ export function App() {
     viewerRef.current?.setSelection([...new Set([...selection, ...extra])]);
   }, [selection, runElementList]);
   useEffect(() => viewerRef.current?.setColorMode(colorMode), [colorMode]);
+  // O 3D fica por baixo das outras vistas: só desenha quando está à vista (economiza GPU a cada clique).
+  useEffect(() => viewerRef.current?.setPaused(view !== "3d"), [view]);
 
   // Pontos locados na cena (recriados também após abrir outro modelo).
   useEffect(() => {
