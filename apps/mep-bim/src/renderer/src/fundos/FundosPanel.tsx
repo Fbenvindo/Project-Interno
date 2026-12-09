@@ -103,6 +103,10 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
                         {isOpen ? "fechar" : "ajustar"}
                       </button>
                     </div>
+                    <label className="inline-row small" title="Com o fundo, a planta deste pavimento não desenha o modelo IFC (arquitetura, estrutura e ambientes). As instalações continuam.">
+                      <input type="checkbox" checked={u.hideModel !== false} onChange={(e) => set(u.id, { hideModel: e.target.checked })} />
+                      Usar só o DWG na planta (sem o modelo IFC)
+                    </label>
                     <div className="muted small">
                       {u.lines.length.toLocaleString("pt-BR")} linhas · {visible} de {u.layers.length} camadas visíveis · {walls} de parede
                     </div>

@@ -29,6 +29,11 @@ export interface Underlay {
   rotation: number;
   /** Mostra com as cores do DWG; senão, em cinza (meio-tom). */
   colored: boolean;
+  /**
+   * Com o fundo, a planta do pavimento deixa de desenhar o modelo IFC (arquitetura, estrutura e
+   * ambientes): o DWG é a referência. Padrão: sim; false volta a mostrar o modelo junto.
+   */
+  hideModel?: boolean;
   layers: UnderlayLayer[];
   /** Polilinhas: camada (índice) e coordenadas x,y em metros (no sistema do desenho). */
   lines: { l: number; p: number[] }[];
@@ -113,6 +118,9 @@ export const UNDERLAY_GRAY = "#9aa3ad";
 /** Prefixo das camadas do fundo no desenho/DXF; paredes usam DWGP- (encaixe). */
 export const UNDERLAY_LAYER = "DWG-";
 export const UNDERLAY_WALL_LAYER = "DWGP-";
+
+/** O pavimento tem fundo DWG que substitui o modelo IFC na planta? */
+export const underlayHidesModel = (list: Underlay[] | undefined, storey: string) => !!list?.some((u) => u.storey === storey && u.hideModel !== false);
 
 /** Primitivas do fundo para a planta (os textos mantêm a altura real do desenho). */
 export function underlayPrims(list: Underlay[], storey: string, _scale = 50): Prim[] {
