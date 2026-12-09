@@ -19,7 +19,10 @@ function withLayers(): Uint8Array {
     "#90007=IFCMATERIALLAYERSETUSAGE(#90006,.AXIS2.,.POSITIVE.,-75.,$);",
     "#90008=IFCRELASSOCIATESMATERIAL('3APTMAT000000000000001',$,$,$,(#45),#90007);",
   ].join("\n");
-  return new TextEncoder().encode(src.replace(/\nENDSEC;\nEND-ISO-10303-21;/, `\n${extra}\nENDSEC;\nEND-ISO-10303-21;`));
+  // No Windows o arquivo pode vir com CRLF: insere antes do último ENDSEC (o da seção DATA).
+  const i = src.lastIndexOf("ENDSEC;");
+  if (i < 0) throw new Error("ENDSEC não encontrado");
+  return new TextEncoder().encode(`${src.slice(0, i)}${extra}\n${src.slice(i)}`);
 }
 
 describe("paredes com camadas na planta", () => {
