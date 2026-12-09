@@ -730,6 +730,7 @@ namespace SmartEasyBIM.Revit
                                 using (var tx = new Transaction(fam, "SmartEasyBIM: tipo"))
                                 {
                                     tx.Start();
+                                    QuietFailures.Apply(tx);
                                     mgr.CurrentType = ft;
                                     tx.Commit();
                                 }

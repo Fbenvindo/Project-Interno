@@ -60,11 +60,12 @@ describe("limites entre caixas de passagem", () => {
   });
 
   it("subida da tomada até o teto conta como curva", () => {
-    // sobe 2,5 m, curva, anda 10 m: 12,5 m > 12 m → caixa no teto, no canto da subida
+    // sobe 2,5 m, curva, anda 10 m: 12,5 m > 12 m → caixa no teto, junto ao canto da subida, no
+    // trecho horizontal (a 20 cm), para o eletroduto entrar e sair pelas laterais da caixa
     const r = conduit([[0, 0.3, 0], [0, 2.8, 0], [10, 2.8, 0]]);
     const sites = boxSitesForRun(r);
     expect(sites).toHaveLength(1);
-    expect(sites[0].position).toEqual([0, 2.8, 0]);
+    expect(sites[0].position.map((x) => +x.toFixed(6))).toEqual([0.2, 2.8, 0]);
     // sobe 2,5 m e anda 9 m = 11,5 m com 1 curva: sem caixa
     expect(boxSitesForRun(conduit([[0, 0.3, 0], [0, 2.8, 0], [9, 2.8, 0]]))).toHaveLength(0);
   });

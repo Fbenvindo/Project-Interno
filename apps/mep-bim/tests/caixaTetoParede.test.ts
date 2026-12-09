@@ -78,3 +78,47 @@ describe("eletroduto que sai de parede: perpendicular a ela", () => {
     expect(v[i][2] - v[i - 1][2]).toBeCloseTo(3 - v[i - 1][2], 6);
   });
 });
+
+describe("3D/IFC: eletrodutos que saem da caixa pelo mesmo lado não colidem", () => {
+  it("existente entre as caixas e novo saindo da mesma caixa no mesmo sentido: afastados lado a lado", async () => {
+    const { realRuns } = await import("../src/core/conduits");
+    const { closestOnSegment, runSegments } = await import("../src/core/runs");
+    // ELD-7: CP2 (0,0,−3) → CP1 (0,0,0). Novo: sai de CP1 no mesmo sentido (−Z) e vira para +X.
+    const eld7 = conduit([[0, Y, -3], [0, Y, 0]]);
+    const novo = conduit([[0, Y, 0], [0, Y, -1.4], [3, Y, -1.4]]);
+    const runs = [eld7, novo];
+    const laid = realRuns(runs, pullBoxes(runs, []));
+    // Distância mínima entre os eixos no trecho paralelo (amostrado).
+    let min = Infinity;
+    for (const s of runSegments(laid[1]))
+      for (let k = 0; k <= 20; k++) {
+        const p: Vec3 = [s.start[0] + ((s.end[0] - s.start[0]) * k) / 20, Y, s.start[2] + ((s.end[2] - s.start[2]) * k) / 20];
+        if (Math.hypot(p[0] - laid[1].vertices[0][0], p[2] - laid[1].vertices[0][2]) < 0.06) continue; // dentro da caixa
+        for (const t of runSegments(laid[0])) min = Math.min(min, Math.hypot(...(closestOnSegment(p, t.start, t.end).point.map((v, i) => v - p[i]) as [number, number, number])));
+      }
+    // Ø25: os eixos ficam a 50 mm (25 mm livres entre os tubos).
+    expect(min).toBeGreaterThan(0.045);
+  });
+});
+
+describe("caixa por curvas junto a subida/descida: fica no trecho horizontal", () => {
+  it("desvio: a caixa não fica na curva com o vertical (o tubo entra e sai pelas laterais)", async () => {
+    const { boxSitesForRun } = await import("../src/core/conduits");
+    // Sobe da parede, vira e faz um desvio para baixo: as caixas por curvas ficam nos trechos horizontais.
+    const r = conduit([[0, 0.3, 0], [0, Y, 0], [4, Y, 0], [4, Y, 3], [8, Y, 3], [8, Y - 0.3, 3], [9, Y - 0.3, 3], [9, Y, 3], [12, Y, 3]]);
+    const sites = boxSitesForRun(r);
+    expect(sites.length).toBeGreaterThan(0);
+    for (const s of sites) {
+      // Nenhuma caixa num vértice que liga trecho vertical.
+      const i = r.vertices.findIndex((v) => Math.hypot(v[0] - s.position[0], v[1] - s.position[1], v[2] - s.position[2]) < 1e-6);
+      if (i > 0 && i < r.vertices.length - 1) {
+        const vert = (a: Vec3, b: Vec3) => Math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-3;
+        expect(vert(r.vertices[i - 1], r.vertices[i]) || vert(r.vertices[i], r.vertices[i + 1])).toBe(false);
+      }
+    }
+    // No desvio: 20 cm depois da descida, no trecho horizontal de baixo.
+    const d = sites[sites.length - 1].position;
+    expect(d[0]).toBeCloseTo(8.2);
+    expect(d[1]).toBeCloseTo(Y - 0.3);
+  });
+});

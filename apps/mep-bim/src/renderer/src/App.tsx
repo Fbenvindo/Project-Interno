@@ -52,7 +52,7 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
+import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useTitleBlocks } from "./planta/titleBlocks";
@@ -622,7 +622,9 @@ export function App() {
 
   // Trechos na cena: segmentos e conexões.
   useEffect(() => {
-    const visuals = store.runs.flatMap((r) => {
+    // Dois eletrodutos pelo mesmo lado da caixa: lado a lado, como na planta (sem colidir).
+    const shown = realRuns(store.runs, boxes);
+    const visuals = shown.flatMap((r) => {
       const t = RUN_TYPE_BY_ID[r.typeId];
       const color = DISCIPLINE_BY_ID[t.discipline].color;
       const w = r.size.width / 1000;
@@ -638,7 +640,7 @@ export function App() {
         color,
       }));
     });
-    const fittings = runFittings(store.runs).map((f) => {
+    const fittings = runFittings(shown).map((f) => {
       const t = RUN_TYPE_BY_ID[f.typeId];
       return {
         id: fittingElementId(f.runId, f.index),
