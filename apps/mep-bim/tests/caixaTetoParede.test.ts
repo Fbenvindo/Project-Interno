@@ -100,3 +100,25 @@ describe("3D/IFC: eletrodutos que saem da caixa pelo mesmo lado não colidem", (
     expect(min).toBeGreaterThan(0.045);
   });
 });
+
+describe("caixa por curvas junto a subida/descida: fica no trecho horizontal", () => {
+  it("desvio: a caixa não fica na curva com o vertical (o tubo entra e sai pelas laterais)", async () => {
+    const { boxSitesForRun } = await import("../src/core/conduits");
+    // Sobe da parede, vira e faz um desvio para baixo: as caixas por curvas ficam nos trechos horizontais.
+    const r = conduit([[0, 0.3, 0], [0, Y, 0], [4, Y, 0], [4, Y, 3], [8, Y, 3], [8, Y - 0.3, 3], [9, Y - 0.3, 3], [9, Y, 3], [12, Y, 3]]);
+    const sites = boxSitesForRun(r);
+    expect(sites.length).toBeGreaterThan(0);
+    for (const s of sites) {
+      // Nenhuma caixa num vértice que liga trecho vertical.
+      const i = r.vertices.findIndex((v) => Math.hypot(v[0] - s.position[0], v[1] - s.position[1], v[2] - s.position[2]) < 1e-6);
+      if (i > 0 && i < r.vertices.length - 1) {
+        const vert = (a: Vec3, b: Vec3) => Math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-3;
+        expect(vert(r.vertices[i - 1], r.vertices[i]) || vert(r.vertices[i], r.vertices[i + 1])).toBe(false);
+      }
+    }
+    // No desvio: 20 cm depois da descida, no trecho horizontal de baixo.
+    const d = sites[sites.length - 1].position;
+    expect(d[0]).toBeCloseTo(8.2);
+    expect(d[1]).toBeCloseTo(Y - 0.3);
+  });
+});

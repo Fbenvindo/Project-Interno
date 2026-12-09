@@ -371,6 +371,10 @@ export interface BoxSite {
  * `fixed` são caixas obrigatórias no trecho (derivações); as pontas ligadas a pontos
  * locados já são caixas (tomadas, quadros…).
  */
+/** Distância (m) da caixa à curva quando ela não pode ficar no vértice (curva com trecho vertical). */
+const BOX_NEAR_CURVE = 0.2;
+const isVertical = (a: Vec3, b: Vec3) => Math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-3;
+
 export function boxSitesForRun(run: Run, fixed: Vec3[] = [], freeEnds: { start: boolean; end: boolean } = { start: false, end: false }): BoxSite[] {
   const v = run.vertices;
   const out: BoxSite[] = [];
@@ -431,9 +435,29 @@ export function boxSitesForRun(run: Run, fixed: Vec3[] = [], freeEnds: { start: 
         // estouraria o limite com esta curva (melhor a caixa no canto do que no meio).
         const next = distance(v[i], v[i + 1]);
         if (curves + eq > MAX_CURVES + eps || acc + next > maxLengthFor(curves + eq) + eps) {
-          push(v[i], dir, "curvas");
-          acc = 0;
-          curves = 0;
+          // Curva entre horizontal e vertical (subida, descida, desvio): a caixa vai para o trecho
+          // horizontal, junto à curva, para o eletroduto entrar e sair pelas laterais (nunca pela
+          // face de baixo ou de cima).
+          const inVert = isVertical(v[i - 1], v[i]);
+          const outVert = isVertical(v[i], v[i + 1]);
+          if (inVert !== outVert) {
+            if (!inVert) {
+              const d = Math.min(BOX_NEAR_CURVE, s.length / 2);
+              push([v[i][0] - dir[0] * d, v[i][1] - dir[1] * d, v[i][2] - dir[2] * d], dir, "curvas");
+              acc = d;
+              curves = eq; // a curva fica logo depois da caixa
+            } else {
+              const dout = dirOf(v[i], v[i + 1]);
+              const d = Math.min(BOX_NEAR_CURVE, next / 2);
+              push([v[i][0] + dout[0] * d, v[i][1] + dout[1] * d, v[i][2] + dout[2] * d], dout, "curvas");
+              acc = -d; // o próximo segmento já começa com d antes da caixa
+              curves = 0;
+            }
+          } else {
+            push(v[i], dir, "curvas");
+            acc = 0;
+            curves = 0;
+          }
         } else curves += eq;
       }
     }
