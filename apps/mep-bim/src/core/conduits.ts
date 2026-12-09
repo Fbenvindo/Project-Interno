@@ -137,10 +137,19 @@ const halfSection = (t: RunType, size: RunSize) => (t.profile === "retangular" ?
  * condicionado: teto com a face superior a 20 cm da laje, terra 60 cm (esgoto e pluvial) ou
  * 30 cm (demais) abaixo do piso, contrapiso (gás em cobre).
  */
-export function runElevation(t: RunType, install: ConduitInstall, floorY: number, slabUnderside: number, size: RunSize, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): number {
+export function runElevation(
+  t: RunType,
+  install: ConduitInstall,
+  floorY: number,
+  slabUnderside: number,
+  size: RunSize,
+  settings: InstallSettings = DEFAULT_INSTALL_SETTINGS,
+  /** Face inferior da laje de piso, quando há pavimento abaixo (eletrodutos de piso vão embutidos nela). */
+  floorSlab?: number | null,
+): number {
   const r = halfSection(t, size);
   if (install.mode === "livre") return floorY + (install.height ?? 2.8);
-  if (familyOf(t) === "eletrica") return conduitElevation(install, floorY, slabUnderside, r * 2, settings);
+  if (familyOf(t) === "eletrica") return conduitElevation(install, floorY, slabUnderside, r * 2, settings, floorSlab);
   const n = settings.redes;
   switch (install.mode) {
     case "laje-aparente":
@@ -170,8 +179,12 @@ export function withCeilingClearance(t: RunType, s: InstallSettings, mm: number)
 
 /** Medidas de cada forma de instalação (mm), definidas por empreendimento. */
 export interface InstallSettings {
-  /** Embutido no piso (terra): face superior do tubo abaixo do piso acabado. */
-  piso: { profundidade: number };
+  /**
+   * Embutido no piso (terra, pavimento sem nível abaixo): face superior do tubo abaixo do piso
+   * acabado, dentro do limite da edificação e fora dela (rede externa). Nos pavimentos com nível
+   * abaixo, o eletroduto de piso vai embutido na laje de piso (medida da laje).
+   */
+  piso: { profundidade: number; externa: number };
   /** Canaleta de piso (eixo abaixo do piso) ou perimetral na parede (altura do eixo e afastamento da face). */
   canaleta: { local: "piso" | "parede"; profundidade: number; altura: number; afastamento: number };
   /** Embutido na alvenaria: altura do eixo dos trechos horizontais e profundidade do eixo a partir da face. */
@@ -189,7 +202,7 @@ export interface InstallSettings {
 }
 
 export const DEFAULT_INSTALL_SETTINGS: InstallSettings = {
-  piso: { profundidade: 600 },
+  piso: { profundidade: 200, externa: 600 },
   canaleta: { local: "piso", profundidade: 40, altura: 300, afastamento: 25 },
   alvenaria: { altura: 300, profundidade: 30 },
   alvenariaAparente: { altura: 300, afastamento: 5 },
@@ -200,10 +213,22 @@ export const DEFAULT_INSTALL_SETTINGS: InstallSettings = {
 };
 
 /** Completa as medidas de um arquivo (campos que faltarem ficam com o padrão). */
-export function withInstallDefaults(s: Partial<InstallSettings> | null | undefined): InstallSettings {
+export function withInstallDefaults(s: { [K in keyof InstallSettings]?: Partial<InstallSettings[K]> } | null | undefined): InstallSettings {
   const d = DEFAULT_INSTALL_SETTINGS;
   const m = <K extends keyof InstallSettings>(k: K): InstallSettings[K] => ({ ...d[k], ...(s?.[k] ?? {}) });
+  // Arquivos antigos: uma só profundidade de piso (600 mm, a de fora da edificação).
+  if (s?.piso && s.piso.externa == null && s.piso.profundidade != null) {
+    const old = s.piso.profundidade;
+    s = { ...s, piso: old === 600 ? { profundidade: d.piso.profundidade, externa: 600 } : { profundidade: old, externa: d.piso.externa } };
+  }
   return { piso: m("piso"), canaleta: m("canaleta"), alvenaria: m("alvenaria"), alvenariaAparente: m("alvenariaAparente"), entreforro: m("entreforro"), lajeAparente: m("lajeAparente"), laje: m("laje"), redes: m("redes") };
+}
+
+/** Nível (Y) do pavimento logo abaixo do piso floorY (null no mais baixo: térreo ou subsolo sobre o terreno). */
+export function levelBelow(levels: StoreyLevel[], floorY: number): number | null {
+  // Pares "osso"/"acabado" a poucos centímetros são o mesmo andar.
+  const below = levels.filter((l) => l.level < floorY - 1.8).map((l) => l.level);
+  return below.length ? Math.max(...below) : null;
 }
 
 /** Afastamento do eixo em relação ao piso ou à face da laje, quando embutido (m) — padrão. */
@@ -213,12 +238,14 @@ export const EMBED_DEPTH = 0.05;
  * Cota (Y) do eixo do eletroduto horizontal conforme a instalação e as medidas do empreendimento.
  * slabUnderside: face inferior da laje acima; floorY: piso acabado.
  */
-export function conduitElevation(install: ConduitInstall, floorY: number, slabUnderside: number, sizeMm: number, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): number {
+export function conduitElevation(install: ConduitInstall, floorY: number, slabUnderside: number, sizeMm: number, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS, floorSlab?: number | null): number {
   const s = settings;
   const r = sizeMm / 2;
   switch (install.mode) {
     case "piso":
-      return floorY - (s.piso.profundidade + r) / 1000;
+      // Pavimento com nível abaixo: embutido na laje de piso (face inferior acima da face inferior da laje).
+      if (floorSlab != null) return floorSlab + (s.laje.profundidade + r) / 1000;
+      return floorY - ((install.external ? s.piso.externa : s.piso.profundidade) + r) / 1000;
     case "canaleta":
       return s.canaleta.local === "parede" ? floorY + s.canaleta.altura / 1000 : floorY - s.canaleta.profundidade / 1000;
     case "alvenaria":
@@ -252,7 +279,7 @@ export function wallOffset(install: ConduitInstall, sizeMm: number, settings: In
 export function installSummary(mode: InstallMode, s: InstallSettings = DEFAULT_INSTALL_SETTINGS): string {
   switch (mode) {
     case "piso":
-      return `face superior ${s.piso.profundidade} mm abaixo do piso acabado`;
+      return `térreo: face superior ${s.piso.profundidade} mm abaixo do piso acabado na edificação e ${s.piso.externa} mm fora dela; com pavimento abaixo, embutido na laje de piso`;
     case "canaleta":
       return s.canaleta.local === "parede" ? `canaleta na parede, eixo a ${s.canaleta.altura} mm do piso` : `canaleta de piso, eixo ${s.canaleta.profundidade} mm abaixo do piso`;
     case "alvenaria":
@@ -741,7 +768,8 @@ export function boxProperties(b: PullBox, runs: Run[]): PropertyGroup[] {
 export function runFloorProbeY(run: Run): number {
   const minY = Math.min(...run.vertices.map((v) => v[1]));
   const zone = INSTALL_ZONE[run.install?.mode ?? "laje"];
-  return zone === "piso" ? minY + 0.06 : zone === "parede" ? minY - 0.1 : minY - 0.3;
+  // Piso: até 60 cm abaixo do piso acabado (terra) ou na laje de piso; ainda é do pavimento.
+  return zone === "piso" ? minY + 1.0 : zone === "parede" ? minY - 0.1 : minY - 0.3;
 }
 
 /**
@@ -752,7 +780,7 @@ export function runFloorProbeY(run: Run): number {
 export function applyInstall(
   run: Run,
   install: ConduitInstall,
-  ctx: { floorY: number; slabUnderside: number; settings?: InstallSettings; points: PlacedPoint[] },
+  ctx: { floorY: number; slabUnderside: number; settings?: InstallSettings; points: PlacedPoint[]; floorSlab?: number | null },
 ): Partial<Run> {
   let t = RUN_TYPE_BY_ID[run.typeId];
   let size = run.size;
@@ -765,7 +793,7 @@ export function applyInstall(
   const atPoint = (p: Vec3) => ctx.points.some((q) => distance(q.position, p) < 0.25);
   // Parede: acompanha as conexões (a ponta num ponto locado, pelo centro da caixa); demais: a cota da instalação.
   const wallEnd = isWallMode(install.mode) ? [run.vertices[0], run.vertices[run.vertices.length - 1]].find(atPoint) : undefined;
-  const y = wallEnd ? wallEnd[1] : runElevation(t, install, ctx.floorY, ctx.slabUnderside, size, ctx.settings);
+  const y = wallEnd ? wallEnd[1] : runElevation(t, install, ctx.floorY, ctx.slabUnderside, size, ctx.settings, ctx.floorSlab);
   const v = run.vertices;
   const vertices: Vec3[] = [];
   v.forEach((p, i) => {

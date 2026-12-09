@@ -29,7 +29,7 @@ import {
   type RunType,
 } from "../../../core/runs";
 import type { ElementInfo, Vec3 } from "../../../core/types";
-import {
+import { levelBelow,
   BOX_REASON_LABEL,
   boxElementId,
   boxSizeLabel,
@@ -59,7 +59,7 @@ import {
   type InstallMode,
   type InstallSettings,
 } from "../../../core/conduits";
-import { makeSlabProbe } from "../locacao/ceiling";
+import { makeInsideProbe, makeSlabProbe } from "../locacao/ceiling";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import { useProjectFiles } from "../locacao/useProjectFiles";
 import type { PointsStore } from "../locacao/usePointsStore";
@@ -114,8 +114,24 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
   const conduit = isConduitType(type);
   const slabAt = useMemo(() => makeSlabProbe(viewer, elementById, model.storeyLevels), [viewer, elementById, model.storeyLevels]);
+  const insideAt = useMemo(() => makeInsideProbe(viewer, model.elements, elementById), [viewer, model.elements, elementById]);
+  /** Face inferior da laje de piso em (x, z), se há pavimento abaixo (eletroduto de piso embutido nela). */
+  const floorSlabAt = useCallback(
+    (x: number, z: number, floorY: number): number | null => {
+      const below = levelBelow(model.storeyLevels, floorY);
+      return below == null ? null : slabAt(x, z, below);
+    },
+    [model.storeyLevels, slabAt],
+  );
   /** Níveis do pavimento ativo (esquema) e a altura que a forma de instalação dá aos eletrodutos. */
   const scheme = useMemo(() => (storey ? storeyScheme(model.elements, model.storeyLevels, storey) : null), [model, storey]);
+  /** Face inferior da laje de piso do pavimento (a laje de teto do pavimento de baixo), se houver. */
+  const schemeFloorSlab = useMemo(() => {
+    if (!scheme) return null;
+    const below = levelBelow(model.storeyLevels, scheme.floor);
+    const name = below == null ? null : model.storeyLevels.find((l) => l.level === below)?.name;
+    return name ? storeyScheme(model.elements, model.storeyLevels, name).slab : null;
+  }, [model, scheme]);
   const [mode, setMode] = useState<Mode>("desenhar");
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<Vec3[]>([]);
@@ -204,9 +220,16 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const L = live.current;
       if (L.install.mode === "livre") return floorY + L.workElevation;
       if (isWallMode(L.install.mode)) return L.draft.length ? L.draft[L.draft.length - 1][1] : null;
+      // Eletroduto de piso: na laje de piso (há pavimento abaixo) ou na terra, 20 cm dentro da
+      // edificação e 60 cm fora dela (sem laje de piso embaixo).
+      if (L.install.mode === "piso" && isConduitType(L.type)) {
+        const fs = floorSlabAt(x, z, floorY);
+        const install = fs == null && !L.install.external && !insideAt(x, z, floorY) ? { ...L.install, external: true } : L.install;
+        return runElevation(L.type, install, floorY, slabAt(x, z, floorY), L.size, L.settings, fs);
+      }
       return runElevation(L.type, L.install, floorY, slabAt(x, z, floorY), L.size, L.settings);
     },
-    [slabAt],
+    [slabAt, floorSlabAt, insideAt],
   );
   /** Instalação de parede (alvenaria, canaleta perimetral): ponto na face da parede deslocado pela medida do empreendimento. */
   const onWall = useCallback((hit: SurfaceHit | null): Vec3 | null => {
@@ -221,7 +244,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const settings: InstallSettings = store.installSettings;
   /** Altura em que a próxima rede será desenhada (m acima do piso); null na parede (acompanha as conexões). */
   const newHeight =
-    install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings) - scheme.floor;
+    install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
   const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid });
   live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid };
@@ -340,6 +363,15 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const L = live.current;
       const v = simplify(vertices);
       if (v.length < 2) return;
+      // Rede de piso no térreo que passa fora da edificação: externa (caixas em alvenaria).
+      const outside =
+        L.install.mode === "piso" &&
+        isConduitType(L.type) &&
+        !L.install.external &&
+        v.some((p) => {
+          const f = floorAt(p[1] + 1.0);
+          return levelBelow(model.storeyLevels, f) == null && !insideAt(p[0], p[2], f);
+        });
       const run: Run = {
         id: newRunId(),
         guid: newGuid(),
@@ -350,12 +382,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         slope: L.slope,
         vertices: L.slope ? applySlope(v, L.slope) : v,
         params: L.type.circuit && L.circuit.trim() ? { Circuito: L.circuit.trim() } : {},
-        install: mode ? { ...L.install, mode } : { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}) },
+        install: mode ? { ...L.install, mode } : { ...L.install, ...(L.install.mode === "livre" ? { height: L.workElevation } : {}), ...(outside ? { external: true } : {}) },
       };
       store.addRuns([run]);
       setDraft([]);
     },
-    [store],
+    [store, floorAt, insideAt, model.storeyLevels],
   );
 
   /** Caminhos do traçado automático para os pontos selecionados. */
@@ -598,7 +630,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const inst = { ...(r.install ?? defaultInstallFor(RUN_TYPE_BY_ID[r.typeId])), ...patch };
         const floorY = floorAt(runFloorProbeY(r));
         const mid = r.vertices[Math.floor(r.vertices.length / 2)];
-        return [r.id, applyInstall(r, inst, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings, points: store.points })];
+        return [r.id, applyInstall(r, inst, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings, points: store.points, floorSlab: floorSlabAt(mid[0], mid[2], floorY) })];
       }),
     );
     store.updateRuns([...changes.keys()], (r) => changes.get(r.id)!);
@@ -1074,8 +1106,8 @@ function InstallChooser({ type, install, onChange, settings, onConfigure }: { ty
       {install.mode === "piso" && (
         <div className="options">
           <label>
-            <input type="checkbox" checked={!!install.external} onChange={(e) => onChange({ ...install, external: e.target.checked })} /> Rede externa (caixas em
-            alvenaria)
+            <input type="checkbox" checked={!!install.external} onChange={(e) => onChange({ ...install, external: e.target.checked })} /> Rede externa (fora da
+            edificação; caixas em alvenaria). Detectada sozinha onde não há laje de piso.
           </label>
           {!install.external && (
             <label title='Caixa de piso interno: só 4×4" com eletroduto até 1"'>

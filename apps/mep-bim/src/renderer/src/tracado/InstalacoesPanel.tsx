@@ -45,8 +45,13 @@ export function InstalacoesPanel({ settings: s, onChange, counts, onApply }: Pro
       </p>
 
       <h4 className="inst-zone">Piso</h4>
-      <Card mode="piso" counts={counts} note="Na terra (sob o piso): a face superior do tubo fica abaixo do piso acabado (padrão 600 mm).">
-        <Mm label="Face superior abaixo do piso acabado" value={s.piso.profundidade} onChange={(v) => set("piso", { profundidade: v })} />
+      <Card
+        mode="piso"
+        counts={counts}
+        note="Térreo (sem pavimento abaixo): na terra, com a face superior do tubo abaixo do piso acabado — 200 mm dentro da edificação e 600 mm fora dela (rede externa). Pavimentos com nível abaixo: embutido na laje de piso (medida da laje)."
+      >
+        <Mm label="Dentro da edificação: face superior abaixo do piso" value={s.piso.profundidade} onChange={(v) => set("piso", { profundidade: v })} />
+        <Mm label="Fora da edificação: face superior abaixo do piso" value={s.piso.externa} onChange={(v) => set("piso", { externa: v })} />
       </Card>
       <Card mode="canaleta" counts={counts} note="Canaleta de piso (embutida) ou perimetral, fixada na parede (rodapé).">
         <label>
