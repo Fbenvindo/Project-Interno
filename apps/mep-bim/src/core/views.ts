@@ -46,6 +46,10 @@ export interface ViewDef {
   scale: number;
   /** Altura do plano de corte da planta (m acima do piso). */
   cutHeight?: number;
+  /** Ampliações e plantas avulsas: profundidade da vista abaixo do plano de corte (m; padrão: corte + 1 m, até 1 m abaixo do piso). */
+  viewDepth?: number;
+  /** Ampliações e plantas avulsas: limite superior da vista acima do piso (m; padrão: até o pavimento de cima). */
+  viewTop?: number;
   /** Ampliação: retângulo da planta (coordenadas do projeto). */
   region?: { min: P2; max: P2 };
   cut?: CutDef;

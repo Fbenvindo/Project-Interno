@@ -223,7 +223,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
   const mepFull = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -256,7 +256,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);

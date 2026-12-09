@@ -102,7 +102,7 @@ export function ceilingBase(elements: ElementInfo[], levels: StoreyLevel[], stor
 /** Faixa de visualização de uma planta de pavimento (null para as demais vistas). */
 export function planRangeOf(view: ViewDef, elements: ElementInfo[], levels: StoreyLevel[]): PlanRange | undefined {
   const p = parseFloorPlanId(view.id);
-  if (!p) return undefined;
+  if (!p) return detailRangeOf(view, elements, levels);
   const subs = floorSubLevels(elements, levels, p.storey);
   const floor = subs[Math.min(p.sub, subs.length - 1)];
   const r = rangeOf(view, p.type);
@@ -112,6 +112,24 @@ export function planRangeOf(view: ViewDef, elements: ElementInfo[], levels: Stor
     return { type: "geral", base: floor, below: r.below, above: Math.max(GENERAL_CUT, top - floor) + r.above, cut: floor + GENERAL_CUT };
   }
   return { type: p.type, base: p.type === "teto" ? ceilingBase(elements, levels, p.storey, floor) : floor, below: r.below, above: r.above };
+}
+
+/** Profundidade padrão abaixo do piso (m) das ampliações, como na planta de piso. */
+export const DETAIL_BELOW_FLOOR = 1.0;
+export const detailDepthOf = (v: Pick<ViewDef, "cutHeight" | "viewDepth">) => v.viewDepth ?? (v.cutHeight ?? 1.2) + DETAIL_BELOW_FLOOR;
+
+/**
+ * Ampliações e plantas avulsas: corte na altura da vista, vista para baixo até a profundidade
+ * (a partir do corte) e instalações até o limite superior (padrão: o pavimento de cima).
+ */
+function detailRangeOf(view: ViewDef, elements: ElementInfo[], levels: StoreyLevel[]): PlanRange | undefined {
+  if ((view.kind !== "ampliacao" && view.kind !== "planta") || !view.storey) return undefined;
+  const floor = floorSubLevels(elements, levels, view.storey)[0];
+  const { next } = levelOf(levels, view.storey);
+  const cut = view.cutHeight ?? 1.2;
+  const depth = Math.max(0, detailDepthOf(view));
+  const top = view.viewTop ?? Math.max(cut, next - floor - 0.05);
+  return { type: "piso", base: floor, below: depth - cut, above: Math.max(top, cut), cut: floor + cut };
 }
 
 /** Níveis de um pavimento para o esquema (Y da cena): piso, forro (se houver), face inferior da laje e piso de cima. */

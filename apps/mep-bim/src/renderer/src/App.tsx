@@ -1313,7 +1313,7 @@ export function App() {
   const activeViewDef = viewAnchor.current.v;
   /** Faixa de visualização da planta de pavimento aberta (nível base, abaixo e acima). */
   const planRange = useMemo(
-    () => (planModel && activeViewDef && floorPlan ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
+    () => (planModel && activeViewDef ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
     [planModel, activeViewDef, floorPlan?.section, floorPlan?.type],
   );
   // ---- Filtros -------------------------------------------------------------

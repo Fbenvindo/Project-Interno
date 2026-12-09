@@ -162,7 +162,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // Faixas: instalações (abaixo e acima) e demais elementos (só acima no piso, só abaixo no teto).
   const mepLo = R ? R.base - R.below : -Infinity;
   const mepHi = R ? R.base + R.above : Infinity;
-  const archLo = R ? (floorLike ? R.base : R.base - R.below) : -Infinity;
+  // Profundidade menor que a altura de corte (below < 0): a vista para antes do piso.
+  const archLo = R ? (floorLike ? Math.max(R.base, R.base - R.below) : R.base - R.below) : -Infinity;
   const archHi = R ? (floorLike ? cutY : R.base) : Infinity;
   const inStorey = R ? (y: number) => y >= mepLo - 0.02 && y <= mepHi + 0.02 : (y: number) => y >= level - 0.05 && y < nextLevel - 0.05;
   /** Faixa vertical [lo, hi] dentro da faixa de instalações. */

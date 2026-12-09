@@ -126,7 +126,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
       beams: beamOptions(view),
-      range: view.kind === "planta" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
+      range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
       mepStyle: view.mepStyle,
     });
