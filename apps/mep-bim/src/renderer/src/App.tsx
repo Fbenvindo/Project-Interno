@@ -43,6 +43,7 @@ import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, is
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
+import { setDimProjector } from "../../core/draft";
 import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
@@ -598,6 +599,14 @@ export function App() {
     viewerRef.current?.setSelection([...new Set([...selection, ...extra])]);
   }, [selection, runElementList]);
   useEffect(() => viewerRef.current?.setColorMode(colorMode), [colorMode]);
+  // Cotas presas a pontos: a projeção cena → planta do modelo aberto.
+  useEffect(() => {
+    const cs = model?.coordinates;
+    setDimProjector(cs ? (v) => {
+      const p = cs.worldToIfc(v);
+      return [p[0], p[1]];
+    } : null);
+  }, [model]);
   // O 3D fica por baixo das outras vistas: só desenha quando está à vista (economiza GPU a cada clique).
   useEffect(() => viewerRef.current?.setPaused(view !== "3d"), [view]);
 
@@ -1304,7 +1313,7 @@ export function App() {
   const activeViewDef = viewAnchor.current.v;
   /** Faixa de visualização da planta de pavimento aberta (nível base, abaixo e acima). */
   const planRange = useMemo(
-    () => (planModel && activeViewDef && floorPlan ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
+    () => (planModel && activeViewDef ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
     [planModel, activeViewDef, floorPlan?.section, floorPlan?.type],
   );
   // ---- Filtros -------------------------------------------------------------

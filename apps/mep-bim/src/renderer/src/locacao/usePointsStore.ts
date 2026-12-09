@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { dimProjector, syncDims } from "../../../core/draft";
 import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
 import type { Run } from "../../../core/runs";
 import type { Circuit } from "../../../core/circuits";
@@ -92,7 +93,13 @@ export function usePointsStore() {
 
   const commit = useCallback((fn: (cur: ProjectState) => ProjectState, key: string | null = null) => {
     setH((s) => {
-      const next = fn(s.present);
+      let next = fn(s.present);
+      // Cotas presas a pontos acompanham o ponto na mesma alteração (um só desfazer).
+      const proj = dimProjector();
+      if (proj && next.points !== s.present.points) {
+        const drafts = syncDims(next.drafts, s.present.points, next.points, proj);
+        if (drafts !== next.drafts) next = { ...next, drafts };
+      }
       if ((Object.keys(next) as (keyof ProjectState)[]).every((k) => next[k] === s.present[k])) return s;
       if (key && key === s.lastKey) return { ...s, present: next, future: [] };
       return { ...s, past: [...s.past.slice(-LIMIT + 1), s.present], present: next, future: [], lastKey: key };

@@ -71,4 +71,9 @@ export interface ElementInfo {
   planSymbolOnly?: boolean;
   /** Portas: tipo de abertura do IFC (ex.: SINGLE_SWING_LEFT, DOUBLE_DOOR_SINGLE_SWING). */
   operation?: string | null;
+  /**
+   * Paredes com camadas (IfcMaterialLayerSetUsage): distâncias (m, ao longo de `frame.y`, a partir
+   * de `frame.o`) das divisas entre camadas (reboco, bloco, acabamento), e o nome de cada camada.
+   */
+  wallLayers?: { divisions: number[]; names: string[] };
 }

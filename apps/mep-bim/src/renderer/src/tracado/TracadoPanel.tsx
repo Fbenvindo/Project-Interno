@@ -11,7 +11,7 @@ import {
   autoRoute,
   closestOnSegment,
   distance,
-  manhattanPath,
+  perpendicularPath,
   newRunId,
   nextRunTag,
   orthoSnap,
@@ -53,6 +53,9 @@ import { levelBelow,
   typeAllowed,
   sameWallLink,
   pointAnchor,
+  wallNormalOf,
+  isJunctionBox,
+  fitToBoxes,
   routePoints,
   wallOffset,
   type ConduitInstall,
@@ -266,6 +269,31 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     if (install.mode !== "livre") setInstall({ ...install, mode: "livre", height: h });
   };
 
+  /** Normal da parede do ponto locado cuja ligação está em `p` (null se não é ponto de parede). */
+  const wallNormalAt = useCallback(
+    (p: Vec3): Vec3 | null => {
+      const pt = store.points.find((q) => distance(pointAnchor(q), p) < 1e-4);
+      return pt ? wallNormalOf(pt) : null;
+    },
+    [store.points],
+  );
+  /**
+   * Saída de um ponto de parede: enquanto o traçado ainda não andou na horizontal, o próximo
+   * trecho vai perpendicular à parede (nunca ao longo dela). Null se não se aplica.
+   */
+  const exitNormal = useCallback(
+    (draft: Vec3[]): Vec3 | null => {
+      if (!draft.length || isWallMode(live.current.install.mode)) return null;
+      const s0 = draft[0];
+      if (draft.some((v) => Math.hypot(v[0] - s0[0], v[2] - s0[2]) > 1e-6)) return null;
+      return wallNormalAt(s0);
+    },
+    [wallNormalAt],
+  );
+
+  /** Caixa locada (de passagem, octogonal) cuja ligação está em `p`. */
+  const boxPointAt = useCallback((p: Vec3) => store.points.find((q) => isJunctionBox(q) && distance(pointAnchor(q), p) < 1e-4), [store.points]);
+
   /** Próximo vértice a partir do cursor, com as restrições de desenho. */
   const nextCandidate = useCallback(
     (hit: SurfaceHit | null, ctx: PointerContext): Candidate | null => {
@@ -295,6 +323,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       let p = intersectRayPlane(ctx.ray.origin, ctx.ray.direction, last, [0, 1, 0]);
       if (!p && hit) p = [hit.point[0], last[1], hit.point[2]];
       if (!p) return null;
+      const nx = exitNormal(L.draft);
+      if (nx) {
+        // Saindo da parede: só na perpendicular a ela.
+        const k = roundStep((p[0] - last[0]) * nx[0] + (p[2] - last[2]) * nx[2]);
+        return { point: [last[0] + nx[0] * k, last[1], last[2] + nx[2] * k], snap: "plano", label: "perpendicular à parede" };
+      }
       if (isConduitType(L.type)) {
         // Rígido: curvas de 45° e 90°; flexível: curvatura livre.
         if (!L.type.flexible) p = angleSnap(last, p, L.ortho ? 90 : 45);
@@ -305,7 +339,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         label: "plano de trabalho",
       };
     },
-    [objectCandidate, conduitY, floorAt, onWall],
+    [objectCandidate, conduitY, floorAt, onWall, exitNormal],
   );
 
   /**
@@ -315,19 +349,27 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const startAt = useCallback(
     (c: Candidate): Vec3[] => {
       if (c.snap !== "ponto") return [c.point];
+      // Caixa locada (ex.: no forro): sai pela lateral, na altura da caixa.
+      if (boxPointAt(c.point)) return [c.point];
       const y = conduitY(c.point[0], c.point[2], floorAt(c.point[1]));
       if (y == null || Math.abs(y - c.point[1]) < 0.01) return [c.point];
       return [c.point, [c.point[0], y, c.point[2]]];
     },
-    [conduitY, floorAt],
+    [conduitY, floorAt, boxPointAt],
   );
 
   /** Chegada a um ponto ou trecho: horizontal até a vertical do destino e desce/sobe até ele. */
-  const arriveAt = useCallback((last: Vec3, target: Vec3): Vec3[] => {
-    const L = live.current;
-    if (isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
-    return manhattanPath(last, target, last[1]);
-  }, []);
+  const arriveAt = useCallback(
+    (last: Vec3, target: Vec3): Vec3[] => {
+      const L = live.current;
+      // Pontos de parede: sai e chega perpendicular à parede.
+      const nFrom = exitNormal(L.draft);
+      const nTo = isWallMode(L.install.mode) ? null : wallNormalAt(target);
+      if (!nFrom && !nTo && isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
+      return perpendicularPath(last, target, last[1], nFrom, nTo);
+    },
+    [exitNormal, wallNormalAt],
+  );
 
   /** Arco do último vértice ao candidato, passando por `mid`; num ponto/trecho, desce/sobe até ele no fim. */
   const arcPath = useCallback((last: Vec3, mid: Vec3, c: Candidate): Vec3[] => {
@@ -361,7 +403,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const finishRun = useCallback(
     (vertices: Vec3[], mode?: InstallMode) => {
       const L = live.current;
-      const v = simplify(vertices);
+      // Ponta em caixa locada: corre na altura dela e entra pela lateral.
+      const v = simplify(mode ? vertices : fitToBoxes(vertices, store.points));
       if (v.length < 2) return;
       // Rede de piso no térreo que passa fora da edificação: externa (caixas em alvenaria).
       const outside =
@@ -397,9 +440,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const floorY = floorAt(L.destination.point[1]);
     const elevation = conduitY(L.destination.point[0], L.destination.point[2], floorY) ?? floorY + L.workElevation;
     // Eletrodutos: pontos vizinhos na mesma parede e altura ligados pela lateral das caixas.
-    if (isConduitType(L.type)) return routePoints(selectedPoints, L.destination.point, elevation, routeMode);
+    if (isConduitType(L.type))
+      return routePoints(selectedPoints, L.destination.point, elevation, routeMode, L.destination.snap === "ponto" ? wallNormalAt(L.destination.point) : null).map((r) =>
+        r.mode ? r : { ...r, vertices: fitToBoxes(r.vertices, store.points) },
+      );
     return autoRoute(selectedPoints.map(pointAnchor), L.destination.point, elevation, routeMode).map((vertices) => ({ vertices }));
-  }, [selectedPoints, floorAt, routeMode, conduitY]);
+  }, [selectedPoints, floorAt, routeMode, conduitY, wallNormalAt, store.points]);
   const autoPaths = useCallback(() => autoRoutes().map((r) => r.vertices), [autoRoutes]);
 
   const generateAuto = () => {
@@ -468,6 +514,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         }
         if (!last) {
           const start = startAt(c);
+          if (boxPointAt(c.point)) {
+            setStatus(`Início em ${c.label} · na altura da caixa (${formatNumber(c.point[1] - floorAt(c.point[1]), 2)} m), entrando pela lateral · clique para começar`);
+            return segPreview(start);
+          }
           setStatus(`Início em ${c.label}${start.length > 1 ? ` · ${start[1][1] > c.point[1] ? "sobe" : "desce"} até a cota ${INSTALL_LABEL[L.install.mode]}` : ""} · clique para começar`);
           return segPreview(start);
         }
@@ -494,7 +544,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         setStatus(
           `${c.snap === "ponto" || c.snap === "trecho" ? `Ligar a ${c.label} e finalizar` : c.label} · trecho ${formatNumber(legLength, 2)} m · total ${formatNumber(totalLength, 2)} m · Shift = vertical · Enter/duplo clique finaliza`,
         );
-        return segPreview([...L.draft, ...tail.slice(1)]);
+        const shown = c.snap === "ponto" ? fitToBoxes([...L.draft, ...tail.slice(1)], store.points) : [...L.draft, ...tail.slice(1)];
+        if (c.snap === "ponto" && boxPointAt(c.point) && Math.abs(c.point[1] - last[1]) > 0.005)
+          setStatus(`Ligar a ${c.label} pela lateral, na altura da caixa (${formatNumber(c.point[1] - floorAt(c.point[1]), 2)} m) · trecho ${formatNumber(legLength, 2)} m · clique para finalizar`);
+        return segPreview(shown);
       },
       click(hit, ctx) {
         const L = live.current;
@@ -543,7 +596,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());

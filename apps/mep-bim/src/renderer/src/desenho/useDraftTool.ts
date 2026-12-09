@@ -19,8 +19,10 @@ import {
   newDraftId,
   rectFrom,
   squareFrom,
+  type DimRef,
   type DraftEntity,
 } from "../../../core/draft";
+import { sameFloor } from "../../../core/floors";
 import {
   deleteItems,
   insertCopies,
@@ -45,7 +47,8 @@ import { labelPoint, measureText, type Measure, type Measure3 } from "../../../c
 import { applyOffset } from "../../../core/runEdit";
 import { runIdOfElement, segmentIndexOf } from "../../../core/runs";
 import { isoSystemsIn } from "../../../core/plan/isometric";
-import type { StoreyLevel } from "../../../core/points";
+import { alignDelta, arrayOffsets, offsetEntity } from "../../../core/modifyOps";
+import type { PlacedPoint, StoreyLevel } from "../../../core/points";
 
 export type DraftCmd =
   | "linha"
@@ -78,7 +81,10 @@ export type DraftCmd =
   | "medir-distancia"
   | "medir-area"
   | "medir-angulo"
-  | "desvio";
+  | "desvio"
+  | "alinhar"
+  | "offset"
+  | "matriz";
 
 export const CMD_LABEL: Record<DraftCmd, string> = {
   linha: "Linha",
@@ -112,13 +118,16 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   "medir-angulo": "Medir ângulo",
   desvio: "Desvio",
   "vista-3d": "Vista 3D no local",
+  alinhar: "Alinhar",
+  offset: "Offset",
+  matriz: "Matriz",
 };
 
 /** Comandos que começam por uma seleção. */
-export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao"]);
+export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao", "matriz"]);
 export const isCropCmd = (c: DraftCmd) => c === "recorte-retangulo" || c === "recorte-poligonal";
 export const isMeasureCmd = (c: DraftCmd) => c === "medir-distancia" || c === "medir-area" || c === "medir-angulo";
-export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && !isCropCmd(c) && c !== "isometrico" && c !== "desvio" && !isMeasureCmd(c);
+export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && !isCropCmd(c) && c !== "isometrico" && c !== "desvio" && c !== "alinhar" && c !== "offset" && !isMeasureCmd(c);
 
 /** Fases de um comando com seleção. */
 export type Phase = "selecionar" | "confirmar" | "remover" | "executar";
@@ -180,6 +189,13 @@ export interface DraftOptions {
   desvioAltura: number;
   desvioSobe: boolean;
   desvioAngulo: 90 | 45;
+  /** Offset: distância (m). */
+  offsetDist: number;
+  /** Matriz: quantidades e espaçamentos (m) em X e Y. */
+  arrNx: number;
+  arrNy: number;
+  arrDx: number;
+  arrDy: number;
 }
 
 const PREVIEW = "#0ea5e9";
@@ -194,14 +210,19 @@ export const getClipboard = () => clipboard;
 export function useDraftTool(a: Args) {
   const { cmd, n, store, storey, level, cs } = a;
   const [pts, setPts] = useState<P2[]>([]);
+  /** Pontas da cota em criação presas a pontos locados (índice = clique). */
+  const dimRefs = useRef<(DimRef | null)[]>([]);
   const [phase, setPhase] = useState<Phase>("selecionar");
   const [message, setMessage] = useState<string | null>(null);
-  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90 });
+  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1 });
   const [clipVersion, setClipVersion] = useState(0);
   /** Vista aguardando a escolha da seção (Trabalho ou Documentação). */
   const [pending, setPending] = useState<ViewDef | null>(null);
   /** Desvio: primeiro ponto (trecho, segmento e posição ao longo dele). */
   const [desvioStart, setDesvioStart] = useState<{ runId: number; index: number; t: number } | null>(null);
+  /** Alinhar: face de referência escolhida. Offset: desenho de origem. */
+  const [alignRef, setAlignRef] = useState<[P2, P2] | null>(null);
+  const [offsetSrc, setOffsetSrc] = useState<number | null>(null);
   /** Comando Texto: posição onde o texto está sendo digitado. */
   const [textAt, setTextAt] = useState<P2 | null>(null);
   /** Medições feitas (ficam na tela enquanto o comando de medir está ativo). */
@@ -232,6 +253,8 @@ export function useDraftTool(a: Args) {
     setTextAt(null);
     setPending3d([]);
     setDesvioStart(null);
+    setAlignRef(null);
+    setOffsetSrc(null);
     if (!isMeasureCmd(cmd)) (setMeasures([]), setMeasures3d([]));
     if (NEEDS_SELECTION.has(cmd)) argsRef.current.setSelection(editable(argsRef.current.selection));
     // Com algo já selecionado, o comando segue direto (sem pedir a seleção de novo).
@@ -447,6 +470,24 @@ export function useDraftTool(a: Args) {
     }
   };
 
+  /** Matriz: cria as cópias com as quantidades e espaçamentos do painel. */
+  const runArray = () => {
+    const st = state();
+    const offs = arrayOffsets(opts.arrNx, opts.arrNy, opts.arrDx, opts.arrDy);
+    if (!offs.length) return setMessage("Matriz: informe mais de 1 elemento em X ou em Y (painel à direita).");
+    const src = toClipboard(st, picked, [0, 0], storey, level);
+    let cur = st;
+    const ids: number[] = [];
+    for (const d of offs) {
+      const r = insertCopies(cur, src, { d, storey, dy: 0, view: a.draftView }, planDelta);
+      cur = r.state;
+      ids.push(...r.ids);
+    }
+    commitEdit(cur);
+    a.setSelection([]);
+    return done(`Matriz ${Math.max(1, Math.floor(opts.arrNx))} × ${Math.max(1, Math.floor(opts.arrNy))}: ${ids.length} elemento(s) criado(s).`);
+  };
+
   const executeRef = useRef(execute);
   executeRef.current = execute;
 
@@ -494,11 +535,28 @@ export function useDraftTool(a: Args) {
   };
 
   // ---- Cliques ---------------------------------------------------------------------------
-  const onCreateClick = (p: P2) => {
+  /** Cota sobre um ponto locado (caixa, tomada…): a ponta fica presa a ele. */
+  const dimRefFor = (p: P2, info?: ClickInfo): DimRef | null => {
+    const sameSt = (pt: PlacedPoint) => pt.storey === storey || sameFloor(a.storeyLevels ?? [], pt.storey, storey);
+    let pt = info?.id != null ? store.points.find((q) => q.id === info.id && sameSt(q)) : undefined;
+    if (!pt) {
+      let best = 0.3;
+      for (const q of store.points) {
+        if (!sameSt(q)) continue;
+        const d = dist(toPlan(q.position), p);
+        if (d < best) (best = d), (pt = q);
+      }
+    }
+    if (!pt) return null;
+    const c = toPlan(pt.position);
+    return { point: pt.id, off: [p[0] - c[0], p[1] - c[1]] };
+  };
+  const onCreateClick = (p: P2, info?: ClickInfo) => {
     if (cmd === "texto") return setTextAt(p);
     const last = pts[pts.length - 1];
     if (last && dist(last, p) < 1e-6) return; // duplo clique: ignora o ponto repetido
     const next = [...pts, p];
+    if ((cmd === "cota-ortogonal" || cmd === "cota-inclinada") && next.length <= 2 && !a.isSection) dimRefs.current[next.length - 1] = dimRefFor(p, info);
     if (cmd === "poligonal") {
       if (next.length >= 3 && dist(next[0], p) < 1e-3) {
         addDraft({ ...(build(next.slice(0, -1)) as DraftEntity), closed: true, id: newDraftId() } as DraftEntity);
@@ -508,7 +566,9 @@ export function useDraftTool(a: Args) {
     }
     const need = needed[cmd] ?? 2;
     if (next.length < need) return setPts(next);
-    const e = build(next);
+    let e = build(next);
+    if (e?.kind === "cota" && (dimRefs.current[0] || dimRefs.current[1])) e = { ...e, refs: [dimRefs.current[0] ?? null, dimRefs.current[1] ?? null] };
+    dimRefs.current = [];
     if (e) addDraft({ ...e, id: newDraftId() } as DraftEntity);
     // Linha encadeada: o fim vira o início da próxima.
     setPts(cmd === "linha" ? [p] : []);
@@ -564,6 +624,33 @@ export function useDraftTool(a: Args) {
         return done(`${r.ids.length} elemento(s) copiado(s).`);
       }
       return setMessage(`${r.ids.length} elemento(s) copiado(s). Clique em outro destino ou Esc para terminar.`);
+    }
+    if (cmd === "alinhar") {
+      if (!alignRef) {
+        const ref = info.edge ?? info.seg ?? null;
+        if (!ref) return setMessage("Clique sobre a face (linha) de referência: parede, caixa, linha desenhada ou rede.");
+        return setAlignRef(ref);
+      }
+      const sel = info.id != null ? splitSelection([info.id], st) : null;
+      if (!sel || !pickedCount(sel)) return setMessage("Clique na face do elemento a alinhar (caixa, ponto, rede ou desenho).");
+      const d = alignDelta(alignRef, info.seg ?? null, p);
+      if (!d) return setAlignRef(null);
+      if (Math.hypot(d[0], d[1]) < 1e-6) return setMessage("Já está alinhado. Clique em outro elemento ou Esc.");
+      commitEdit(moveItems(st, sel, d, planDelta));
+      return setMessage(`Elemento alinhado (deslocado ${(Math.hypot(d[0], d[1]) * 100).toFixed(1).replace(".", ",")} cm). Clique em outro elemento para alinhar à mesma referência, ou Esc.`);
+    }
+    if (cmd === "offset") {
+      if (offsetSrc == null) {
+        const e = info.id != null ? st.drafts.find((x) => x.id === info.id) : undefined;
+        if (!e || !["linha", "arco", "circulo", "elipse", "poligono"].includes(e.kind)) return setMessage("Clique em uma linha, arco, círculo, elipse ou poligonal desenhada.");
+        return setOffsetSrc(e.id);
+      }
+      const e = st.drafts.find((x) => x.id === offsetSrc);
+      const r = e ? offsetEntity(e, opts.offsetDist, p) : null;
+      setOffsetSrc(null);
+      if (!r) return setMessage("Não foi possível fazer o offset (distância maior que o raio?).");
+      addDraft(r);
+      return setMessage(`Offset de ${fmtLen(opts.offsetDist)} criado. Clique em outro desenho ou Esc.`);
     }
     if (pending) return;
     if (cmd === "corte-linha") {
@@ -690,7 +777,7 @@ export function useDraftTool(a: Args) {
   };
 
   const tool: PlanTool = {
-    prompt: textAt ? "Texto: digite e tecle Enter para gravar · Esc cancela" : promptFor(cmd, phase, cmd === "desvio" ? (desvioStart ? 1 : 0) : Math.max(pts.length, pending3d.length), count),
+    prompt: textAt ? "Texto: digite e tecle Enter para gravar · Esc cancela" : promptFor(cmd, phase, cmd === "desvio" ? (desvioStart ? 1 : 0) : cmd === "alinhar" ? (alignRef ? 1 : 0) : cmd === "offset" ? (offsetSrc != null ? 1 : 0) : Math.max(pts.length, pending3d.length), count),
     question,
     textInput: textAt
       ? {
@@ -710,7 +797,7 @@ export function useDraftTool(a: Args) {
         }
       : null,
     selecting: !pending && NEEDS_SELECTION.has(cmd) && phase !== "executar" && phase !== "confirmar",
-    snap: !(NEEDS_SELECTION.has(cmd) && phase !== "executar") && !(cmd === "estender"),
+    snap: !(NEEDS_SELECTION.has(cmd) && phase !== "executar") && !(cmd === "estender") && !(cmd === "offset" && offsetSrc == null),
     // Retângulo por cantos opostos: o ortogonal deixaria o segundo canto sem área.
     anchor: cmd === "retangulo" ? null : (pts[pts.length - 1] ?? null),
     preview(cursor) {
@@ -731,6 +818,36 @@ export function useDraftTool(a: Args) {
             const len = Math.hypot(e0[0] - s0[0], e0[1] - s0[1]);
             out.push({ t: "text", p: [(s0[0] + e0[0]) / 2, (s0[1] + e0[1]) / 2 + 0.15], text: `desvio ${opts.desvioSobe ? "↑" : "↓"} ${opts.desvioAltura} mm · ${len.toFixed(2).replace(".", ",")} m`, height: 0.13, anchor: "middle", color: PREVIEW, layer: "PREVIEW" });
           }
+        }
+        return out;
+      }
+      if (cmd === "alinhar" && alignRef) {
+        const [r0, r1] = alignRef;
+        const dv: P2 = [r1[0] - r0[0], r1[1] - r0[1]];
+        const l = Math.hypot(dv[0], dv[1]) || 1;
+        const ext = 20 / l;
+        out.push({ t: "line", a: [r0[0] - dv[0] * ext, r0[1] - dv[1] * ext], b: [r1[0] + dv[0] * ext, r1[1] + dv[1] * ext], weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
+        out.push({ t: "line", a: r0, b: r1, weight: 0.6, color: PREVIEW, layer: "PREVIEW" });
+        return out;
+      }
+      if (cmd === "matriz" && phase === "executar") {
+        const src = toClipboard(state(), picked, [0, 0], storey, level);
+        for (const d of arrayOffsets(opts.arrNx, opts.arrNy, opts.arrDx, opts.arrDy)) {
+          for (const e of src.drafts) out.push(...recolor(draftPrims({ ...e, ...shift(e, d) } as DraftEntity, SCALE)));
+          for (const q of src.points) {
+            const c = toPlan(q.position);
+            out.push({ t: "circle", c: [c[0] + d[0], c[1] + d[1]], r: 0.12, weight: 0.25, color: PREVIEW, layer: "PREVIEW" });
+          }
+          for (const r of src.runs) out.push({ t: "poly", pts: r.vertices.map(toPlan).map((q): P2 => [q[0] + d[0], q[1] + d[1]]), closed: false, weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        }
+        return out;
+      }
+      if (cmd === "offset") {
+        const e = offsetSrc != null ? store.drafts.find((x) => x.id === offsetSrc) : undefined;
+        if (e) {
+          out.push(...recolor(draftPrims(e, SCALE)));
+          const r = cursor ? offsetEntity(e, opts.offsetDist, cursor) : null;
+          if (r) out.push(...recolor(draftPrims(r, SCALE)).map((q) => ({ ...q, dashed: true }) as Prim));
         }
         return out;
       }
@@ -818,7 +935,7 @@ export function useDraftTool(a: Args) {
         }
         return setPts(next);
       }
-      if (isCreateCmd(cmd)) return onCreateClick(p);
+      if (isCreateCmd(cmd)) return onCreateClick(p, info);
       if (NEEDS_SELECTION.has(cmd) && (phase === "selecionar" || phase === "remover")) {
         if (info.id == null) return;
         return toggle(info.id, phase === "remover" || info.shift || info.ctrl);
@@ -857,6 +974,7 @@ export function useDraftTool(a: Args) {
         }
         return setPts([]);
       }
+      if (cmd === "matriz" && phase === "executar") return runArray();
       if (NEEDS_SELECTION.has(cmd)) {
         if (phase === "selecionar") return finishSelection();
         if (phase === "remover") return execute();
@@ -866,6 +984,8 @@ export function useDraftTool(a: Args) {
     },
     cancel() {
       if (pts.length) return setPts([]);
+      if (cmd === "alinhar" && alignRef) return setAlignRef(null);
+      if (cmd === "offset" && offsetSrc != null) return setOffsetSrc(null);
       if (NEEDS_SELECTION.has(cmd) && phase !== "selecionar") {
         setPhase("selecionar");
         return setMessage(null);
@@ -887,6 +1007,7 @@ export function useDraftTool(a: Args) {
     setOpts,
     finishSelection,
     execute,
+    runArray,
     clipboard: clipVersion >= 0 ? clipboard : null,
     angleDeg,
     measures,
@@ -914,6 +1035,8 @@ export function useDraftTool(a: Args) {
     measureToText: (m: Measure) => addDraft({ id: newDraftId(), ...base, kind: "texto", p: labelPoint(m), text: measureText(m), size: 2.5, rot: 0 } as DraftEntity),
   };
 }
+
+const fmtLen = (m: number) => (m < 1 ? `${(m * 100).toFixed(1).replace(".", ",").replace(/,0$/, "")} cm` : `${m.toFixed(2).replace(".", ",")} m`);
 
 export type DraftController = ReturnType<typeof useDraftTool>;
 
@@ -945,7 +1068,7 @@ function editState(store: PointsStore): EditState {
 
 function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): string {
   if (NEEDS_SELECTION.has(cmd) && phase !== "executar") {
-    const what = cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
+    const what = cmd === "matriz" ? "os elementos a repetir em matriz" : cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
     if (phase === "selecionar") return `${CMD_LABEL[cmd]}: selecione ${what} (clique ou janela; Shift/Ctrl+clique tira) · ${count} selecionado(s) · Enter conclui a seleção`;
     if (phase === "confirmar") return `${CMD_LABEL[cmd]}: deseja remover algum elemento da seleção?`;
     return `${CMD_LABEL[cmd]}: clique nos elementos (ou janela) a remover da seleção · ${count} restante(s) · Enter conclui`;
@@ -978,6 +1101,9 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     "medir-area": ["primeiro vértice", "próximo vértice", "próximo vértice (Enter ou duplo clique fecha a área)"],
     "medir-angulo": ["ponto na primeira direção", "vértice do ângulo", "ponto na segunda direção"],
     desvio: ["clique no início do desvio, sobre o trecho", "clique no fim do desvio (no mesmo trecho)"],
+    alinhar: ["clique na face de referência (linha, parede, face de caixa ou rede)", "clique na face do elemento a alinhar (ele se desloca até a referência)"],
+    matriz: ["confira X/Y no painel e tecle Enter (ou Criar matriz)"],
+    offset: ["clique na linha, arco, círculo ou poligonal (distância no painel)", "clique do lado onde criar a cópia"],
   };
   const s = steps[cmd] ?? [];
   return `${CMD_LABEL[cmd]}: ${s[Math.min(k, s.length - 1)] ?? ""} · Esc cancela`;

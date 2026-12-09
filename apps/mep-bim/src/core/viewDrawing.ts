@@ -126,7 +126,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
       beams: beamOptions(view),
-      range: view.kind === "planta" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
+      range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
       mepStyle: view.mepStyle,
     });
@@ -134,7 +134,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...ctx.drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
-    if (view.kind === "planta" && view.section === "documentacao") prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale)];
+    if (view.kind === "planta") prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
     return { ...d, prims, bounds, legend: filterLegend(d.legend, f) };

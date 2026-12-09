@@ -11,6 +11,7 @@ import type { Discipline } from "../../../core/types";
 import type { SheetDef } from "../../../core/viewDrawing";
 import { DEFAULT_LABELS, primaryDisciplines, SECTION_LABEL, PLAN_TYPE_LABEL, type PlanType, type ViewDef } from "../../../core/views";
 import { isFloorPlanId, parseFloorPlanId, rangeOf } from "../../../core/views";
+import { detailDepthOf } from "../../../core/plan/levels";
 
 const SCALES = [10, 20, 25, 50, 75, 100, 125, 200];
 
@@ -210,6 +211,42 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
               <th>Altura de corte (m)</th>
               <td>
                 <input type="number" step={0.05} min={0.1} value={view.cutHeight ?? 1.2} onChange={(e) => set({ cutHeight: Math.max(0.1, Number(e.target.value) || 1.2) })} />
+              </td>
+            </tr>
+          )}
+          {!floor && (view.kind === "planta" || view.kind === "ampliacao") && (
+            <tr title="Quanto a vista enxerga abaixo do plano de corte. Igual à altura de corte: até o piso; maior: instalações sob o piso; menor: para antes do piso.">
+              <th>Profundidade da vista (m)</th>
+              <td>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0}
+                  value={Math.round(detailDepthOf(view) * 100) / 100}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) set({ viewDepth: Math.max(0, v) });
+                  }}
+                />
+              </td>
+            </tr>
+          )}
+          {!floor && (view.kind === "planta" || view.kind === "ampliacao") && (
+            <tr title="Altura acima do piso até onde aparecem instalações (luminárias, tubulações no forro). Vazio: até o pavimento de cima.">
+              <th>Limite superior (m)</th>
+              <td>
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0}
+                  placeholder="pav. de cima"
+                  value={view.viewTop ?? ""}
+                  onChange={(e) => {
+                    const t = e.target.value.trim();
+                    const v = Number(t);
+                    set({ viewTop: t === "" || !Number.isFinite(v) ? undefined : Math.max(0, v) });
+                  }}
+                />
               </td>
             </tr>
           )}

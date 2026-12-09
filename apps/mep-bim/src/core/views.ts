@@ -46,6 +46,10 @@ export interface ViewDef {
   scale: number;
   /** Altura do plano de corte da planta (m acima do piso). */
   cutHeight?: number;
+  /** Ampliações e plantas avulsas: profundidade da vista abaixo do plano de corte (m; padrão: corte + 1 m, até 1 m abaixo do piso). */
+  viewDepth?: number;
+  /** Ampliações e plantas avulsas: limite superior da vista acima do piso (m; padrão: até o pavimento de cima). */
+  viewTop?: number;
   /** Ampliação: retângulo da planta (coordenadas do projeto). */
   region?: { min: P2; max: P2 };
   cut?: CutDef;
@@ -323,42 +327,43 @@ export function clipPrims(prims: Prim[], r: Rect): Prim[] {
 const MARK = "#111827";
 
 /**
- * Indicações, na planta de documentação de um pavimento, das ampliações (retângulo tracejado
- * com o nome) e dos cortes (linha traço-ponto com setas de direção e o nome) de documentação.
+ * Indicações das ampliações (retângulo tracejado com o nome) e dos cortes (linha traço-ponto com,
+ * em cada ponta, o círculo com a letra e a seta cheia para o lado visto) na planta do pavimento.
+ * Plantas de documentação mostram só as vistas de documentação; as de trabalho, todas.
  */
-export function viewMarkers(views: ViewDef[], storey: string, scale: number): Prim[] {
+export function viewMarkers(views: ViewDef[], storey: string, scale: number, opts: { all?: boolean; same?: (a: string, b: string) => boolean } = {}): Prim[] {
   const m = scale / 1000;
   const out: Prim[] = [];
   const base = { layer: "ANOT-VISTAS", color: MARK };
+  const same = opts.same ?? ((x: string, y: string) => x === y);
   for (const v of views) {
-    if (v.section !== "documentacao") continue;
+    if (!opts.all && v.section !== "documentacao") continue;
     const region = v.kind === "ampliacao" ? v.region : v.kind === "isometrico" ? v.iso?.region : undefined;
-    if (region && v.storey === storey) {
+    if (region && v.storey && same(v.storey, storey)) {
       const { min, max } = region;
       out.push({ t: "poly", pts: [min, [max[0], min[1]], max, [min[0], max[1]]], closed: true, weight: 0.25, dashed: true, ...base });
       out.push({ t: "text", p: [min[0], max[1] + 2.5 * m], text: v.name, height: 2.5 * m, anchor: "start", ...base });
     }
-    if (v.kind === "corte" && v.cut && (!v.storey || v.storey === storey)) {
+    if (v.kind === "corte" && v.cut && (!v.storey || same(v.storey, storey))) {
       const { a, b, side } = v.cut;
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const u: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
       const n: P2 = [-u[1] * side, u[0] * side];
-      const ext = 4 * m;
-      const a2: P2 = [a[0] - u[0] * ext, a[1] - u[1] * ext];
-      const b2: P2 = [b[0] + u[0] * ext, b[1] + u[1] * ext];
-      out.push({ t: "line", a: a2, b: b2, weight: 0.35, dashdot: true, ...base });
-      for (const e of [a2, b2]) {
-        const tip: P2 = [e[0] + n[0] * 6 * m, e[1] + n[1] * 6 * m];
-        out.push({ t: "line", a: e, b: tip, weight: 0.35, ...base });
-        out.push({
-          t: "poly",
-          pts: [tip, [tip[0] - n[0] * 2 * m + u[0] * 1 * m, tip[1] - n[1] * 2 * m + u[1] * 1 * m], [tip[0] - n[0] * 2 * m - u[0] * 1 * m, tip[1] - n[1] * 2 * m - u[1] * 1 * m]],
-          closed: true,
-          weight: 0.18,
-          fill: MARK,
-          ...base,
-        });
-        out.push({ t: "text", p: [e[0] - u[0] * 3 * m * (e === a2 ? 1 : -1), e[1] - u[1] * 3 * m * (e === a2 ? 1 : -1)], text: shortName(v.name), height: 3 * m, anchor: "middle", ...base });
+      const R = 4 * m;
+      const ext = 3 * m;
+      // Pontas: o círculo fica além da linha de corte; a linha vai até a borda dos círculos.
+      const ca: P2 = [a[0] - u[0] * (ext + R), a[1] - u[1] * (ext + R)];
+      const cb: P2 = [b[0] + u[0] * (ext + R), b[1] + u[1] * (ext + R)];
+      out.push({ t: "line", a: [ca[0] + u[0] * R, ca[1] + u[1] * R], b: [cb[0] - u[0] * R, cb[1] - u[1] * R], weight: 0.35, dashdot: true, ...base });
+      const label = shortName(v.name);
+      for (const c of [ca, cb]) {
+        // Seta cheia para o lado visto, saindo do círculo.
+        const tip: P2 = [c[0] + n[0] * R * 2, c[1] + n[1] * R * 2];
+        const t1: P2 = [c[0] + u[0] * R, c[1] + u[1] * R];
+        const t2: P2 = [c[0] - u[0] * R, c[1] - u[1] * R];
+        out.push({ t: "poly", pts: [t1, tip, t2], closed: true, weight: 0.18, fill: MARK, ...base });
+        out.push({ t: "circle", c, r: R, weight: 0.35, fill: "#ffffff", ...base });
+        out.push({ t: "text", p: c, text: label, height: 3 * m, anchor: "middle", ...base });
       }
     }
   }

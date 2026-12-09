@@ -11,6 +11,7 @@ import type { Discipline, ElementInfo, Vec3 } from "../types";
 import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type Prim, type SymbolPrim } from "./drawing";
 import { chainSegments, cutMesh, type P2 } from "./section";
 import { visibleTopEdges } from "./projection";
+import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
@@ -19,7 +20,9 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
-import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, shiftRunsAtBoxes, type BoxKind, type PullBox } from "../conduits";
+/** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
+const PORT_OFFSET_MM = 0.9;
 
 export interface PlanLabels {
   tags: boolean;
@@ -161,7 +164,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // Faixas: instalações (abaixo e acima) e demais elementos (só acima no piso, só abaixo no teto).
   const mepLo = R ? R.base - R.below : -Infinity;
   const mepHi = R ? R.base + R.above : Infinity;
-  const archLo = R ? (floorLike ? R.base : R.base - R.below) : -Infinity;
+  // Profundidade menor que a altura de corte (below < 0): a vista para antes do piso.
+  const archLo = R ? (floorLike ? Math.max(R.base, R.base - R.below) : R.base - R.below) : -Infinity;
   const archHi = R ? (floorLike ? cutY : R.base) : Infinity;
   const inStorey = R ? (y: number) => y >= mepLo - 0.02 && y <= mepHi + 0.02 : (y: number) => y >= level - 0.05 && y < nextLevel - 0.05;
   /** Faixa vertical [lo, hi] dentro da faixa de instalações. */
@@ -222,6 +226,17 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         color: isMep || layout ? color : projected ? "#666666" : "#222222",
         id: e.expressID,
       });
+      // Paredes com camadas (reboco, bloco, acabamento): as divisas dentro do corte, em traço fino.
+      if (poche && ch.closed && e.wallLayers && e.frame) {
+        const { o, x, y } = e.frame;
+        const span = e.bbox ? Math.hypot(e.bbox.max[0] - e.bbox.min[0], e.bbox.max[2] - e.bbox.min[2]) + 1 : 100;
+        for (const d of e.wallLayers.divisions) {
+          const c: Vec3 = [o[0] + y[0] * d, o[1] + y[1] * d, o[2] + y[2] * d];
+          const a = plan([c[0] - x[0] * span, c[1] - x[1] * span, c[2] - x[2] * span]);
+          const b = plan([c[0] + x[0] * span, c[1] + x[1] * span, c[2] + x[2] * span]);
+          prims.push(...cropPrims([{ t: "line", a, b, weight: PEN.vista, layer, color: "#222222", id: e.expressID }], ch.points));
+        }
+      }
     }
   };
   for (const e of input.elements) {
@@ -377,7 +392,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
    * Contornos onde os eletrodutos param na planta (caixas e pontos de teto/piso): o trecho que
    * chega ao centro é cortado na linha externa do símbolo, sem invadi-lo.
    */
-  const stops: { c: P2; prims: SymbolPrim[]; r: P2; f: P2; k: number }[] = [];
+  /** `tol`: distância (m) do centro em que a ponta ainda é recuada (caixas: entradas lado a lado). */
+  const stops: { c: P2; prims: SymbolPrim[]; r: P2; f: P2; k: number; tol?: number }[] = [];
 
   for (const p of input.points) {
     // Com faixa: os pontos pela altura (inclusive os do pavimento de baixo, junto à laje);
@@ -502,7 +518,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   if (input.disciplines.has("eletrica")) {
     for (const b of input.boxes ?? []) {
       if (!inStorey(R ? b.position[1] : storeyProbeY(b, b.position[1]))) continue;
-      stops.push({ c: plan(b.position), prims: BOX_SYMBOL[b.spec.kind], ...boxFrame(b), k: m });
+      stops.push({ c: plan(b.position), prims: BOX_SYMBOL[b.spec.kind], ...boxFrame(b), k: m, tol: PORT_OFFSET_MM * m * 1.2 });
     }
   }
   /** Ponta do trecho em `a` recuada até o contorno do símbolo que estiver ali (em direção a `b`). */
@@ -512,7 +528,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const u: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
     let cut = 0;
     for (const st of stops) {
-      if (Math.hypot(st.c[0] - a[0], st.c[1] - a[1]) > 0.01) continue;
+      if (Math.hypot(st.c[0] - a[0], st.c[1] - a[1]) > (st.tol ?? 0.01)) continue;
       // Direção no referencial do símbolo (r, f ortonormais).
       const ul: P2 = [u[0] * st.r[0] + u[1] * st.r[1], u[0] * st.f[0] + u[1] * st.f[1]];
       cut = Math.max(cut, outlineExit(st.prims, ul) * st.k);
@@ -520,7 +536,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     return cut > 0 ? [a[0] + u[0] * Math.min(cut, len), a[1] + u[1] * Math.min(cut, len)] : a;
   };
 
-  for (const run of input.runs) {
+  // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
+  const drawnRuns = input.disciplines.has("eletrica") && input.boxes?.length ? shiftRunsAtBoxes(input.runs, input.boxes, PORT_OFFSET_MM * m) : input.runs;
+  for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
     const color = PRINT_COLOR[t.discipline];

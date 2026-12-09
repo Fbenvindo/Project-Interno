@@ -25,7 +25,7 @@ import { segmentElementId } from "../../../core/runs";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { PointerContext, PreviewItem, Viewer } from "../viewer/Viewer";
 import { displayTransform, transformPrims, transformSnapGeometry, viewAngle } from "../../../core/plan/orient";
-import { draftDistance, isDraftId } from "../../../core/draft";
+import { draftDistance, isDraftId, type DimRef, type DraftEntity } from "../../../core/draft";
 import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../core/views";
 import { buildIsometric } from "../../../core/plan/isometric";
@@ -223,7 +223,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
   const mepFull = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -249,12 +249,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         mepStyle,
       });
     let prims = d.prims;
-    if (viewDef?.section === "documentacao" && viewDef.kind === "planta") prims = [...prims, ...viewMarkers(store.views, storey, SCALE)];
+    // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
+    if (!viewDef || viewDef.kind === "planta")
+      prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);
@@ -560,6 +562,18 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return best?.e ?? null;
   };
 
+  /** Segmento desenhado (geometria de encaixe) mais próximo do clique. */
+  const segAt = (p: P2): [P2, P2] | null => {
+    const tol = SNAP_PX * 0.5 * metersPerPx();
+    let best: { e: [P2, P2]; d: number } | null = null;
+    for (const e of snapGeom.segs) {
+      const { t } = closestOnSegment([p[0], p[1], 0], [e[0][0], e[0][1], 0], [e[1][0], e[1][1], 0]);
+      const d = Math.hypot(e[0][0] + (e[1][0] - e[0][0]) * t - p[0], e[0][1] + (e[1][1] - e[0][1]) * t - p[1]);
+      if (d <= tol && (!best || d < best.d)) best = { e, d };
+    }
+    return best?.e ?? null;
+  };
+
   const idsInBox = (a: P2, b: P2, crossing: boolean): number[] => {
     const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
     const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
@@ -601,8 +615,60 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const moveDragRef = useRef<{ a: P2 } | null>(null);
   // O ortogonal (botão ORTO, Shift inverte) já vem do encaixe; aqui só arredonda a 10 mm.
   const moveDelta = (a: P2, b: P2): P2 => [Math.round((b[0] - a[0]) * 100) / 100, Math.round((b[1] - a[1]) * 100) / 100];
+  // ---- Alças de cotas e linhas selecionadas (arrastar a ponta ou a linha de cota) ------------------
+  type GripKey = "a" | "b" | "at";
+  const gripDraft = useMemo(() => {
+    if (selection.length !== 1) return null;
+    const d = storeyDrafts.find((x) => x.id === selection[0]);
+    return d && (d.kind === "cota" || d.kind === "linha") ? d : null;
+  }, [selection, storeyDrafts]);
+  const grips = useMemo((): { key: GripKey; p: P2 }[] => {
+    if (!gripDraft) return [];
+    if (gripDraft.kind === "linha") return [{ key: "a", p: gripDraft.a }, { key: "b", p: gripDraft.b }];
+    if (gripDraft.kind === "cota") return [{ key: "a", p: gripDraft.a }, { key: "b", p: gripDraft.b }, { key: "at", p: gripDraft.at }];
+    return [];
+  }, [gripDraft]);
+  const gripRef = useRef<{ key: GripKey } | null>(null);
+  const [gripDrag, setGripDrag] = useState<{ key: GripKey; p: P2 } | null>(null);
+  const gripAt = (clientX: number, clientY: number): GripKey | null => {
+    const q = toDisplay(clientX, clientY);
+    const tol = 8 * metersPerPx();
+    for (const g of grips) {
+      const s = T.to(g.p);
+      if (Math.hypot(s[0] - q[0], s[1] - q[1]) <= tol) return g.key;
+    }
+    return null;
+  };
+  /** Cota/linha com a alça `key` levada a `p` (pontas de cota prendem-se ao ponto locado debaixo). */
+  const withGrip = (d: NonNullable<typeof gripDraft>, key: GripKey, p: P2): DraftEntity => {
+    if (d.kind === "linha") return key === "a" ? { ...d, a: p } : { ...d, b: p };
+    if (key === "at") return { ...d, at: p };
+    let ref: DimRef | null = null;
+    if (!isSection) {
+      let best = 0.3;
+      for (const pt of store.points) {
+        if (!sameFloor(model.storeyLevels, pt.storey, storey)) continue;
+        const c = toPlan(pt.position);
+        const k = Math.hypot(c[0] - p[0], c[1] - p[1]);
+        if (k < best) (best = k), (ref = { point: pt.id, off: [p[0] - c[0], p[1] - c[1]] });
+      }
+    }
+    const refs: [DimRef | null, DimRef | null] = [...(d.refs ?? [null, null])] as [DimRef | null, DimRef | null];
+    refs[key === "a" ? 0 : 1] = ref;
+    return { ...d, [key]: p, refs: refs[0] || refs[1] ? refs : undefined };
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (edit) return;
+    if (e.button === 0 && selectMode && grips.length) {
+      const key = gripAt(e.clientX, e.clientY);
+      if (key) {
+        gripRef.current = { key };
+        setGripDrag({ key, p: grips.find((g) => g.key === key)!.p });
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     // Zoom janela: dois cliques definem a área a ampliar.
     if (zoomWin && e.button === 0) {
       e.stopPropagation();
@@ -645,6 +711,12 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Coordenadas do projeto do cursor (para a barra de status), na cota do piso do pavimento.
     const pm = toModel(e.clientX, e.clientY);
     setCursor(isSection ? null : [pm[0], pm[1], cs.worldToIfc([0, level, 0])[2]]);
+    if (gripRef.current && gripDraft) {
+      const g = grips.find((x) => x.key === gripRef.current!.key);
+      // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
+      setGripDrag({ key: gripRef.current.key, p: resolvePointSelect(e.clientX, e.clientY, gripRef.current.key === "at" ? undefined : g?.p, e.shiftKey) });
+      return;
+    }
     if (moveDragRef.current && e.buttons & 2) {
       const b = resolvePointSelect(e.clientX, e.clientY, moveDragRef.current.a, e.shiftKey);
       const dd = moveDelta(moveDragRef.current.a, b);
@@ -678,6 +750,17 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     raf.current = requestAnimationFrame(updateHover);
   };
   const onPointerUp = (e: PointerEvent) => {
+    if (gripRef.current) {
+      const key = gripRef.current.key;
+      gripRef.current = null;
+      const cur = gripDrag;
+      setGripDrag(null);
+      if (gripDraft && cur && Math.hypot(cur.p[0] - grips.find((g) => g.key === key)!.p[0], cur.p[1] - grips.find((g) => g.key === key)!.p[1]) > 1e-6) {
+        const next = withGrip(gripDraft, key, cur.p);
+        store.setDrafts((ds) => ds.map((x) => (x.id === next.id ? next : x)));
+      }
+      return;
+    }
     if (moveDragRef.current) {
       const a = moveDragRef.current.a;
       moveDragRef.current = null;
@@ -700,7 +783,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       if (e.button !== 0) return;
       const r = resolvePoint(e.clientX, e.clientY, e.shiftKey);
       const raw = toModel(e.clientX, e.clientY);
-      planTool.click(r.p, { id: hitAt(e.clientX, e.clientY, raw), edge: edgeAt(raw), shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
+      planTool.click(r.p, { id: hitAt(e.clientX, e.clientY, raw), edge: edgeAt(raw), seg: segAt(raw), shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
       return;
     }
     if (d?.box && d.moved) {
@@ -868,6 +951,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
           </polygon>
         )}
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: toolSvg }} />
+        {gripDraft && gripDrag && (
+          <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: primsToSvg(transformPrims(draftPrims(withGrip(gripDraft, gripDrag.key, gripDrag.p), SCALE).map((q) => ({ ...q, color: "#2563eb" })), T)) }} />
+        )}
+        {grips.map((g) => {
+          const s = T.to(gripDrag?.key === g.key ? gripDrag.p : g.p);
+          const r = 4.5 * metersPerPx();
+          return <rect key={g.key} pointerEvents="none" x={s[0] - r} y={-s[1] - r} width={2 * r} height={2 * r} fill={g.key === "at" ? "#ffffff" : "#2563eb"} stroke="#2563eb" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />;
+        })}
         {moveDrag && (
           <g pointerEvents="none">
             <line x1={T.to(moveDrag.a)[0]} y1={-T.to(moveDrag.a)[1]} x2={T.to(moveDrag.b)[0]} y2={-T.to(moveDrag.b)[1]} stroke="#7c3aed" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
