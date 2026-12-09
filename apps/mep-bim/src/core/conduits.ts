@@ -821,6 +821,9 @@ export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): 
       if (host) taps.set(host.id, [...(taps.get(host.id) ?? []), end]);
     }
   }
+  // Caixa já locada (ex.: caixa de passagem do teto): não se cria outra automática em cima dela.
+  const placedBoxes = points.filter(isJunctionBox).map(pointAnchor);
+  const onPlacedBox = (p: Vec3) => placedBoxes.some((q) => Math.hypot(q[0] - p[0], q[2] - p[2]) < tolerance && Math.abs(q[1] - p[1]) < 0.5);
   const sites: BoxSite[] = [];
   for (const r of conduits) {
     const [a, b] = [r.vertices[0], r.vertices[r.vertices.length - 1]];
@@ -828,6 +831,9 @@ export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): 
     sites.push(...boxSitesForRun(r, taps.get(r.id) ?? [], { start: free(a), end: free(b) }));
     for (const t of taps.get(r.id) ?? []) sites.push({ position: t, runId: r.id, dir: [1, 0, 0], reason: "derivacao" });
   }
+  const kept = sites.filter((s) => !onPlacedBox(s.position));
+  sites.length = 0;
+  sites.push(...kept);
   // Agrupa os locais próximos e os eletrodutos que passam por cada grupo.
   const groups: { sites: BoxSite[]; position: Vec3 }[] = [];
   for (const s of sites) {

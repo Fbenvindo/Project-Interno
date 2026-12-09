@@ -122,3 +122,25 @@ describe("caixa por curvas junto a subida/descida: fica no trecho horizontal", (
     expect(d[1]).toBeCloseTo(Y - 0.3);
   });
 });
+
+describe("caixa de passagem locada no teto", () => {
+  const pt = (position: Vec3): PlacedPoint => {
+    const def = COMPONENT_BY_ID["caixa-passagem-teto"];
+    return { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "CP1", position, rotation: 0, height: 0, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def) ?? undefined } as PlacedPoint;
+  };
+
+  it("é quadrada 4×4 (não octogonal)", () => {
+    const def = COMPONENT_BY_ID["caixa-passagem-teto"];
+    expect(def.shape).toBe("caixa");
+    expect(def.size.slice(0, 2)).toEqual([100, 100]);
+  });
+
+  it("não ganha uma caixa automática em cima dela", () => {
+    const main = conduit([[0, Y, -5], [0, Y, 5]], { mode: "laje-aparente", layout: "horizontal" });
+    const tap = conduit([[4, Y, 0], [0, Y, 0]], { mode: "laje-aparente", layout: "horizontal" });
+    expect(pullBoxes([main, tap], []).some((b) => Math.hypot(b.position[0], b.position[2]) < 0.01)).toBe(true);
+    const boxes = pullBoxes([main, tap], [pt([0, Y, 0])]);
+    expect(boxes.some((b) => Math.hypot(b.position[0], b.position[2]) < 0.3)).toBe(false);
+    expect(boxes.every((b) => b.spec.kind === "pvc-sobrepor")).toBe(true);
+  });
+});
