@@ -71,6 +71,8 @@ export type DraftCmd =
   | "corte-selecao"
   | "corte-linha"
   | "ampliacao"
+  | "recorte-retangulo"
+  | "recorte-poligonal"
   | "isometrico"
   | "vista-3d"
   | "medir-distancia"
@@ -102,6 +104,8 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   "corte-selecao": "Corte pela seleção",
   "corte-linha": "Corte por linha",
   ampliacao: "Ampliação",
+  "recorte-retangulo": "Recorte retangular da vista",
+  "recorte-poligonal": "Recorte poligonal da vista",
   isometrico: "Isométrico",
   "medir-distancia": "Medir distância",
   "medir-area": "Medir área",
@@ -112,8 +116,9 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
 
 /** Comandos que começam por uma seleção. */
 export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao"]);
+export const isCropCmd = (c: DraftCmd) => c === "recorte-retangulo" || c === "recorte-poligonal";
 export const isMeasureCmd = (c: DraftCmd) => c === "medir-distancia" || c === "medir-area" || c === "medir-angulo";
-export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && c !== "isometrico" && c !== "desvio" && !isMeasureCmd(c);
+export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && !isCropCmd(c) && c !== "isometrico" && c !== "desvio" && !isMeasureCmd(c);
 
 /** Fases de um comando com seleção. */
 export type Phase = "selecionar" | "confirmar" | "remover" | "executar";
@@ -156,6 +161,8 @@ interface Args {
   cutHeight: number;
   /** Vista aberta é um corte (o desvio é feito na planta). */
   isSection?: boolean;
+  /** Recorte da vista aberta (retângulo ou poligonal, nas coordenadas do desenho); ausente = sem vista. */
+  onCrop?: (pts: P2[]) => void;
   /** Comando terminado: voltar a Selecionar. */
   onDone: () => void;
   /** Aviso rápido ao usuário (fica visível depois de o comando terminar). */
@@ -507,6 +514,13 @@ export function useDraftTool(a: Args) {
     setPts(cmd === "linha" ? [p] : []);
   };
 
+  const applyCrop = (poly: P2[]) => {
+    if (!a.onCrop) return setMessage("Abra uma planta, ampliação, corte ou isométrico para recortar.");
+    if (poly.length < 3) return setMessage("O recorte precisa de pelo menos 3 vértices.");
+    a.onCrop(poly);
+    done("Recorte aplicado: só o interior aparece na vista e na folha (remova no painel da vista).");
+  };
+
   const onModifyClick = (p: P2, info: ClickInfo) => {
     const st = state();
     if (cmd === "colar") {
@@ -568,6 +582,23 @@ export function useDraftTool(a: Args) {
         scale: 50,
         cut: { a: p0, b: p1, side: left ? 1 : -1, depth: Math.round(Math.max(2, Math.min(15, Math.hypot(side[0] - p0[0], side[1] - p0[1]) * 2 + 3)) * 2) / 2 },
       });
+    }
+    if (cmd === "recorte-retangulo") {
+      const next = [...pts, p];
+      if (next.length < 2) return setPts(next);
+      const [q0, q1] = next;
+      setPts([]);
+      if (Math.abs(q1[0] - q0[0]) < 0.05 || Math.abs(q1[1] - q0[1]) < 0.05) return setMessage("Retângulo muito pequeno.");
+      return applyCrop([q0, [q1[0], q0[1]], q1, [q0[0], q1[1]]]);
+    }
+    if (cmd === "recorte-poligonal") {
+      const last = pts[pts.length - 1];
+      if (last && dist(last, p) < 1e-6) return; // duplo clique
+      if (pts.length >= 3 && dist(pts[0], p) < 1e-3) {
+        setPts([]);
+        return applyCrop(pts);
+      }
+      return setPts([...pts, p]);
     }
     if (cmd === "ampliacao") {
       const next = [...pts, p];
@@ -740,6 +771,17 @@ export function useDraftTool(a: Args) {
         }
         return out;
       }
+      if (cmd === "recorte-retangulo" && cursor && pts.length === 1) {
+        const [q0] = pts;
+        out.push({ t: "poly", pts: [q0, [cursor[0], q0[1]], cursor, [q0[0], cursor[1]]], closed: true, weight: 0.3, color: PREVIEW, layer: "PREVIEW", dashed: true });
+        return out;
+      }
+      if (cmd === "recorte-poligonal" && pts.length) {
+        const ring = cursor ? [...pts, cursor] : pts;
+        out.push({ t: "poly", pts: ring, closed: ring.length >= 3, weight: 0.3, color: PREVIEW, layer: "PREVIEW", dashed: true });
+        if (cursor && pts.length >= 3 && dist(cursor, pts[0]) < 1e-3) out.push({ t: "circle", c: pts[0], r: 0.08, weight: 0.3, color: PREVIEW, layer: "PREVIEW" });
+        return out;
+      }
       if ((cmd === "ampliacao" || cmd === "isometrico") && cursor && pts.length === 1) {
         const [q0] = pts;
         out.push({ t: "poly", pts: [q0, [cursor[0], q0[1]], cursor, [q0[0], cursor[1]]], closed: true, weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
@@ -804,6 +846,14 @@ export function useDraftTool(a: Args) {
         if (cmd === "poligonal" && pts.length >= 2) {
           const e = build(pts);
           if (e) addDraft({ ...e, id: newDraftId() } as DraftEntity);
+        }
+        return setPts([]);
+      }
+      if (cmd === "recorte-poligonal") {
+        if (pts.length >= 3) {
+          const poly = pts;
+          setPts([]);
+          return applyCrop(poly);
         }
         return setPts([]);
       }
@@ -921,6 +971,8 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     "corte-linha": ["primeiro ponto da linha de corte", "segundo ponto", "clique do lado que deve ficar visível"],
     "vista-3d": ["posição do observador", "direção para onde olhar"],
     ampliacao: ["primeiro canto da área a ampliar", "canto oposto"],
+    "recorte-retangulo": ["primeiro canto do recorte da vista", "canto oposto"],
+    "recorte-poligonal": ["primeiro vértice do recorte", "próximo vértice", "próximo vértice", "próximo vértice (Enter ou clique no primeiro vértice fecha o recorte)"],
     isometrico: ["primeiro canto da área com as tubulações do isométrico", "canto oposto"],
     "medir-distancia": ["primeiro ponto", "próximo ponto (Enter ou duplo clique encerra; vários pontos somam os trechos)"],
     "medir-area": ["primeiro vértice", "próximo vértice", "próximo vértice (Enter ou duplo clique fecha a área)"],

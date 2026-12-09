@@ -6,10 +6,13 @@ import type { PullBox } from "./conduits";
 import type { DraftEntity } from "./draft";
 import { draftPrims } from "./draft";
 import type { CoordinateSystem } from "./math";
+import type { P2 } from "./plan/section";
 import type { TriangleMesh } from "./obb";
 import { boundsOf, buildPlan, type DoorOverride } from "./plan/build";
 import { applyGhost, type PlanDrawing } from "./plan/drawing";
+import { cropBounds, cropPrims, normalizeCrop } from "./plan/crop";
 import { buildSection } from "./plan/elevation";
+import { viewAngle } from "./plan/orient";
 import { buildIsometric, ISO_DIR_LABEL } from "./plan/isometric";
 import type { SheetInfo, SheetFormat } from "./plan/sheet";
 import type { PlacedPoint, StoreyLevel } from "./points";
@@ -55,7 +58,23 @@ function visibleContext(view: ViewDef, ctx: ModelContext): ModelContext {
   };
 }
 
+/** Recorte da vista (retângulo ou poligonal): só o interior entra na folha, no PDF e no DXF. */
+function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
+  const crop = view.crop && normalizeCrop(view.crop);
+  if (!d || !crop) return d;
+  const prims = cropPrims(d.prims, crop);
+  const cb = cropBounds(crop);
+  const b = d.bounds;
+  // Ampliação: a caixa é a interseção da região com o recorte.
+  const bounds = b ? { min: [Math.max(b.min[0], cb.min[0]), Math.max(b.min[1], cb.min[1])] as P2, max: [Math.min(b.max[0], cb.max[0]), Math.min(b.max[1], cb.max[1])] as P2 } : cb;
+  return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: viewAngle("auto", d.prims) };
+}
+
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
+  return applyCrop(view, rawViewDrawing(view, full));
+}
+
+function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
   const ctx = visibleContext(view, full);
   if (view.kind === "fluxograma") {
     if (!view.flow) return null;

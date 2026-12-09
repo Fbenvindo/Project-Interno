@@ -30,6 +30,7 @@ import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../core/views";
 import { buildIsometric } from "../../../core/plan/isometric";
 import { buildSection } from "../../../core/plan/elevation";
+import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
 import { draftPrims } from "../../../core/draft";
 import type { Discipline } from "../../../core/types";
 
@@ -133,7 +134,8 @@ function primsToSvg(prims: Prim[]): string {
     .map((p) => {
       const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
       const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="18 6 3 6"` : "dashed" in p && p.dashed ? ` stroke-dasharray="6 4"` : "";
-      const stroke = `stroke="${p.color}" vector-effect="non-scaling-stroke"`;
+      // Pedaço de preenchimento recortado (sem contorno): traço da cor do preenchimento esconde as emendas.
+      const stroke = p.t === "poly" && p.weight <= 0 && p.fill ? `stroke="${p.fill}" vector-effect="non-scaling-stroke"` : `stroke="${p.color}" vector-effect="non-scaling-stroke"`;
       if (p.t === "line") return `<line x1="${f3(p.a[0])}" y1="${f3(-p.a[1])}" x2="${f3(p.b[0])}" y2="${f3(-p.b[1])}" ${stroke} stroke-width="${px(p.weight)}"${dash}${id}/>`;
       if (p.t === "poly")
         return `<${p.closed ? "polygon" : "polyline"} points="${p.pts.map(P).join(" ")}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${dash}${id}/>`;
@@ -197,7 +199,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const disciplines = viewDef ? filter.show : ALL;
 
   // Base (modelo cortado) e instalações, em camadas separadas para não recortar o IFC a cada ponto.
-  const base = useMemoCache(BASE_CACHE, () => {
+  const baseFull = useMemoCache(BASE_CACHE, () => {
     if (isIso)
       return buildIsometric({ cs, storeyLevels: model.storeyLevels, storey: viewDef!.storey ?? storey, points, runs, iso: viewDef!.iso!, scale: SCALE, name: viewDef!.name, labels });
     if (isSection)
@@ -222,7 +224,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
   }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
-  const mep = useMemo(() => {
+  const mepFull = useMemo(() => {
     if (isSection) {
       const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
       return { prims, bounds: null, legend: [], scale: SCALE, storey, cutHeight };
@@ -253,6 +255,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
+  // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
+  const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
+  const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);
+  const mep = useMemo(() => (crop ? { ...mepFull, prims: cropPrims(mepFull.prims, crop) } : mepFull), [mepFull, crop]);
   const layersRef = useRef({ base: base.prims, mep: mep.prims, ready: false });
   layersRef.current = { base: base.prims, mep: mep.prims, ready: base.prims.length + mep.prims.length > 0 };
   const shownRef = useRef({ base: [] as typeof base.prims, mep: [] as typeof base.prims, T: displayTransform([0, 0], 0) });
@@ -262,7 +268,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const T = useMemo(() => {
     const b = boundsOf(base.prims) ?? boundsOf(mep.prims);
     const o: P2 = b ? [Math.round((b.min[0] + b.max[0]) / 200) * 100, Math.round((b.min[1] + b.max[1]) / 200) * 100] : [0, 0];
-    return displayTransform(o, isSection ? 0 : viewAngle(viewDef?.rotation, base.prims));
+    return displayTransform(o, isSection ? 0 : viewAngle(viewDef?.rotation, baseFull.prims));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, isSection, viewDef?.rotation]);
   const baseShown = useMemo(() => transformPrims(base.prims, T), [base, T]);
@@ -278,7 +284,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const L = layersRef.current;
     const S = shownRef.current;
     const r = viewDef?.kind === "ampliacao" ? viewDef.region : undefined;
-    const b = r
+    const c = viewDef?.crop ? normalizeCrop(viewDef.crop) : null;
+    const b = c
+      ? boundsOf([{ t: "poly", pts: c.map((q) => S.T.to(q)), closed: true, weight: 0, layer: "", color: "" }])
+      : r
       ? boundsOf([{ t: "poly", pts: [r.min, [r.max[0], r.min[1]], r.max, [r.min[0], r.max[1]]].map((q) => S.T.to(q as P2)), closed: true, weight: 0, layer: "", color: "" }])
       : boundsOf(S.base.length + S.mep.length ? [...S.base, ...S.mep] : transformPrims([...L.base, ...L.mep], S.T));
     if (!el || !b) return;
@@ -291,7 +300,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const cy = -(b.min[1] + b.max[1]) / 2;
     setVb({ x: cx - w / 2, y: cy - h / 2, w, h });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewDef?.id, viewDef?.region, storey, isSection, model, cutHeight, layersRef.current.ready, T.angle, T.origin[0], T.origin[1]]);
+  }, [viewDef?.id, viewDef?.region, viewDef?.crop, storey, isSection, model, cutHeight, layersRef.current.ready, T.angle, T.origin[0], T.origin[1]]);
   useEffect(fit, [fit]);
   useEffect(() => {
     if (fitSignal) fit();
@@ -844,6 +853,19 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
               .map((q) => `${q[0]} ${-q[1]}`)
               .join(" L")}Z`}
           />
+        )}
+        {crop && (
+          <polygon
+            pointerEvents="none"
+            points={crop.map((q) => T.to(q)).map((q) => `${q[0]},${-q[1]}`).join(" ")}
+            fill="none"
+            stroke="#2563eb"
+            strokeWidth={1.5}
+            strokeDasharray="8 5"
+            vectorEffect="non-scaling-stroke"
+          >
+            <title>Recorte da vista (não sai na folha)</title>
+          </polygon>
         )}
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: toolSvg }} />
         {moveDrag && (

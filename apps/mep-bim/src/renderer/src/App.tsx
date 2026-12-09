@@ -476,7 +476,7 @@ export function App() {
       if (!d) continue;
       // Plantas giradas (maior eixo na horizontal ou ângulo escolhido): a folha mostra igual à tela.
       if (v.kind === "planta" || v.kind === "ampliacao") {
-        const a = viewAngle(v.rotation, d.prims);
+        const a = d.autoAngle != null && (v.rotation == null || v.rotation === "auto") ? d.autoAngle : viewAngle(v.rotation, d.prims);
         if (a) {
           const prims = transformPrims(d.prims, displayTransform([0, 0], a));
           d = { ...d, prims, bounds: boundsOf(prims) };
@@ -1543,6 +1543,7 @@ export function App() {
     draftView,
     cutHeight: activeViewDef?.cutHeight ?? editorCut,
     onDone: () => chooseTool({ kind: "propriedades" }),
+    onCrop: activeViewDef && view === "planta" && activeViewDef.kind !== "3d" && activeViewDef.kind !== "fluxograma" ? (pts) => updateView({ ...activeViewDef, crop: pts }) : undefined,
     onNotice: (msg) => files.setMessage(msg),
     isSection: activeViewDef?.kind === "corte" || activeViewDef?.kind === "isometrico",
   });
