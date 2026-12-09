@@ -7,6 +7,8 @@ export interface ClickInfo {
   id: number | null;
   /** Aresta de parede cortada mais próxima (para estender até a parede). */
   edge: [P2, P2] | null;
+  /** Segmento desenhado mais próximo (faces de caixas, linhas, paredes) — Alinhar. */
+  seg?: [P2, P2] | null;
   shift: boolean;
   ctrl: boolean;
 }

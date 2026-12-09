@@ -3,6 +3,7 @@
 // trechos aparecem pelo contorno (ou pela seção do tubo, quando cortados).
 // Coordenadas do desenho: u = distância ao longo da linha de corte (m), v = cota do IFC (m).
 import { MEP_DISCIPLINES } from "../disciplines";
+import { floorGroups } from "../floors";
 import { COMPONENT_BY_ID } from "../library";
 import type { CoordinateSystem } from "../math";
 import type { TriangleMesh } from "../obb";
@@ -11,6 +12,7 @@ import { runSegments, RUN_TYPE_BY_ID, segmentElementId, type Run } from "../runs
 import type { Discipline, ElementInfo, Vec3 } from "../types";
 import type { CutDef } from "../views";
 import { boundsOf } from "./build";
+import { cropPrims } from "./crop";
 import { LAYER_PREFIX, PEN, PRINT_COLOR, type PlanDrawing, type Prim } from "./drawing";
 import { chainSegments, cutMesh, type P2 } from "./section";
 import { COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, WALL_FILL } from "./style";
@@ -27,6 +29,28 @@ export interface SectionInput {
   scale: number;
   name: string;
   labels?: { tags: boolean; sizes: boolean };
+}
+
+/** Polígono fechado recortado na faixa u ∈ [u0, u1] (Sutherland–Hodgman em duas arestas). */
+function clipToStrip(pts: P2[], u0: number, u1: number): P2[] {
+  let out = pts;
+  for (const [inside, u] of [
+    [(p: P2) => p[0] >= u0, u0],
+    [(p: P2) => p[0] <= u1, u1],
+  ] as [(p: P2) => boolean, number][]) {
+    const src = out;
+    out = [];
+    for (let i = 0; i < src.length; i++) {
+      const cur = src[i];
+      const prev = src[(i + src.length - 1) % src.length];
+      const cut = (): P2 => [u, prev[1] + ((cur[1] - prev[1]) * (u - prev[0])) / (cur[0] - prev[0] || 1e-12)];
+      if (inside(cur)) {
+        if (!inside(prev)) out.push(cut());
+        out.push(cur);
+      } else if (inside(prev)) out.push(cut());
+    }
+  }
+  return out;
 }
 
 const POCHE = new Set(["IFCWALL", "IFCWALLSTANDARDCASE", "IFCCOLUMN", "IFCSLAB", "IFCBEAM", "IFCROOF", "IFCCURTAINWALL", "IFCMEMBER", "IFCPILE", "IFCFOOTING"]);
@@ -225,18 +249,33 @@ export function buildSection(input: SectionInput): PlanDrawing {
         [b[0], b[2]],
       ]);
       const poche = !isMep && POCHE.has(e.ifcType);
+      // Recorte no comprimento do corte: lajes, pisos e forros costumam passar das duas pontas
+      // (nenhum vértice dentro), e mesmo assim são cortados no trecho.
+      const strip: P2[] = [
+        [0, -1e6],
+        [L, -1e6],
+        [L, 1e6],
+        [0, 1e6],
+      ];
       for (const ch of chainSegments(segs)) {
-        if (!ch.points.some((p) => uRange(p[0]))) continue;
-        prims.push({
+        const us = ch.points.map((p) => p[0]);
+        if (Math.max(...us) < -1e-6 || Math.min(...us) > L + 1e-6) continue;
+        const poly: Prim = {
           t: "poly",
-          pts: ch.points.map((p): P2 => [Math.min(Math.max(p[0], 0), L), p[1]]),
+          pts: ch.points,
           closed: ch.closed,
           weight: isMep ? PEN.mep : PEN.corte,
           fill: poche && ch.closed ? (COLUMN_TYPES.has(e.ifcType) ? COLUMN_FILL : WALL_FILL) : null,
           layer: layout ? "ARQ-LAYOUT" : isMep ? `${prefix}-IFC` : `${prefix}-CORTE`,
           color,
           id: e.expressID,
-        });
+        };
+        if (us.every(uRange)) prims.push(poly);
+        else if (ch.closed) {
+          // Contorno fechado: o pedaço no trecho, inteiro (preenchimento e contorno).
+          const piece = clipToStrip(ch.points, 0, L);
+          if (piece.length >= 3) prims.push({ ...poly, pts: piece });
+        } else prims.push(...cropPrims([poly], strip));
       }
     }
   }
@@ -341,15 +380,27 @@ export function buildSection(input: SectionInput): PlanDrawing {
   }
 
   // ---- Níveis dos pavimentos ---------------------------------------------------------------------
+  // Um nível por pavimento (os níveis do mesmo andar — acabado, osso, forro — viram um só, como
+  // nas plantas). Rótulos próximos na vertical alternam de lado para não se sobreporem.
   const vb = boundsOf(prims);
   const x0 = Math.min(vb?.min[0] ?? 0, 0) - 1;
   const x1 = Math.max(vb?.max[0] ?? L, L) + 0.5;
-  for (const s of input.storeyLevels) {
-    const z = s.level + f.zOffset;
-    prims.push({ t: "line", a: [x0, z], b: [x1, z], weight: 0.18, dashdot: true, layer: "ANOT-NIVEIS", color: "#374151" });
-    const txt = `${s.name}  ${z >= 0 ? "+" : ""}${z.toFixed(2).replace(".", ",")}`;
-    prims.push({ t: "text", p: [x0, z + 1.6 * m], text: txt, height: 2 * m, anchor: "start", layer: "ANOT-NIVEIS", color: "#374151" });
-    prims.push({ t: "poly", pts: [[x0 + 0.2, z], [x0 + 0.2 - 1.2 * m, z + 1.6 * m], [x0 + 0.2 + 1.2 * m, z + 1.6 * m]], closed: true, weight: 0.18, fill: "#374151", layer: "ANOT-NIVEIS", color: "#374151" });
+  const th = 2 * m;
+  const placed: { y: number; a: number; b: number }[] = [];
+  const NIV = { layer: "ANOT-NIVEIS", color: "#374151" };
+  for (const g of floorGroups(input.storeyLevels)) {
+    const z = g.level + f.zOffset;
+    const txt = `${g.name}  ${z >= 0 ? "+" : ""}${z.toFixed(2).replace(".", ",")}`;
+    const w = txt.length * 0.62 * th + 0.4;
+    // Posições: à esquerda, à direita, e depois deslocadas para dentro até não colidir.
+    const tries: number[] = [];
+    for (let k = 0; k < 6; k++) tries.push(x0 + k * w, x1 - w - k * w);
+    const free = (a: number) => !placed.some((q) => Math.abs(q.y - z) < th * 1.6 && a < q.b && a + w > q.a);
+    const a = tries.find(free) ?? x0;
+    placed.push({ y: z, a, b: a + w });
+    prims.push({ t: "line", a: [x0, z], b: [x1, z], weight: 0.18, dashdot: true, ...NIV });
+    prims.push({ t: "text", p: [a, z + 1.6 * m], text: txt, height: th, anchor: "start", ...NIV });
+    prims.push({ t: "poly", pts: [[a + 0.2, z], [a + 0.2 - 1.2 * m, z + 1.6 * m], [a + 0.2 + 1.2 * m, z + 1.6 * m]], closed: true, weight: 0.18, fill: "#374151", ...NIV });
   }
 
   const rank = (layer: string) => (layer.endsWith("-TEXTOS") || layer.startsWith("ANOT") ? 3 : layer.endsWith("-PONTOS") ? 2 : layer.endsWith("-TRECHOS") ? 1 : layer.endsWith("-CORTE") ? 0.5 : 0);

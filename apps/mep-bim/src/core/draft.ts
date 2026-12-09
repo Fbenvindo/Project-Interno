@@ -20,13 +20,60 @@ export type DraftEntity = Base &
     | { kind: "poligono"; pts: P2[]; closed: boolean; shape?: "quadrado" | "retangulo" | "triangulo" | "poligonal" }
     | { kind: "texto"; p: P2; text: string; size: number; rot: number }
     /** Cota linear: horizontal/vertical (ortogonal) ou alinhada (inclinada); `at` é um ponto da linha de cota. */
-    | { kind: "cota"; mode: "horizontal" | "vertical" | "alinhada"; a: P2; b: P2; at: P2 }
+    | { kind: "cota"; mode: "horizontal" | "vertical" | "alinhada"; a: P2; b: P2; at: P2; refs?: [DimRef | null, DimRef | null] }
     | { kind: "cota-angular"; c: P2; p1: P2; p2: P2; at: P2 }
     /** Marcador de coordenada: mostra X/Y do projeto ou E/N do mapa (texto calculado ao desenhar). */
     | { kind: "coordenada"; p: P2; at: P2; label: string }
   );
 
 export type DraftKind = DraftEntity["kind"];
+
+/** Ponta de cota presa a um ponto locado (caixa, tomada…): `off` = ponta − posição do ponto, em planta. */
+export interface DimRef {
+  point: number;
+  off: P2;
+}
+
+/**
+ * Cotas presas a pontos: ao mover o ponto, a ponta da cota acompanha (a linha de cota anda com a
+ * média do deslocamento das pontas). Ponto apagado: a ponta fica onde está, solta. `plan` leva a posição do ponto (cena) para a planta.
+ */
+export function syncDims<V>(drafts: DraftEntity[], before: { id: number; position: V }[], after: { id: number; position: V }[], plan: (v: V) => P2): DraftEntity[] {
+  if (before === after || !drafts.some((d) => d.kind === "cota" && d.refs)) return drafts;
+  const old = new Map(before.map((p) => [p.id, p.position]));
+  const moved = new Map<number, P2>();
+  for (const p of after) {
+    const o = old.get(p.id);
+    if (o !== undefined && o !== p.position) moved.set(p.id, plan(p.position));
+  }
+  const gone = new Set([...old.keys()].filter((id) => !after.some((p) => p.id === id)));
+  if (!moved.size && !gone.size) return drafts;
+  let changed = false;
+  const out = drafts.map((d) => {
+    if (d.kind !== "cota" || !d.refs) return d;
+    const [ra, rb] = d.refs;
+    const pa = ra && moved.get(ra.point);
+    const pb = rb && moved.get(rb.point);
+    const lostA = ra && gone.has(ra.point);
+    const lostB = rb && gone.has(rb.point);
+    if (!pa && !pb && !lostA && !lostB) return d;
+    changed = true;
+    const a: P2 = pa ? [pa[0] + ra!.off[0], pa[1] + ra!.off[1]] : d.a;
+    const b: P2 = pb ? [pb[0] + rb!.off[0], pb[1] + rb!.off[1]] : d.b;
+    // A linha de cota anda com a média do deslocamento das pontas.
+    const at: P2 = [d.at[0] + (a[0] - d.a[0] + b[0] - d.b[0]) / 2, d.at[1] + (a[1] - d.a[1] + b[1] - d.b[1]) / 2];
+    const refs: [DimRef | null, DimRef | null] = [lostA ? null : ra, lostB ? null : rb];
+    return { ...d, a, b, at, refs: refs[0] || refs[1] ? refs : undefined };
+  });
+  return changed ? out : drafts;
+}
+
+let projector: ((v: [number, number, number]) => P2) | null = null;
+/** Projeção cena → planta do modelo aberto (as cotas presas a pontos usam ao mover os pontos). */
+export const setDimProjector = (fn: ((v: [number, number, number]) => P2) | null) => {
+  projector = fn;
+};
+export const dimProjector = () => projector;
 
 export const DRAFT_BASE = 800_000;
 let draftSeq = 1;

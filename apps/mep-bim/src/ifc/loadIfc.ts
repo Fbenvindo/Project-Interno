@@ -16,6 +16,7 @@ import {
   IFCMAPCONVERSION,
   IFCSITE,
   IFCGEOMETRICREPRESENTATIONCONTEXT,
+  IFCRELASSOCIATESMATERIAL,
   type FlatMesh,
   type IfcAPI,
 } from "web-ifc";
@@ -280,6 +281,48 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
       return {};
     }
   };
+  /** Camadas das paredes (IfcMaterialLayerSetUsage associado à parede). */
+  const layerUsageOf = new Map<number, number>();
+  for (const rid of idsOf(IFCRELASSOCIATESMATERIAL)) {
+    try {
+      const rel = line(rid);
+      const mat = val(rel.RelatingMaterial);
+      if (mat == null) continue;
+      const m = line(mat);
+      if (m.ForLayerSet == null) continue; // só IfcMaterialLayerSetUsage
+      for (const o of refs(rel.RelatedObjects)) layerUsageOf.set(o, mat);
+    } catch {
+      /* material ilegível: ignora */
+    }
+  }
+  const wallInfo = (id: number, data: any): Pick<ElementInfo, "frame" | "wallLayers"> => {
+    const uid = layerUsageOf.get(id);
+    if (uid == null) return {};
+    try {
+      const u = line(uid);
+      const set = line(val(u.ForLayerSet));
+      const layers = refs(set.MaterialLayers).map((l) => line(l));
+      if (layers.length < 2) return {};
+      const k = unitToMeters;
+      const sense = String(val(u.DirectionSense) ?? "POSITIVE").includes("NEG") ? -1 : 1;
+      let pos = (Number(val(u.OffsetFromReferenceLine)) || 0) * k;
+      const divisions: number[] = [];
+      layers.forEach((l, i) => {
+        pos += sense * (Number(val(l.LayerThickness)) || 0) * k;
+        if (i < layers.length - 1) divisions.push(pos);
+      });
+      const names = layers.map((l) => {
+        const mid = val(l.Material);
+        let n = val(l.Name) as string | null;
+        if (!n && mid != null) n = val(line(mid).Name);
+        return String(n ?? "");
+      });
+      const fr = doorInfo(id, data).frame;
+      return fr ? { frame: fr, wallLayers: { divisions, names } } : {};
+    } catch {
+      return {};
+    }
+  };
   const storeyInfo = new Map<number, { name: string; elevation: number }>();
   for (const sid of idsOf(IFCBUILDINGSTOREY)) {
     const s = line(sid);
@@ -417,6 +460,7 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
       length: category === "segmento" ? deriveLength(props, unitToMeters, bbox) : null,
       size: isBuildingElement ? null : deriveSize(props, unitToMeters),
       ...(ifcType === "IFCDOOR" ? doorInfo(id, data) : {}),
+      ...(ifcType === "IFCWALL" || ifcType === "IFCWALLSTANDARDCASE" ? wallInfo(id, data) : {}),
     });
   }
 

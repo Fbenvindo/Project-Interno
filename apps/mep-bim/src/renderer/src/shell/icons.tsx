@@ -555,6 +555,31 @@ const P: Record<string, ReactNode> = {
       <rect x="10" y="14" width="4" height="5" />
     </>
   ),
+  mAlinhar: (
+    <>
+      <path d="M4 3 V21" />
+      <rect x="4" y="5" width="6" height="5" />
+      <rect x="12" y="14" width="6" height="5" strokeDasharray="2 2" />
+      <path d="M11 16.5 H6.5 M8.5 14.5 L6.5 16.5 L8.5 18.5" />
+    </>
+  ),
+  mOffset: (
+    <>
+      <path d="M4 19 V9 Q4 5 8 5 H20" />
+      <path d="M8 19 V11 Q8 9 10 9 H20" strokeDasharray="2 2" />
+    </>
+  ),
+  mMatriz: (
+    <>
+      <rect x="3" y="3" width="5" height="5" />
+      <rect x="10" y="3" width="5" height="5" strokeDasharray="1.5 1.5" />
+      <rect x="17" y="3" width="4" height="5" strokeDasharray="1.5 1.5" />
+      <rect x="3" y="10" width="5" height="5" strokeDasharray="1.5 1.5" />
+      <rect x="10" y="10" width="5" height="5" strokeDasharray="1.5 1.5" />
+      <rect x="17" y="10" width="4" height="5" strokeDasharray="1.5 1.5" />
+      <path d="M3 19 H21 M19 17.5 L21 19 L19 20.5" />
+    </>
+  ),
   gInstal: (
     <>
       <path d="M3 20 H21 M3 4 H21 M4 4 V20" />

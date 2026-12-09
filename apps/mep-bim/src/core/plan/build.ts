@@ -11,6 +11,7 @@ import type { Discipline, ElementInfo, Vec3 } from "../types";
 import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type Prim, type SymbolPrim } from "./drawing";
 import { chainSegments, cutMesh, type P2 } from "./section";
 import { visibleTopEdges } from "./projection";
+import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
@@ -222,6 +223,17 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         color: isMep || layout ? color : projected ? "#666666" : "#222222",
         id: e.expressID,
       });
+      // Paredes com camadas (reboco, bloco, acabamento): as divisas dentro do corte, em traço fino.
+      if (poche && ch.closed && e.wallLayers && e.frame) {
+        const { o, x, y } = e.frame;
+        const span = e.bbox ? Math.hypot(e.bbox.max[0] - e.bbox.min[0], e.bbox.max[2] - e.bbox.min[2]) + 1 : 100;
+        for (const d of e.wallLayers.divisions) {
+          const c: Vec3 = [o[0] + y[0] * d, o[1] + y[1] * d, o[2] + y[2] * d];
+          const a = plan([c[0] - x[0] * span, c[1] - x[1] * span, c[2] - x[2] * span]);
+          const b = plan([c[0] + x[0] * span, c[1] + x[1] * span, c[2] + x[2] * span]);
+          prims.push(...cropPrims([{ t: "line", a, b, weight: PEN.vista, layer, color: "#222222", id: e.expressID }], ch.points));
+        }
+      }
     }
   };
   for (const e of input.elements) {
