@@ -4,6 +4,7 @@
 // altura, os registros e os tês. Onde duas linhas se cruzam no desenho, a de trás é interrompida.
 // Coordenadas do desenho: X = (x − y)·cos 30°, Y = (x + y)·sen 30° + z (IFC, metros, verdadeira
 // grandeza nos três eixos), depois de girar a planta conforme o lado de onde se olha.
+import { sameFloor } from "../floors";
 import { COMPONENT_BY_ID } from "../library";
 import type { CoordinateSystem } from "../math";
 import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "../points";
@@ -57,7 +58,7 @@ const inRect = (p: P2, r: IsoDef["region"], tol = 0.05) => p[0] >= r.min[0] - to
 /** Trecho de tubulação do pavimento cujo eixo passa pela região (algum vértice ou o meio de um segmento dentro dela). */
 function runInRegion(run: Run, cs: CoordinateSystem, input: IsoInput): boolean {
   const lowest = Math.min(...run.vertices.map((v) => v[1]));
-  if (storeyAt(storeyProbeY(run, lowest), input.storeyLevels) !== input.storey) return false;
+  if (!sameFloor(input.storeyLevels, storeyAt(storeyProbeY(run, lowest), input.storeyLevels), input.storey)) return false;
   const plan = run.vertices.map((v) => cs.worldToIfc(v));
   if (plan.some((p) => inRect([p[0], p[1]], input.iso.region))) return true;
   for (let i = 0; i + 1 < plan.length; i++) {
@@ -234,7 +235,7 @@ export function buildIsometric(input: IsoInput): PlanDrawing {
   for (const p of input.points) {
     const def = COMPONENT_BY_ID[p.componentId];
     if (!def || !ISO_DISCIPLINES.includes(def.discipline)) continue;
-    if (p.storey && p.storey !== input.storey) continue;
+    if (p.storey && !sameFloor(input.storeyLevels, p.storey, input.storey)) continue;
     const pl = cs.worldToIfc(p.position);
     if (!inRect([pl[0], pl[1]], iso.region)) continue;
     const hits = ends.filter((e) => endInPoint(e.v, p, def));

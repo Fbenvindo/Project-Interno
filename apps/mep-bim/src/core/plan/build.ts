@@ -1,5 +1,6 @@
 // Monta a planta de um pavimento: corte do modelo IFC na altura de corte,
 // símbolos dos pontos locados, trechos, etiquetas e legenda.
+import { sameFloor } from "../floors";
 import { DISCIPLINES, MEP_DISCIPLINES } from "../disciplines";
 import { COMPONENT_BY_ID } from "../library";
 import type { CoordinateSystem } from "../math";
@@ -383,8 +384,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // sem faixa: os do pavimento.
     const def = COMPONENT_BY_ID[p.componentId];
     // Na planta de piso, os pontos de parede do pavimento aparecem em qualquer altura (baixa, média, alta).
-    const wallOnFloorPlan = floorLike && def.mounting === "parede" && p.storey === storey;
-    if (R ? !inStorey(p.position[1]) && !wallOnFloorPlan : p.storey !== storey) continue;
+    const wallOnFloorPlan = floorLike && def.mounting === "parede" && sameFloor(levels, p.storey, storey);
+    if (R ? !inStorey(p.position[1]) && !wallOnFloorPlan : !sameFloor(levels, p.storey, storey)) continue;
     if (!input.disciplines.has(def.discipline)) continue;
     // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
     const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
@@ -486,7 +487,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // ---- Trechos ---------------------------------------------------------------------------
   const fittings = runFittings(input.runs);
   // Pontos do pavimento: um trecho vertical que chega a um deles não leva marca de subida/descida.
-  const devicePositions = input.points.filter((p) => p.storey === storey).map((p) => p.position);
+  const devicePositions = input.points.filter((p) => sameFloor(levels, p.storey, storey)).map((p) => p.position);
   const atDevice = (v: Vec3) => devicePositions.some((q) => Math.hypot(q[0] - v[0], q[1] - v[1], q[2] - v[2]) < 0.05);
   // Caixas de passagem também param os trechos (mesmo critério de pavimento do desenho delas, abaixo).
   const boxFrame = (b: PullBox) => {
@@ -643,7 +644,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   // ---- Desenho 2D (linhas, textos, cotas…) ------------------------------------------------------
   const dv = input.draftView ?? null;
-  for (const d of input.drafts ?? []) if (d.storey === storey && (d.view ?? null) === dv) prims.push(...draftPrims(d, scale));
+  for (const d of input.drafts ?? []) if (sameFloor(levels, d.storey, storey) && (d.view ?? null) === dv) prims.push(...draftPrims(d, scale));
 
   // ---- Ambientes: número/nome e área (posição livre de instalações, se possível) -------------
   if (input.disciplines.has("arquitetura")) {
@@ -654,7 +655,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const free = (minX: number, minY: number, maxX: number, maxY: number) =>
       !mepBoxes.some((b) => b.min[0] < maxX && b.max[0] > minX && b.min[1] < maxY && b.max[1] > minY);
     for (const sp of input.roomLabels === false ? [] : (input.spaces ?? [])) {
-      if (sp.storey !== storey) continue;
+      if (!sameFloor(levels, sp.storey, storey)) continue;
       const h = 2.5 * m;
       const title = (sp.name || sp.number).toUpperCase();
       const area = `${sp.number ? sp.number + " · " : ""}${sp.area.toFixed(2).replace(".", ",")} m²`;

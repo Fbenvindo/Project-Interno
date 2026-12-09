@@ -1,5 +1,6 @@
 // Desenho de uma vista (planta, ampliação ou corte) para a folha e o DXF, aplicando as regras
 // da seção: em Documentação, só as disciplinas do projeto e, em meio-tom, as de referência.
+import { sameFloor } from "./floors";
 import { flowPrims } from "./flow";
 import type { PullBox } from "./conduits";
 import type { DraftEntity } from "./draft";
@@ -111,7 +112,7 @@ export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | nu
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
-      prims = [...prims, ...ctx.drafts.filter((x) => !x.view && x.storey === view.storey).flatMap((x) => draftPrims(x, view.scale))];
+      prims = [...prims, ...ctx.drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
     if (view.kind === "planta" && view.section === "documentacao") prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale)];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
