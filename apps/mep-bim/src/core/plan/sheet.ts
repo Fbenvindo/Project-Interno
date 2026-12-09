@@ -316,6 +316,8 @@ function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
   if (p.t === "poly") {
     const pts = p.pts.map((q) => T(q).map(f2).join(",")).join(" ");
     const tag = p.closed ? "polygon" : "polyline";
+    // Pedaço de preenchimento recortado (sem contorno): traço fino da cor do preenchimento esconde as emendas.
+    if (p.weight <= 0 && p.fill && p.closed) return `<polygon points="${pts}" fill="${p.fill}" stroke="${p.fill}" stroke-width="0.05" stroke-linejoin="round"${id}/>`;
     return `<${tag} points="${pts}" fill="${p.fill ?? "none"}" stroke="${p.color}" stroke-width="${p.weight}" stroke-linejoin="round"${dash}${id}/>`;
   }
   if (p.t === "circle") {

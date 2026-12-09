@@ -258,7 +258,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
     {
       label: "Vistas",
-      buttons: [draw("ampliacao", "Ampliação", "gAmpliacao"), draw("isometrico", "Isométrico", "isometrico"), draw("vista-3d", "Vista 3D no local", "gVista3d")],
+      buttons: [draw("ampliacao", "Ampliação", "gAmpliacao"), draw("isometrico", "Isométrico", "isometrico"), draw("vista-3d", "Vista 3D no local", "gVista3d"), draw("recorte-retangulo", "Recorte retangular", "gRecorteRet"), draw("recorte-poligonal", "Recorte poligonal", "gRecortePol")],
     },
     {
       label: "Medir",

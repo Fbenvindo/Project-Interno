@@ -1,4 +1,5 @@
 // Propriedades da vista aberta (aparece na paleta de Propriedades quando nada está selecionado).
+import type { P2 } from "../../../core/plan/section";
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { PlanLabels } from "../../../core/plan/build";
 import { ISO_DIR_LABEL, ISO_DISCIPLINES, type IsoDir } from "../../../core/plan/isometric";
@@ -68,6 +69,12 @@ function rangeHint(type: PlanType, k: "below" | "above"): string {
   if (type === "piso") return k === "below" ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura." : "Acima do piso: todos os elementos, até esta altura (plano de corte).";
   return k === "below" ? "Base na face inferior da laje de teto. Abaixo dela: todos os elementos e as instalações, até esta altura (plano de corte)." : "Acima da face inferior da laje: só as instalações, até esta altura.";
 }
+
+/** Recorte de 4 vértices com lados nos eixos. */
+const isRect = (q: P2[]) => q.every((p, i) => {
+  const n = q[(i + 1) % 4];
+  return Math.abs(p[0] - n[0]) < 1e-9 || Math.abs(p[1] - n[1]) < 1e-9;
+});
 
 export function VistaPanel({ view, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay }: Props) {
   if (!view)
@@ -279,6 +286,21 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
         </>
       )}
 
+      {view.kind !== "3d" && view.kind !== "fluxograma" && (
+        <>
+          <div className="field-label">Recorte</div>
+          {view.crop?.length ? (
+            <div className="btn-row" title="Só o interior do recorte aparece no editor, na folha, no PDF e no DXF">
+              <span className="muted small">{view.crop.length === 4 && isRect(view.crop) ? "Retangular" : `Poligonal (${view.crop.length} vértices)`}</span>
+              <button className="btn small" onClick={() => set({ crop: undefined })}>
+                Remover recorte
+              </button>
+            </div>
+          ) : (
+            <p className="muted small">Sem recorte. Use Geral › Vistas › Recorte retangular ou Recorte poligonal para mostrar só uma parte da vista.</p>
+          )}
+        </>
+      )}
       {(view.kind === "planta" || view.kind === "ampliacao") && <BeamControls value={view} onChange={(v) => set(v)} fixedType={isFloorPlanId(view.id)} />}
       {view.kind !== "3d" && (
         <>

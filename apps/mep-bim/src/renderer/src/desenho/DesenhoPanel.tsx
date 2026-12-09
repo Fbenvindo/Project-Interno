@@ -189,6 +189,12 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
             : "Área de transferência vazia: use Copiar ou Recortar primeiro."}
         </p>
       )}
+      {(cmd === "recorte-retangulo" || cmd === "recorte-poligonal") && (
+        <p className="muted small">
+          O recorte vale para a vista aberta (planta, ampliação, corte ou isométrico): só o que está dentro aparece no editor, na folha, no PDF e no DXF. Linhas são cortadas na borda; textos e símbolos ficam se o ponto de inserção estiver dentro. Para desfazer,
+          use “Remover recorte” no painel da vista.
+        </p>
+      )}
       {(cmd === "corte-linha" || cmd === "ampliacao") && (
         <p className="muted small">
           {cmd === "corte-linha"

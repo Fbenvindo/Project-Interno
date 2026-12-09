@@ -46,6 +46,8 @@ export interface PlanDrawing {
   scale: number;
   storey: string;
   cutHeight: number;
+  /** Vista recortada: rotação automática calculada antes do recorte (o recorte não gira a vista). */
+  autoAngle?: number;
 }
 
 /** Cores de impressão por disciplina (mais escuras que as da cena 3D). */

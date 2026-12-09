@@ -583,6 +583,23 @@ const P: Record<string, ReactNode> = {
       <path d="M11 19 A7 7 0 0 0 8.5 14" />
     </>
   ),
+  gRecorteRet: (
+    <>
+      <path d="M6 2 V18 H22" />
+      <path d="M2 6 H18 V22" />
+      <rect x="9" y="9" width="6" height="6" strokeDasharray="2 1.5" />
+    </>
+  ),
+  gRecortePol: (
+    <>
+      <path d="M4 7 L12 3 L20 8 L17 20 L6 17 Z" strokeDasharray="2.5 1.8" />
+      <circle cx="4" cy="7" r="1.4" />
+      <circle cx="12" cy="3" r="1.4" />
+      <circle cx="20" cy="8" r="1.4" />
+      <circle cx="17" cy="20" r="1.4" />
+      <circle cx="6" cy="17" r="1.4" />
+    </>
+  ),
   gAmpliacao: (
     <>
       <rect x="3" y="3" width="11" height="9" strokeDasharray="2 2" />

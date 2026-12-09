@@ -147,6 +147,8 @@ export function exportDxf(drawing: PlanDrawing, opts: DxfOptions = {}): string {
           g(20 + i, v[1]);
           g(30 + i, 0);
         });
+        // Pedaço de preenchimento sem contorno (recorte): só o SOLID.
+        if (p.weight <= 0) return;
       }
       head("POLYLINE", p);
       g(66, 1);

@@ -85,6 +85,8 @@ export interface ViewDef {
   hidden?: HideRules;
   /** Plantas: rotação na tela e na folha ("auto" ou ausente: maior eixo na horizontal; graus: anti-horário, 0 = norte do projeto). */
   rotation?: "auto" | number;
+  /** Recorte da vista (retângulo ou poligonal), nas coordenadas do desenho: só o interior aparece. */
+  crop?: P2[];
 }
 
 export const DEFAULT_LABELS: PlanLabels = { tags: true, circuits: true, power: true, sizes: true };
