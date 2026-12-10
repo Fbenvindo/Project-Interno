@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxEntries, boxFaceAt, boxSpec, ceilingBoxKind, maxPerSide, pointAnchor, pullBoxes, routePoints, shiftRunsAtBoxes, type ConduitInstall } from "../src/core/conduits";
+import { boxEntries, boxFaceAt, isLightingPoint, LIGHTING_INSTALL_MODE, boxSpec, ceilingBoxKind, maxPerSide, pointAnchor, pullBoxes, routePoints, shiftRunsAtBoxes, type ConduitInstall } from "../src/core/conduits";
 import { COMPONENT_BY_ID } from "../src/core/library";
 import { defaultAssembly } from "../src/core/devices";
 import { newGuid, newPointId, type PlacedPoint } from "../src/core/points";
@@ -176,5 +176,15 @@ describe("caixa do teto: tipo pela instalação e face de chegada", () => {
     const back = facePath(cp1, cp6, Y, null, [0, 0, 1]);
     expect(back[back.length - 2]).toEqual([0, Y, 6.3]);
     expect(back[back.length - 1]).toEqual(cp6);
+  });
+});
+
+describe("iluminação: entreforro por padrão", () => {
+  it("luminárias e caixa do teto são de iluminação; a octogonal da laje não", () => {
+    expect(LIGHTING_INSTALL_MODE).toBe("entreforro");
+    expect(isLightingPoint({ componentId: "caixa-passagem-teto" })).toBe(true);
+    expect(isLightingPoint({ componentId: "lum-embutir-6060" })).toBe(true);
+    expect(isLightingPoint({ componentId: "caixa-octogonal-laje" })).toBe(false);
+    expect(isLightingPoint({ componentId: "tomada-baixa" })).toBe(false);
   });
 });
