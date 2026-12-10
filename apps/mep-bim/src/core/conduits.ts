@@ -1014,6 +1014,45 @@ export function applyInstall(
 export const isJunctionBox = (p: Pick<PlacedPoint, "componentId">) => COMPONENT_BY_ID[p.componentId]?.ifcType === "IFCJUNCTIONBOX";
 
 /**
+ * Face da caixa locada (no teto/forro) mais próxima do cursor: normal horizontal para fora da face
+ * (eixos da caixa pela rotação). Null perto do centro (sem face escolhida) ou em pontos de parede.
+ */
+export function boxFaceAt(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">, cursor: Vec3 | null | undefined): Vec3 | null {
+  const def = COMPONENT_BY_ID[p.componentId];
+  if (!cursor || !def || def.ifcType !== "IFCJUNCTIONBOX" || def.mounting === "parede") return null;
+  const at = pointAnchor(p);
+  const d: [number, number] = [cursor[0] - at[0], cursor[2] - at[2]];
+  const half = Math.max(def.size[0], def.size[1]) / 2000;
+  if (Math.hypot(d[0], d[1]) < half * 0.25) return null;
+  const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+  const f: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+  const kr = d[0] * r[0] + d[1] * r[2];
+  const kf = d[0] * f[0] + d[1] * f[2];
+  const [axis, k] = Math.abs(kr) >= Math.abs(kf) ? [r, kr] : [f, kf];
+  const sg = Math.sign(k) || 1;
+  return [axis[0] * sg + 0, 0, axis[2] * sg + 0];
+}
+
+/** Caixa do teto (alimentação das luminárias) conforme a instalação dos eletrodutos que chegam nela. */
+export type CeilingBoxKind = "caixa-4x4" | "condulete" | "octogonal";
+export const CEILING_BOX_LABEL: Record<CeilingBoxKind, string> = {
+  "caixa-4x4": "Caixa de passagem 4×4\" (entreforro)",
+  condulete: "Condulete (aparente, sem forro)",
+  octogonal: "Caixa octogonal 4×4\" (embutida na laje)",
+};
+/** Caixa de passagem locada no teto: pelos eletrodutos ligados a ela, 4×4 no entreforro, condulete aparente sem forro e octogonal na laje. */
+export const isCeilingBox = (p: Pick<PlacedPoint, "componentId">) => p.componentId === "caixa-passagem-teto";
+export function ceilingBoxKind(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">, runs: Run[]): CeilingBoxKind | null {
+  if (!isCeilingBox(p)) return null;
+  const at = pointAnchor(p);
+  const near = (v: Vec3) => Math.hypot(v[0] - at[0], v[2] - at[2]) < 0.05 && Math.abs(v[1] - at[1]) < 0.5;
+  const modes = runs.filter((r) => isConduitRun(r) && r.vertices.length && (near(r.vertices[0]) || near(r.vertices[r.vertices.length - 1]))).map((r) => r.install?.mode ?? DEFAULT_INSTALL.mode);
+  if (modes.includes("laje")) return "octogonal";
+  if (modes.includes("laje-aparente")) return "condulete";
+  return "caixa-4x4";
+}
+
+/**
  * Pontas em caixas locadas (ex.: caixa no forro a 3 m): o eletroduto passa a correr na altura da
  * caixa e entra pela lateral dela, mesmo que a instalação configurada dê outra altura. Com caixas
  * em alturas diferentes nas duas pontas, a mudança de altura fica na última curva antes da segunda.

@@ -175,7 +175,8 @@ describe("planta do pavimento", () => {
     // Caixa de passagem locada no teto (quadrado com X): o trecho para no lado do quadrado.
     const cp = point("caixa-passagem-teto", [3, 6, 3], [0, 0, -1], "CP-9");
     const c = model.coordinates.worldToIfc(cp.position);
-    const r2 = run("eletroduto-pvc", [[1, c[1], 2.8], [c[0], c[1], 2.8]], "ELD-2"); // na laje, logo acima da caixa
+    const r2 = run("eletroduto-pvc", [[1, c[1], 2.8], [c[0], c[1], 2.8]], "ELD-2"); // logo acima da caixa
+    r2.install = { mode: "entreforro", layout: "horizontal" }; // entreforro: caixa 4×4 (quadrado com X)
     const d2 = buildPlan(input({ runs: [r2], points: [cp] }));
     const l2 = byLayer(d2.prims, "ELE-TRECHOS").find((p) => p.t === "line") as Extract<Prim, { t: "line" }>;
     const sq = byLayer(d2.prims, "ELE-PONTOS").find((p) => p.t === "poly") as Extract<Prim, { t: "poly" }>;

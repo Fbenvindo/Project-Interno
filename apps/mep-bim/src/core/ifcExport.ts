@@ -6,7 +6,7 @@ import type { CoordinateSystem } from "./math";
 import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { Circuit } from "./circuits";
 import { derivedGuid, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
-import { boxSizeLabel, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
+import { boxSizeLabel, ceilingBoxKind, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
 import { boxLabel, modulesText } from "./devices";
 import { degreesToCompound, type Georef } from "./georef";
 import type { Discipline, Vec3 } from "./types";
@@ -169,8 +169,9 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   for (const p of points) {
     const def = COMPONENT_BY_ID[p.componentId];
     const [sw, sd, sh] = pointSize(p, def);
+    const ceil = ceilingBoxKind(p, runs);
     const profile =
-      def.shape === "cilindro"
+      (ceil ? ceil === "octogonal" : def.shape === "cilindro")
         ? w.add(`IFCCIRCLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(sw / 2)})`)
         : w.add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(sw)},${num(sd)})`);
     let rep: number;

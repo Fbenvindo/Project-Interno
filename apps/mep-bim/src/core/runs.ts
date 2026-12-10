@@ -249,6 +249,21 @@ export function perpendicularPath(from: Vec3, to: Vec3, elevation: number, nFrom
   return simplify([from, a, ...mid, b, to]);
 }
 
+/**
+ * Chegada por uma face escolhida da caixa de destino (`n`: normal horizontal para fora da face):
+ * o último trecho entra perpendicular à face. Com a origem do lado de trás da face, contorna
+ * a caixa, passando a `clear` m da face.
+ */
+export function facePath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | null, n: Vec3, clear = 0.3): Vec3[] {
+  const d = (to[0] - from[0]) * n[0] + (to[2] - from[2]) * n[2];
+  if (d <= 1e-6) return perpendicularPath(from, to, elevation, nFrom, n);
+  const a: Vec3 = [from[0], elevation, from[2]];
+  const e: Vec3 = [to[0] + n[0] * clear, elevation, to[2] + n[2] * clear];
+  const k = (e[0] - a[0]) * n[0] + (e[2] - a[2]) * n[2];
+  const m: Vec3 = [a[0] + n[0] * k, elevation, a[2] + n[2] * k];
+  return simplify([from, a, m, e, [to[0], elevation, to[2]], to]);
+}
+
 /** Aplica declividade (%) aos trechos horizontais, no sentido do primeiro para o último vértice. */
 export function applySlope(vertices: Vec3[], slopePct: number): Vec3[] {
   if (!slopePct || vertices.length < 2) return vertices;

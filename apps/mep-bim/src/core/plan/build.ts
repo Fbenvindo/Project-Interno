@@ -20,7 +20,7 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
-import { BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, shiftRunsAtBoxes, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, shiftRunsAtBoxes, type BoxKind, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
 
@@ -93,6 +93,14 @@ export interface BeamOptions {
   text: boolean;
 }
 
+/** Símbolo ampliado/reduzido em torno da origem. */
+const scalePrim = (q: SymbolPrim, k: number): SymbolPrim => {
+  const sc = (p: P2): P2 => [p[0] * k, p[1] * k];
+  if (q.t === "line") return { ...q, a: sc(q.a), b: sc(q.b) };
+  if (q.t === "poly") return { ...q, pts: q.pts.map(sc) };
+  if (q.t === "circle") return { ...q, c: sc(q.c), r: q.r * k };
+  return { ...q, p: sc(q.p), height: q.height * k };
+};
 /** Símbolos das caixas de passagem (mm de papel). */
 const sq = (h: number): SymbolPrim => ({ t: "poly", pts: [[-h, -h], [h, -h], [h, h], [-h, h]], closed: true });
 const oct = (r: number): SymbolPrim => ({
@@ -404,7 +412,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (R ? !inStorey(p.position[1]) && !wallOnFloorPlan : !sameFloor(levels, p.storey, storey)) continue;
     if (!input.disciplines.has(def.discipline)) continue;
     // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
-    const sym = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
+    // Caixa do teto: 4×4, condulete ou octogonal conforme a instalação dos eletrodutos ligados.
+    const ceil = ceilingBoxKind(p, input.runs);
+    const sym0 = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
+    const sym = ceil && ceil !== "caixa-4x4" ? { ...sym0, prims: BOX_SYMBOL[ceil === "octogonal" ? "octogonal-pvc" : "condulete"].map((q) => scalePrim(q, 1.3 / 1.8)), description: CEILING_BOX_LABEL[ceil] } : ceil ? { ...sym0, description: CEILING_BOX_LABEL[ceil] } : sym0;
+    const shape = ceil ? (ceil === "octogonal" ? "cilindro" : "caixa") : def.shape;
     const symPrims = sym.prims;
     const labelOffset = sym.labelOffset;
     const size = pointSize(p, def);
@@ -422,7 +434,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (real && !own) {
       // Real: a peça no tamanho real (caixa da tomada, luminária, louça, equipamento).
       const [w, d] = [size[0] / 1000, size[1] / 1000];
-      if (def.shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
+      if (shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
       else pushReal({ pts: rectAt(center, r, f, w, d) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
       // Caixa embutida: face na alvenaria sem acabamento, atrás da placa (o vão entre elas fica vazio).
       const box = wall ? embeddedBox(p) : null;
@@ -432,7 +444,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
     } else if (sym.footprint) {
       const [w, d] = [def.size[0] / 1000, def.size[1] / 1000];
-      if (def.shape === "cilindro") {
+      if (shape === "cilindro") {
         prims.push({ t: "circle", c: center, r: w / 2, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
       } else {
         const corner = (su: number, sv: number): P2 => [center[0] + (r[0] * su * w + f[0] * sv * d) / 2, center[1] + (r[1] * su * w + f[1] * sv * d) / 2];
@@ -451,7 +463,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (!own && !wall && !real) {
       if (sym.footprint) {
         const [w, d] = [def.size[0] / 2000, def.size[1] / 2000];
-        const outline: SymbolPrim = def.shape === "cilindro" ? { t: "circle", c: [0, 0], r: w } : { t: "poly", pts: [[-w, -d], [w, -d], [w, d], [-w, d]], closed: true };
+        const outline: SymbolPrim = shape === "cilindro" ? { t: "circle", c: [0, 0], r: w } : { t: "poly", pts: [[-w, -d], [w, -d], [w, d], [-w, d]], closed: true };
         stops.push({ c: center, prims: [outline], r, f, k: 1 });
       } else stops.push({ c: center, prims: symPrims, r, f, k: m });
     }
@@ -492,9 +504,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       });
     }
 
-    const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : def.id;
+    const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : def.id;
     if (real && !own) {
-      if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [def.shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
+      if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
     } else if (!legend.has(legendKey) && own) {
       legend.set(legendKey, { key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
     } else if (!legend.has(legendKey)) {

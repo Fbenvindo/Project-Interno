@@ -33,6 +33,8 @@ export interface PointerContext {
   /** Objeto criado no app (ponto ou trecho) sob o cursor, se estiver na frente do modelo. */
   objectId: number | null;
   objectPoint: Vec3 | null;
+  /** Posição do cursor sobre o objeto (cena), quando conhecida (ex.: na planta: para escolher a face da caixa). */
+  cursor?: Vec3 | null;
 }
 
 /** Modo de edição: o visualizador informa a superfície sob o cursor e os cliques. */
