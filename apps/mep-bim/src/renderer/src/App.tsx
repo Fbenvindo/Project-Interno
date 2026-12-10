@@ -461,6 +461,8 @@ export function App() {
       ghost: ghostFor,
       doors: store.doors,
       underlays: store.underlays,
+      grids: model.grids,
+      visibility: store.visibility,
     };
     const drawings = new Map<string, PlanDrawing>();
     const vps: SheetViewport[] = [];
@@ -496,7 +498,7 @@ export function App() {
     };
     const result = renderSheetViews(vps, sheet.format, info, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(

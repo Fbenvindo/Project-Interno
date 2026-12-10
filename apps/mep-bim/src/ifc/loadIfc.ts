@@ -12,6 +12,7 @@ import {
   IFCRELDEFINESBYTYPE,
   IFCRELNESTS,
   IFCSPACE,
+  IFCGRID,
   IFCUNITASSIGNMENT,
   IFCMAPCONVERSION,
   IFCSITE,
@@ -26,6 +27,7 @@ import type { StoreyLevel } from "../core/points";
 import { deriveLength, deriveSize, systemsFromProps } from "../core/quantities";
 import { chainSegments, cutMesh, type P2 } from "../core/plan/section";
 import { ccw, polygonArea, type Space } from "../core/spaces";
+import type { GridAxis } from "../core/grids";
 import type { BBox, ElementInfo, PropertyGroup, PropertyValue, Vec3 } from "../core/types";
 import { compoundToDegrees, EMPTY_GEOREF, type Georef } from "../core/georef";
 import { MeshChunkBuilder, meshesOfChunks, type MeshChunk, type MeshPart } from "./meshChunks";
@@ -53,6 +55,8 @@ export interface LoadedModel {
   storeyLevels: StoreyLevel[];
   /** Ambientes (IfcSpace) com contorno em planta. */
   spaces: Space[];
+  /** Eixos do projeto (IfcGrid). */
+  grids: GridAxis[];
   /** Conversão entre coordenadas da cena e do IFC. */
   coordinates: CoordinateSystem;
   /** Ponto base (IfcSite), survey point (IfcMapConversion), sistema de referência e norte verdadeiro. */
@@ -77,6 +81,7 @@ export interface IfcData {
   storeys: string[];
   storeyLevels: StoreyLevel[];
   spaces: Space[];
+  grids?: GridAxis[];
   /** Matriz de coordenação do web-ifc (cena ⇄ IFC). */
   coordination: number[];
   georef: Georef;
@@ -102,6 +107,7 @@ export function modelFromData(d: IfcData): LoadedModel {
     storeys: d.storeys,
     storeyLevels: d.storeyLevels,
     spaces: d.spaces,
+    grids: d.grids ?? [],
     coordinates: new CoordinateSystem(d.coordination),
     georef: d.georef,
     systems: d.systems,
@@ -500,6 +506,33 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     spaces.sort((a, b) => (a.storey ?? "").localeCompare(b.storey ?? "", "pt-BR") || a.number.localeCompare(b.number, "pt-BR", { numeric: true }));
   }
 
+  // ---- Eixos (IfcGrid): cada IfcGridAxis com o nome e a linha em coordenadas do projeto ------
+  const grids: GridAxis[] = [];
+  for (const gid of idsOf(IFCGRID)) {
+    try {
+      const g = line(gid);
+      const f = placementFrame(val(g.ObjectPlacement));
+      const k = unitToMeters;
+      const toPlan = (x: number, y: number): P2 => {
+        const t = f ?? { t: [0, 0, 0] as Vec3, x: [1, 0, 0] as Vec3, y: [0, 1, 0] as Vec3 };
+        return [(t.t[0] + t.x[0] * x + t.y[0] * y) * k, (t.t[1] + t.x[1] * x + t.y[1] * y) * k];
+      };
+      const guid = String(val(g.GlobalId) ?? gid);
+      const storey = storeyOf(gid);
+      for (const aid of [...refs(g.UAxes), ...refs(g.VAxes), ...refs(g.WAxes)]) {
+        const ax = line(aid);
+        const ends = curveEnds(val(ax.AxisCurve));
+        if (!ends) continue;
+        const sameSense = val(ax.SameSense);
+        const [p, q] = sameSense === false ? [ends[1], ends[0]] : ends;
+        const tag = String(val(ax.AxisTag) ?? "").trim();
+        grids.push({ key: `${guid}|${tag}|${aid}`, tag, a: toPlan(p[0], p[1]), b: toPlan(q[0], q[1]), storey });
+      }
+    } catch {
+      /* eixo ilegível: ignora */
+    }
+  }
+
   const sortedStoreys = [...storeyInfo.values()].sort((a, b) => a.elevation - b.elevation);
   const storeys = sortedStoreys.map((s) => s.name);
   // Conferência pela geometria: se a cota do pavimento ficar muito longe da base dos seus
@@ -549,12 +582,67 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     storeys,
     storeyLevels,
     spaces,
+    grids,
     coordination: Array.from(coordinates.toJSON()),
     georef,
     systems: [...systemNames].sort((a, b) => a.localeCompare(b, "pt-BR")),
     propertyGroups,
     propertiesOf,
   };
+
+  /** Pontas (x, y no sistema do eixo) de uma curva de eixo: polilinha, linha ou curva aparada. */
+  function curveEnds(cid: number | null | undefined): [P2, P2] | null {
+    if (cid == null) return null;
+    const c = line(cid);
+    const pt = (id: unknown): P2 | null => {
+      const v = nums(val(id), "Coordinates");
+      return v ? [v[0], v[1]] : null;
+    };
+    if (Array.isArray(c.Points)) {
+      const ps = refs(c.Points).map(pt).filter((x): x is P2 => x != null);
+      return ps.length >= 2 ? [ps[0], ps[ps.length - 1]] : null;
+    }
+    if (c.Pnt != null && c.Dir != null) {
+      // IfcLine: ponto e vetor (direção × módulo); vale o trecho de 0 a 1.
+      const o = pt(c.Pnt);
+      const vec = line(val(c.Dir));
+      const d = nums(val(vec.Orientation), "DirectionRatios");
+      const mag = Number(val(vec.Magnitude)) || 1;
+      if (!o || !d) return null;
+      const l = Math.hypot(d[0], d[1]) || 1;
+      return [o, [o[0] + (d[0] / l) * mag, o[1] + (d[1] / l) * mag]];
+    }
+    if (c.BasisCurve != null) {
+      const base = curveEnds(val(c.BasisCurve));
+      if (!base) return null;
+      // Aparada por pontos (IfcCartesianPoint) ou por parâmetro na linha de base.
+      const trim = (t: unknown): P2 | null => {
+        for (const x of Array.isArray(t) ? t : []) {
+          const v = val(x);
+          if (typeof v === "number" && x && typeof x === "object" && (x as any).type === 5) {
+            try {
+              const p = pt(v);
+              if (p) return p;
+            } catch {
+              /* não é ponto */
+            }
+          }
+        }
+        for (const x of Array.isArray(t) ? t : []) {
+          const v = val(x);
+          if (typeof v === "number" && !(x && typeof x === "object" && (x as any).type === 5)) {
+            const [a, b] = base;
+            return [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v];
+          }
+        }
+        return null;
+      };
+      const a = trim(c.Trim1) ?? base[0];
+      const b = trim(c.Trim2) ?? base[1];
+      return val(c.SenseAgreement) === false ? [b, a] : [a, b];
+    }
+    return null;
+  }
 
   function safeGeoref(): Georef {
     try {

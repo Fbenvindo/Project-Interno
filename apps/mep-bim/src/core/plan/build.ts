@@ -13,6 +13,7 @@ import { chainSegments, cutMesh, type P2 } from "./section";
 import { visibleTopEdges } from "./projection";
 import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
+import { gridPlanPrims, type GridAxis } from "../grids";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
@@ -69,6 +70,8 @@ export interface PlanInput {
   doors?: Record<string, DoorOverride>;
   /** Escrever nome e área dos ambientes (padrão: sim; a camada do modelo não escreve). */
   roomLabels?: boolean;
+  /** Eixos do projeto (IfcGrid) a desenhar. */
+  grids?: GridAxis[];
   /**
    * Representação das instalações: simbólica (símbolos e linhas, padrão) ou real (tubulações,
    * equipamentos e caixas nas dimensões reais, preenchidos na cor da rede com transparência).
@@ -705,6 +708,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555" });
     }
   }
+
+  // ---- Eixos do projeto (IfcGrid) ------------------------------------------------------------
+  if (input.grids?.length) prims.push(...gridPlanPrims(input.grids, scale));
 
   // Ordem de desenho: modelo, trechos, símbolos e, por cima, os textos.
   const rank = (layer: string) => (layer.endsWith("-TEXTOS") ? 3 : layer.endsWith("-PONTOS") || layer.endsWith("-CAIXAS") ? 2 : layer.endsWith("-TRECHOS") ? 1 : 0);

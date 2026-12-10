@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import type { ElementInfo } from "../../../core/types";
-import { elementKey, toggleRule, type HideRules } from "../../../core/visibility";
+import { ANNOTATIONS, elementKey, toggleRule, type HideRules } from "../../../core/visibility";
 
 export interface VisibilityCatalog {
   models: { key: string; label: string; count: number }[];
@@ -44,7 +44,7 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
     };
   }, [catalog.elements]);
   const ql = q.trim().toLowerCase();
-  const hiddenCount = (r.models?.length ?? 0) + (r.types?.length ?? 0) + (r.systems?.length ?? 0) + (r.elements?.length ?? 0) + (r.disciplines?.length ?? 0);
+  const hiddenCount = (r.models?.length ?? 0) + (r.types?.length ?? 0) + (r.systems?.length ?? 0) + (r.elements?.length ?? 0) + (r.disciplines?.length ?? 0) + (r.annotations?.length ?? 0);
   const ghostCount = (r.ghostDisciplines?.length ?? 0) + (r.ghostTypes?.length ?? 0);
 
   const section = (
@@ -111,6 +111,19 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
       </div>
       <p className="muted small">{hint}</p>
       <input className="vis-search" placeholder="Buscar disciplina, tipo, sistema ou modelo…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="vis-section">
+        <div className="vb-head sub">Indicações</div>
+        <ul className="vis-list">
+          {ANNOTATIONS.map((a) => (
+            <li key={a.key}>
+              <label>
+                <input type="checkbox" checked={!r.annotations?.includes(a.key)} onChange={(e) => onChange(toggleRule(r, "annotations", a.key, !e.target.checked))} />
+                <span className="grow">{a.label}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
       {section("models", "Modelos IFC", catalog.models)}
       {section("disciplines", "Disciplinas", disciplines, "ghostDisciplines")}
       {section("types", "Tipos de elemento", types, "ghostTypes")}

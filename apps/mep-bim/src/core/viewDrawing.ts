@@ -18,6 +18,8 @@ import type { SheetInfo, SheetFormat } from "./plan/sheet";
 import type { PlacedPoint, StoreyLevel } from "./points";
 import { segmentElementId, type Run } from "./runs";
 import type { Space } from "./spaces";
+import { gridSectionPrims, type GridAxis } from "./grids";
+import { annotationShown, type HideRules } from "./visibility";
 import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
@@ -44,6 +46,10 @@ export interface ModelContext {
   doors?: Record<string, DoorOverride>;
   /** Fundos DWG/DXF por pavimento. */
   underlays?: Underlay[];
+  /** Eixos do projeto (IfcGrid). */
+  grids?: GridAxis[];
+  /** Visibilidade geral do projeto (indicações: eixos, cortes, ambientes). */
+  visibility?: HideRules;
 }
 
 /** Contexto sem os elementos, pontos e trechos ocultos na vista. */
@@ -82,6 +88,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     return { prims, bounds: boundsOf(prims), legend: [], scale: view.scale, storey: "", cutHeight: 0 };
   }
   const f = viewFilter(view, ctx.projectDisciplines);
+  const show = (k: "eixos" | "cortes" | "ambientes") => annotationShown(k, ctx.visibility, view.hidden);
   if (view.kind === "corte" && view.cut) {
     const d = buildSection({
       elements: ctx.elements,
@@ -97,7 +104,8 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       labels: view.labels ?? DEFAULT_LABELS,
     });
     const notes = ctx.drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
-    const prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
+    let prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
+    if (show("eixos")) prims = [...prims, ...sectionGrids(ctx.grids, view, prims)];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
   if (view.kind === "isometrico" && view.iso && view.storey) {
@@ -129,17 +137,30 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
       mepStyle: view.mepStyle,
+      roomLabels: show("ambientes"),
+      grids: show("eixos") ? ctx.grids : undefined,
     });
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...ctx.drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
-    if (view.kind === "planta") prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
+    if (view.kind === "planta" && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
     return { ...d, prims, bounds, legend: filterLegend(d.legend, f) };
   }
   return null;
+}
+
+/** Eixos que cruzam o corte, da base ao topo do desenho. */
+export function sectionGrids(grids: GridAxis[] | undefined, view: Pick<ViewDef, "cut" | "scale">, prims: import("./plan/drawing").Prim[]) {
+  if (!grids?.length || !view.cut) return [];
+  const b = boundsOf(prims);
+  if (!b) return [];
+  const { a, b: e } = view.cut;
+  const L = Math.hypot(e[0] - a[0], e[1] - a[1]);
+  const m = view.scale / 1000;
+  return gridSectionPrims(grids, a, e, L, b.min[1] - 2 * m, b.max[1] + 4 * m, view.scale);
 }
 
 export function viewSubtitle(view: ViewDef): string {

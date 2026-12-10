@@ -19,7 +19,19 @@ export interface HideRules {
   /** Disciplinas e tipos exibidos com transparência (visíveis, mas translúcidos). */
   ghostDisciplines?: string[];
   ghostTypes?: string[];
+  /** Indicações ocultas: eixos, cortes/ampliações e nomes dos ambientes. */
+  annotations?: AnnotationKind[];
 }
+
+/** Indicações das vistas que podem ser ocultadas. */
+export type AnnotationKind = "eixos" | "cortes" | "ambientes";
+export const ANNOTATIONS: { key: AnnotationKind; label: string }[] = [
+  { key: "eixos", label: "Eixos" },
+  { key: "cortes", label: "Cortes e ampliações" },
+  { key: "ambientes", label: "Nomes dos ambientes" },
+];
+/** A indicação aparece (nenhuma das regras a oculta). */
+export const annotationShown = (k: AnnotationKind, ...rules: (HideRules | null | undefined)[]) => !rules.some((r) => r?.annotations?.includes(k));
 
 export const MODEL_HOST = "principal";
 export const MODEL_PROJECT = "projeto";
