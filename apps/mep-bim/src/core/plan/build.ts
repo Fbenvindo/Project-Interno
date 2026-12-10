@@ -148,6 +148,7 @@ export const BOX_SYMBOL: Record<BoxKind, SymbolPrim[]> = {
   condulete: [{ t: "circle", c: [0, 0], r: 1.5 }, { t: "text", p: [0, 0], text: "C", height: 1.6 }],
   metalica: [sq(1.8), { t: "line", a: [-1.8, -1.8], b: [1.8, 1.8] }, { t: "line", a: [-1.8, 1.8], b: [1.8, -1.8] }],
   parede: [{ t: "poly", pts: [[-1.8, 0], [1.8, 0], [1.8, 1.4], [-1.8, 1.4]], closed: true, fill: true }],
+  "embutir-parede": [sq(1.8), { t: "text", p: [0, 0], text: "E", height: 1.6 }],
 };
 
 /** Forro (planta geral): cinza-claro com transparência. */

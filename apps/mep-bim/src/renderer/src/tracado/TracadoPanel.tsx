@@ -232,7 +232,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   );
 
   /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
-  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points), [store.runs, store.points]);
+  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
   /** Ponto locado ou trecho sob o cursor. */
   const objectCandidate = useCallback(
     (ctx: PointerContext): Candidate | null => {
@@ -741,7 +741,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     return [...groups.values()];
   }, [store.runs]);
 
-  const boxes = useMemo(() => pullBoxes(store.runs, store.points), [store.runs, store.points]);
+  const boxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
   /** Muda a instalação dos eletrodutos selecionados e os leva para a nova cota. */
   const reinstall = (runs: Run[], patch: Partial<ConduitInstall>) => {
     const changes = new Map(
@@ -1239,6 +1239,15 @@ function InstallChooser({ type, install, onChange, settings, onConfigure }: { ty
               <select value={install.floorLarge ?? "alvenaria"} onChange={(e) => onChange({ ...install, floorLarge: e.target.value as "alvenaria" | "parede" })}>
                 <option value="alvenaria">caixa em alvenaria</option>
                 <option value="parede">caixa na parede (camada única)</option>
+              </select>
+            </label>
+          )}
+          {(install.external || (install.floorLarge ?? "alvenaria") === "alvenaria") && (
+            <label title="Caixas de piso em alvenaria (paredes de 10 cm)">
+              Caixas em alvenaria:
+              <select value={install.lid ?? "jardim"} onChange={(e) => onChange({ ...install, lid: e.target.value as "jardim" | "rua" })}>
+                <option value="jardim">em jardim (tampa de concreto)</option>
+                <option value="rua">em rua (tampão de ferro fundido Ø80 cm, acima de 60 cm)</option>
               </select>
             </label>
           )}
