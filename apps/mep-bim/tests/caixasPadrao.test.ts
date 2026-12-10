@@ -29,7 +29,9 @@ describe("caixas de passagem padronizadas", () => {
     expect(jardim.lid).toBe("concreto");
     const rua = boxSpec(c("eletroduto-pead", "Ø63", 2), { mode: "piso", external: true, lid: "rua" });
     expect(rua.lid).toBe("ferro-fundido");
-    expect(rua.label).toContain("ferro fundido");
+    expect(rua.label).toContain("ferro fundido Ø80 cm");
+    // Até 60 cm o tampão de Ø80 não cabe: concreto mesmo em rua.
+    expect(boxSpec(c("eletroduto-pvc", "Ø40", 1), { mode: "piso", lid: "rua" }).lid).toBe("concreto");
   });
 
   it("embutida na parede: 4×4\" de PVC; acima, chapa de aço da tabela (60×60 só com 10 e 12 cm)", () => {

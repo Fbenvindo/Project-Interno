@@ -2,7 +2,7 @@
 // eletroduto principal, z perpendicular a ele na horizontal, y para cima; origem no eixo do eletroduto.
 import type { ComponentMesh } from "./library";
 import type { BoxSpec, InstallMode } from "./conduits";
-import { MASONRY_WALL } from "./conduits";
+import { CAST_IRON_LID, MASONRY_WALL } from "./conduits";
 
 type RGB = [number, number, number];
 type V3 = [number, number, number];
@@ -217,8 +217,10 @@ export function boxMesh(spec: BoxSpec, mode: InstallMode, cover = 200): Componen
       b.cube([w / 2 + T / 2, y, 0], [T, d, w], C.tijolo);
       b.cube([0, bottom - 50, 0], [w, 100, w], C.brita);
       if (spec.lid === "ferro-fundido") {
-        b.cube([0, top - 10, 0], [O, 20, O], C.ferro);
-        b.cube([0, top + 6, 0], [w + 40, 12, w + 40], [75, 78, 82]);
+        // Laje de concreto sobre a caixa com o tampão circular de ferro fundido (Ø80 cm) no centro.
+        b.cube([0, top - 50, 0], [O, 100, O], C.concreto);
+        b.prism([0, top + 2, 0], 1, CAST_IRON_LID / 2 + 30, 4, C.ferro, 48);
+        b.prism([0, top + 6, 0], 1, CAST_IRON_LID / 2, 6, [75, 78, 82], 48);
       } else {
         b.cube([0, top - 40, 0], [w + 60, 80, w + 60], C.concreto);
         for (const s of [-1, 1]) b.prism([s * w * 0.3, top + 4, 0], 0, 6, 60, C.ferro, 8);

@@ -566,6 +566,9 @@ export const FLOOR_BOXES: { side: number; depth: number; layers: 1 | 2 }[] = [
   { side: 1200, depth: 1800, layers: 2 },
 ];
 
+/** Tampão circular de ferro fundido das caixas de piso em rua (diâmetro, mm). */
+export const CAST_IRON_LID = 800;
+
 /** Espessura das paredes de alvenaria das caixas de piso (mm). */
 export const MASONRY_WALL = 100;
 
@@ -671,10 +674,11 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide
     // Fundo abaixo dos eletrodutos: recobrimento + altura dos tubos (com meia bitola de folga em cima e embaixo).
     const cover = install.mode === "canaleta" ? settings.canaleta.profundidade : install.external ? settings.piso.externa : settings.piso.profundidade;
     const minDepth = cover + req[1];
-    const lid = install.lid === "rua" ? "ferro-fundido" : "concreto";
-    const lidLabel = lid === "concreto" ? "tampa de concreto" : "tampa de ferro fundido";
     const pick = FLOOR_BOXES.find((b) => b.layers === layers && b.side >= req[0] - 1e-6 && b.depth >= minDepth - 1e-6);
     const dims: [number, number, number] = pick ? [pick.side, pick.side, pick.depth] : [Math.max(300, ceilTo(req[0], 100)), Math.max(300, ceilTo(req[0], 100)), ceilTo(minDepth, 100)];
+    // Rua: tampão circular de ferro fundido Ø80 cm (só cabe nas caixas acima de 60 cm); jardim e as menores: concreto.
+    const lid = install.lid === "rua" && dims[0] > 600 ? "ferro-fundido" : "concreto";
+    const lidLabel = lid === "concreto" ? "tampa de concreto" : `tampão de ferro fundido Ø${CAST_IRON_LID / 10} cm`;
     return {
       kind: "alvenaria",
       label: `${BOX_LABEL.alvenaria} ${cmDims(dims)}${layers === 2 ? " (2 camadas)" : ""}, ${lidLabel}`,

@@ -1247,7 +1247,7 @@ function InstallChooser({ type, install, onChange, settings, onConfigure }: { ty
               Caixas em alvenaria:
               <select value={install.lid ?? "jardim"} onChange={(e) => onChange({ ...install, lid: e.target.value as "jardim" | "rua" })}>
                 <option value="jardim">em jardim (tampa de concreto)</option>
-                <option value="rua">em rua (tampa de ferro fundido)</option>
+                <option value="rua">em rua (tampão de ferro fundido Ø80 cm, acima de 60 cm)</option>
               </select>
             </label>
           )}
