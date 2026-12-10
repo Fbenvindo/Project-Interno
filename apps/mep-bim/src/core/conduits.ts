@@ -1033,6 +1033,11 @@ export function boxFaceAt(p: Pick<PlacedPoint, "position" | "rotation" | "assemb
   return [axis[0] * sg + 0, 0, axis[2] * sg + 0];
 }
 
+/** Forma padrão dos eletrodutos de iluminação: no entreforro. */
+export const LIGHTING_INSTALL_MODE: InstallMode = "entreforro";
+/** Ponto de iluminação (luminária, caixa de passagem do teto…). */
+export const isLightingPoint = (p: Pick<PlacedPoint, "componentId">) => p.componentId !== "caixa-octogonal-laje" && COMPONENT_BY_ID[p.componentId]?.systemType === "LIGHTING";
+
 /** Caixa do teto (alimentação das luminárias) conforme a instalação dos eletrodutos que chegam nela. */
 export type CeilingBoxKind = "caixa-4x4" | "condulete" | "octogonal";
 export const CEILING_BOX_LABEL: Record<CeilingBoxKind, string> = {

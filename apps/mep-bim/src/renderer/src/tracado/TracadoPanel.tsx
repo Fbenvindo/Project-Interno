@@ -56,6 +56,8 @@ import { levelBelow,
   pointAnchor,
   wallNormalOf,
   isJunctionBox,
+  isLightingPoint,
+  LIGHTING_INSTALL_MODE,
   boxFaceAt,
   boxIndexOf,
   fitToBoxes,
@@ -161,7 +163,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     // Cada rede tem as suas formas de instalação: se a atual não vale para ela, usa a padrão.
     setInstall((cur) => (typeAllowed(t, cur.mode) ? cur : defaultInstallFor(t)));
   };
+  /** O usuário escolheu a forma de instalação: o padrão da iluminação não a troca mais. */
+  const installTouched = useRef(false);
   const chooseInstall = (next: ConduitInstall) => {
+    installTouched.current = true;
     setInstall(next);
     // Aparente exige eletroduto rígido.
     if (isConduitType(type) && !typeAllowed(type, next.mode)) chooseType(RUN_TYPES.find((t) => isConduitType(t) && typeAllowed(t, next.mode) && (!typeIds || typeIds.includes(t.id)))?.id ?? "eletroduto-pvc");
@@ -184,6 +189,26 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const pointById = useMemo(() => new Map(store.points.map((p) => [p.id, p])), [store.points]);
   const runById = useMemo(() => new Map(store.runs.map((r) => [r.id, r])), [store.runs]);
   const selectedPoints = useMemo(() => store.points.filter((p) => selection.includes(p.id)), [store.points, selection]);
+  /**
+   * Iluminação: eletroduto no entreforro por padrão (sem forro, o usuário escolhe "aparente na
+   * laje" e as caixas viram conduletes). Só troca a forma padrão, nunca uma escolhida pelo usuário.
+   */
+  const lightingDefault = useCallback(() => {
+    const L = live.current;
+    if (installTouched.current || !isConduitType(L.type) || L.install.mode !== DEFAULT_INSTALL.mode) return;
+    const next: ConduitInstall = { ...L.install, mode: LIGHTING_INSTALL_MODE };
+    L.install = next;
+    setInstall(next);
+    if (!typeAllowed(L.type, next.mode)) chooseType(RUN_TYPES.find((t) => isConduitType(t) && typeAllowed(t, next.mode) && (!typeIds || typeIds.includes(t.id)))?.id ?? "eletroduto-pvc");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typeIds]);
+  // Sistema de iluminação ou pontos de iluminação selecionados para ligar: entreforro.
+  useEffect(() => {
+    if (/ilumina/i.test(system)) lightingDefault();
+  }, [system, lightingDefault]);
+  useEffect(() => {
+    if (selectedPoints.length && selectedPoints.every(isLightingPoint)) lightingDefault();
+  }, [selectedPoints, lightingDefault]);
   const selectedRunIds = useMemo(() => [...new Set(selection.map(runIdOfElement).filter((x): x is number => x != null))], [selection]);
   const selectedRuns = useMemo(() => store.runs.filter((r) => selectedRunIds.includes(r.id)), [store.runs, selectedRunIds]);
 
@@ -584,6 +609,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         if (!c) return;
         const last = L.draft[L.draft.length - 1];
         if (!last) {
+          // Começando num ponto de iluminação (luminária, caixa do teto): entreforro por padrão.
+          const sp = c.snap === "ponto" ? store.points.find((q) => distance(pointAnchor(q), c.point) < 1e-4) : undefined;
+          if (sp && isLightingPoint(sp)) lightingDefault();
           startFace.current = c.face ? { point: c.point, n: c.face } : null;
           setDraft(startAt(c));
           return;
@@ -617,7 +645,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());
