@@ -171,7 +171,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.choices && Object.keys(data.choices.variants).length ? { variantes: data.choices.variants } : {}),
     ...(data.installSettings ? { instalacoes: data.installSettings } : {}),
     ...(data.profile?.floors.length || (data.profile?.towers.length ?? 0) > 1 ? { empreendimento: data.profile! } : {}),
-    ...(!isEmptyRules(data.visibility) ? { visibilidade: data.visibility } : {}),
+    ...(!isEmptyRules(data.visibility) || data.visibility?.annotations?.length || data.visibility?.ghostDisciplines?.length || data.visibility?.ghostTypes?.length ? { visibilidade: data.visibility } : {}),
     ...(data.doors && Object.keys(data.doors).length ? { portas: data.doors } : {}),
     ...(data.arch?.length ? { arquitetura: writeArch(data.arch) } : {}),
     ...(data.underlays?.length ? { fundos: data.underlays } : {}),

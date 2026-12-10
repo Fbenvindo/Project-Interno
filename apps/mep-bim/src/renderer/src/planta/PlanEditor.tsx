@@ -28,6 +28,8 @@ import { displayTransform, transformPrims, transformSnapGeometry, viewAngle } fr
 import { draftDistance, isDraftId, type DimRef, type DraftEntity } from "../../../core/draft";
 import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../core/views";
+import { annotationShown, type AnnotationKind } from "../../../core/visibility";
+import { sectionGrids } from "../../../core/viewDrawing";
 import { buildIsometric } from "../../../core/plan/isometric";
 import { buildSection } from "../../../core/plan/elevation";
 import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
@@ -224,9 +226,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
   }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
+  // Indicações (eixos, cortes, nomes dos ambientes): visibilidade geral e da vista.
+  const shows = (k: AnnotationKind) => annotationShown(k, store.visibility, viewDef?.hidden);
+  const showGrids = shows("eixos");
+  const showCuts = shows("cortes");
+  const showRooms = shows("ambientes");
   const mepFull = useMemo(() => {
     if (isSection) {
-      const prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
+      let prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
+      if (showGrids) prims = [...prims, ...sectionGrids(model.grids, { cut: viewDef!.cut, scale: SCALE }, baseFull.prims)];
       return { prims, bounds: null, legend: [], scale: SCALE, storey, cutHeight };
     }
     const d = buildPlan({
@@ -247,16 +255,18 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         draftView,
         range,
         mepStyle,
+        roomLabels: showRooms,
+        grids: showGrids && !isIso ? model.grids : undefined,
       });
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
-    if (!viewDef || viewDef.kind === "planta")
+    if (showCuts && (!viewDef || viewDef.kind === "planta"))
       prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays, showGrids, showCuts, showRooms, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);

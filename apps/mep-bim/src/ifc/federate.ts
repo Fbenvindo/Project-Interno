@@ -2,6 +2,7 @@
 // modelo principal, alinhados pelas coordenadas do projeto (as do IFC de cada um).
 import { storeyAt } from "../core/points";
 import type { Space } from "../core/spaces";
+import { mergeGrids, type GridAxis } from "../core/grids";
 import type { Discipline, ElementInfo, PropertyGroup, Vec3 } from "../core/types";
 import type { ElementMesh, LoadedModel } from "./loadIfc";
 import { fromMap, toMap, type MapConversion } from "../core/georef";
@@ -67,6 +68,8 @@ export interface LinkData {
   elements: ElementInfo[];
   meshes: ElementMesh[];
   spaces: Space[];
+  /** Eixos (IfcGrid) em coordenadas do projeto do principal. */
+  grids?: GridAxis[];
   /** Assinatura do alinhamento usado (para refazer quando mudar). */
   alignKey: string;
   /** Aviso do alinhamento (ex.: sem survey point). */
@@ -153,7 +156,12 @@ export function prepareLink(
     });
     return { ...s, expressID: base + s.expressID, polygon, floorY, topY: yToHost(s.topY), storey: levels.length ? storeyAt(floorY + 0.05, levels) : s.storey };
   });
-  return { id, slot, raw, elements, meshes, spaces, alignKey: alignKey(align, hostMap), warning };
+  const toHost = ([x, y]: [number, number]): [number, number] => {
+    const q = ifcMap([x, y, 0]);
+    return [q[0], q[1]];
+  };
+  const grids = (raw.grids ?? []).map((g): GridAxis => ({ ...g, a: toHost(g.a), b: toHost(g.b), storey: null }));
+  return { id, slot, raw, elements, meshes, spaces, grids, alignKey: alignKey(align, hostMap), warning };
 }
 
 export const alignKey = (a: LinkAlign, hostMap: MapConversion | null) =>
@@ -183,6 +191,7 @@ export function federate(host: LoadedModel, links: { data: LinkData; meta: LinkM
     elements: [...host.elements, ...visible.flatMap((l) => withDiscipline(l.data.elements, l.meta.discipline))],
     meshes: [...host.meshes, ...visible.flatMap((l) => l.data.meshes)],
     spaces,
+    grids: mergeGrids(host.grids ?? [], ...visible.map((l) => l.data.grids ?? [])),
     systems: [...new Set([...host.systems, ...visible.flatMap((l) => l.data.raw.systems)])].sort((a, b) => a.localeCompare(b, "pt-BR")),
     getProperties(id: number): PropertyGroup[] {
       const slot = linkSlotOf(id);
