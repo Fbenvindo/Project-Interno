@@ -16,7 +16,8 @@ export type ModuleKind =
   | "tv"
   | "cego";
 export type Install = "embutida" | "aparente";
-export type BoxSize = "4x2" | "4x4";
+/** 20x20: caixa 20×20×12 cm (ponto de força acima de 50 A). */
+export type BoxSize = "4x2" | "4x4" | "20x20";
 
 export interface ModuleDef {
   label: string;
@@ -60,13 +61,14 @@ export interface DeviceAssembly {
 export const DEFAULT_WALL_FINISH = 25;
 
 /** Caixa embutida (mm): largura × altura × profundidade (4×2 vertical: 2" de largura e 4" de altura). */
-export const embeddedBoxSize = (box: BoxSize): [number, number, number] => (box === "4x2" ? [51, 102, 50] : [102, 102, 50]);
+export const embeddedBoxSize = (box: BoxSize): [number, number, number] => (box === "4x2" ? [51, 102, 50] : box === "20x20" ? [200, 200, 120] : [102, 102, 50]);
 
-export const capacity = (box: BoxSize) => (box === "4x2" ? 3 : 6);
+export const capacity = (box: BoxSize) => (box === "4x2" ? 3 : box === "20x20" ? 1 : 6);
 export const slotsUsed = (modules: ModuleKind[]) => modules.reduce((s, m) => s + (MODULES[m]?.slots ?? 1), 0);
 
 /** Caixa embutida 4×2/4×4 ou condulete simples/duplo (aparente). */
 export function boxLabel(a: Pick<DeviceAssembly, "install" | "box">): string {
+  if (a.box === "20x20") return a.install === "embutida" ? "Caixa 20×20×12 cm embutida" : "Caixa 20×20×12 cm aparente";
   if (a.install === "embutida") return a.box === "4x2" ? "Caixa 4×2 embutida" : "Caixa 4×4 embutida";
   return a.box === "4x2" ? "Condulete simples aparente" : "Condulete duplo aparente";
 }
@@ -75,7 +77,7 @@ export function boxLabel(a: Pick<DeviceAssembly, "install" | "box">): string {
 export function assemblyProblem(a: DeviceAssembly): string | null {
   const used = slotsUsed(a.modules);
   if (!a.modules.length) return "Sem módulos.";
-  if (used > capacity(a.box)) return `${used} módulos não cabem em ${a.box === "4x2" ? "4×2 / condulete simples (máx. 3)" : "4×4 / condulete duplo (máx. 6)"}.`;
+  if (used > capacity(a.box)) return `${used} módulos não cabem em ${a.box === "4x2" ? "4×2 / condulete simples (máx. 3)" : a.box === "20x20" ? "caixa 20×20×12 cm (só o ponto de força)" : "4×4 / condulete duplo (máx. 6)"}.`;
   const tel = a.modules.filter(isTelecomModule).length;
   const elet = a.modules.filter((m) => !isTelecomModule(m) && MODULES[m].kind !== "cego").length;
   if (tel && elet) return "Telecom/TV e módulos elétricos devem ficar em caixas separadas.";
@@ -86,12 +88,13 @@ export function assemblyProblem(a: DeviceAssembly): string | null {
 export function normalizeAssembly(a: DeviceAssembly): DeviceAssembly {
   let modules = [...a.modules];
   while (slotsUsed(modules) > 6) modules = modules.slice(0, -1);
-  const box: BoxSize = slotsUsed(modules) > 3 ? "4x4" : a.box;
+  const box: BoxSize = a.box === "20x20" && slotsUsed(modules) > 1 ? "4x4" : slotsUsed(modules) > 3 ? "4x4" : a.box;
   return { ...a, box, modules };
 }
 
 /** Dimensões (mm) do ponto montado: largura × profundidade (para fora da parede) × altura. */
 export function assemblySize(a: Pick<DeviceAssembly, "install" | "box">): [number, number, number] {
+  if (a.box === "20x20") return a.install === "embutida" ? [220, 10, 220] : [206, 120, 206];
   if (a.install === "embutida") return a.box === "4x2" ? [75, 10, 120] : [120, 10, 120];
   return a.box === "4x2" ? [70, 55, 130] : [130, 55, 130];
 }
@@ -172,8 +175,26 @@ export function deviceMaterials(assemblies: DeviceAssembly[]): { description: st
   const add = (k: string, n = 1) => rows.set(k, (rows.get(k) ?? 0) + n);
   for (const a of assemblies) {
     add(boxLabel(a));
-    add(`Suporte e placa ${a.box === "4x2" ? "4×2" : "4×4"} (${a.install})`);
+    add(a.box === "20x20" ? `Tampa 20×20 com saída de fio (${a.install})` : `Suporte e placa ${a.box === "4x2" ? "4×2" : "4×4"} (${a.install})`);
     for (const m of a.modules) add(`Módulo: ${MODULES[m].label}`);
   }
   return [...rows.entries()].map(([description, quantity]) => ({ description, quantity })).sort((x, y) => x.description.localeCompare(y.description, "pt-BR"));
+}
+
+/** Corrente do ponto (A) pelos parâmetros: potência (VA) ÷ tensão (V). */
+export function pointCurrent(params: Record<string, string | number>): number {
+  const va = Number(params["Potência"]);
+  const v = Number(params["Tensão"]) || 127;
+  return Number.isFinite(va) && va > 0 ? va / v : 0;
+}
+
+/** Caixa do ponto de força pela corrente: até 25 A 4×2 (condulete simples), até 50 A 4×4 (duplo); acima, 20×20×12 cm. */
+export const powerBoxFor = (currentA: number): BoxSize => (currentA <= 25 + 1e-9 ? "4x2" : currentA <= 50 + 1e-9 ? "4x4" : "20x20");
+
+/** Ponto de força sozinho na caixa: a caixa segue a corrente; os demais conjuntos não mudam. */
+export function applyPowerBox(a: DeviceAssembly, currentA: number): DeviceAssembly {
+  const only = a.modules.length > 0 && a.modules.every((m) => m === "forca");
+  if (!only) return a;
+  const box = powerBoxFor(currentA);
+  return box === a.box ? a : { ...a, box, modules: ["forca"] };
 }

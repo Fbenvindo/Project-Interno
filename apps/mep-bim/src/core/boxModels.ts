@@ -218,7 +218,7 @@ export function boxMesh(spec: BoxSpec, mode: InstallMode, cover = 200): Componen
       b.cube([0, bottom - 50, 0], [w, 100, w], C.brita);
       if (spec.lid === "ferro-fundido") {
         // Laje de concreto sobre a caixa com o tampão circular de ferro fundido (Ø80 cm) no centro.
-        b.cube([0, top - 50, 0], [O, 100, O], C.concreto);
+        b.cube([0, top - 50, 0], [O + 20, 100, O + 20], C.concreto);
         b.prism([0, top + 2, 0], 1, CAST_IRON_LID / 2 + 30, 4, C.ferro, 48);
         b.prism([0, top + 6, 0], 1, CAST_IRON_LID / 2, 6, [75, 78, 82], 48);
       } else {
@@ -243,3 +243,13 @@ export function cachedBoxMesh(spec: BoxSpec, mode: InstallMode, cover = 200): Co
   }
   return m;
 }
+
+/** Cor do material dos eletrodutos no 3D (modo de cor original). */
+export const RUN_MATERIAL_COLOR: Record<string, string> = {
+  "eletroduto-pvc": "#2a2a2a",
+  "eletroduto-aco-eletrolitico": "#cfd4d9",
+  "eletroduto-aco": "#9ea4a6",
+  "eletroduto-flexivel": "#f4c20d",
+  "eletroduto-flexivel-reforcado": "#ef7a12",
+  "eletroduto-pead": "#1c1c1c",
+};
