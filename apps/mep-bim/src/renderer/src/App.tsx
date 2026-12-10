@@ -52,6 +52,7 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
+import { cachedBoxMesh } from "../../core/boxModels";
 import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
@@ -279,7 +280,7 @@ export function App() {
   const [designing, setDesigning] = useState<ElementDesign | null>(null);
   const pointElements = useMemo(() => store.points.map(pointToElement), [store.points]);
   const runElementList = useMemo(() => (model ? runElements(store.runs, model.storeyLevels) : []), [store.runs, model]);
-  const boxes = useMemo(() => pullBoxes(store.runs, store.points), [store.runs, store.points]);
+  const boxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
   const boxElementList = useMemo(() => (model ? boxElements(boxes, store.runs, model.storeyLevels) : []), [boxes, store.runs, model]);
   // Arquitetura e estrutura modeladas no app: entram como elementos de modelo (plantas, cortes, 3D).
   const archPieces = useMemo(() => (model ? buildArch(store.arch, model.coordinates) : []), [store.arch, model]);
@@ -658,16 +659,23 @@ export function App() {
       };
     });
     // Caixas de passagem dos eletrodutos, alinhadas ao eletroduto principal.
-    const boxVisuals = boxes.map((b) => ({
-      id: -(900_000 + b.index),
-      shape: "caixa" as const,
-      size: [b.spec.dims[0] / 1000, b.spec.dims[1] / 1000, b.spec.dims[2] / 1000] as Vec3,
-      position: b.position,
-      rotation: Math.atan2(-b.dir[2], b.dir[0]),
-      color: "#B45309",
-    }));
+    // Modelo 3D próprio de cada tipo (cores reais no modo de cor original).
+    const S = store.installSettings;
+    const boxVisuals = boxes.map((b) => {
+      const r = Math.max(0, ...store.runs.filter((x) => b.runIds.includes(x.id)).map((x) => x.size.width / 2));
+      const cover = (b.install.mode === "canaleta" ? S.canaleta.profundidade : b.install.external ? S.piso.externa : S.piso.profundidade) + r;
+      return {
+        id: -(900_000 + b.index),
+        shape: "caixa" as const,
+        size: [b.spec.dims[0] / 1000, b.spec.dims[1] / 1000, b.spec.dims[2] / 1000] as Vec3,
+        position: b.position,
+        rotation: Math.atan2(-b.dir[2], b.dir[0]),
+        color: "#B45309",
+        mesh: cachedBoxMesh(b.spec, b.install.mode, cover),
+      };
+    });
     viewerRef.current?.setExtras("runs", [...visuals, ...fittings, ...boxVisuals]);
-  }, [store.runs, model, boxes]);
+  }, [store.runs, model, boxes, store.installSettings]);
 
   // Arquitetura e estrutura na cena: como malhas de modelo (blocos, seleção, cores, cortes).
   // Só o que mudou sai e entra de novo; abrir outro modelo limpa a cena (e a lista).

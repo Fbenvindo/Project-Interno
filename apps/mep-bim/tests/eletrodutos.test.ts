@@ -92,21 +92,22 @@ describe("dimensão das caixas", () => {
     expect(two.dims[0]).toBe(250);
   });
 
-  it("piso interno: ferro fundido 4×4 até 1\"; acima, alvenaria (mín. 30×30×30)", () => {
+  it("piso interno: ferro fundido 4×4 até 1\"; acima, alvenaria (mín. 30×30×40)", () => {
     expect(boxSpec([{ size: size("eletroduto-pvc", "Ø32"), type: T("eletroduto-pvc") }], { mode: "piso" }).kind).toBe("ferro-fundido");
     const big = boxSpec([{ size: size("eletroduto-pvc", "Ø40"), type: T("eletroduto-pvc") }], { mode: "piso" });
     expect(big.kind).toBe("alvenaria");
-    expect(big.dims).toEqual([300, 300, 300]);
+    expect(big.dims).toEqual([300, 300, 400]);
     expect(boxSpec([{ size: size("eletroduto-pvc", "Ø40"), type: T("eletroduto-pvc") }], { mode: "piso", floorLarge: "parede" }).kind).toBe("parede");
   });
 
-  it("externa em alvenaria com matriz de tubos", () => {
+  it("externa em alvenaria: em fileira ou em 2 camadas (caixas de 180 cm)", () => {
     const tubos = Array.from({ length: 6 }, () => ({ size: size("eletroduto-pead", "Ø110"), type: T("eletroduto-pead") }));
     const linha = boxSpec(tubos, { mode: "piso", external: true });
     const matriz = boxSpec(tubos, { mode: "piso", external: true, matrix: { cols: 3, rows: 2 } });
-    expect(linha.dims[0]).toBeGreaterThan(matriz.dims[0]);
-    expect(matriz.dims[1]).toBeGreaterThan(linha.dims[1] - 1);
-    expect(Math.min(...matriz.dims)).toBeGreaterThanOrEqual(300);
+    expect(linha.dims).toEqual([1200, 1200, 1400]);
+    expect(linha.layers).toBe(1);
+    expect(matriz.dims).toEqual([1000, 1000, 1800]);
+    expect(matriz.layers).toBe(2);
   });
 
   it("aparente: PVC de sobrepor; aço até 1\" condulete, até 2\" caixa metálica", () => {

@@ -32,6 +32,8 @@ export interface ConduitInstall {
   floorLarge?: "alvenaria" | "parede";
   /** Altura livre: eixo acima do piso (m), informada pelo usuário. */
   height?: number;
+  /** Caixas de piso em alvenaria: em jardim (tampa de concreto, padrão) ou em rua (tampa de ferro fundido). */
+  lid?: "jardim" | "rua";
 }
 
 export const INSTALL_LABEL: Record<InstallMode, string> = {
@@ -526,7 +528,7 @@ export function longestStretch(run: Run, sites: BoxSite[]): { length: number; cu
 
 // ---- Caixas de passagem: tipo e dimensão -----------------------------------------------------
 
-export type BoxKind = "octogonal-pvc" | "ferro-fundido" | "alvenaria" | "pvc-sobrepor" | "condulete" | "metalica" | "parede" | "pvc-embutir";
+export type BoxKind = "octogonal-pvc" | "ferro-fundido" | "alvenaria" | "pvc-sobrepor" | "condulete" | "metalica" | "parede" | "pvc-embutir" | "embutir-parede";
 
 export const BOX_LABEL: Record<BoxKind, string> = {
   "octogonal-pvc": "Caixa octogonal PVC 4×4\" (laje)",
@@ -537,7 +539,49 @@ export const BOX_LABEL: Record<BoxKind, string> = {
   metalica: "Caixa de passagem metálica",
   parede: "Caixa de passagem na parede (camada única)",
   "pvc-embutir": "Caixa de passagem PVC de embutir (laje)",
+  "embutir-parede": "Caixa de passagem de embutir na parede (chapa de aço)",
 };
+
+/** Caixas de aço de sobrepor (só aparentes, em parede ou teto), mm: lado × lado × profundidade. */
+export const STEEL_BOXES: [number, number, number][] = [
+  [200, 200, 100],
+  [300, 300, 150],
+  [400, 400, 200],
+  [600, 600, 200],
+  [800, 800, 200],
+  [1000, 1000, 200],
+];
+
+/** Caixas de piso em alvenaria (paredes de 10 cm), medidas internas em mm; 2 camadas de eletrodutos só nas de 180 cm. */
+export const FLOOR_BOXES: { side: number; depth: number; layers: 1 | 2 }[] = [
+  { side: 300, depth: 400, layers: 1 },
+  { side: 400, depth: 400, layers: 1 },
+  { side: 600, depth: 600, layers: 1 },
+  { side: 800, depth: 800, layers: 1 },
+  { side: 800, depth: 1400, layers: 1 },
+  { side: 1000, depth: 1000, layers: 1 },
+  { side: 1000, depth: 1400, layers: 1 },
+  { side: 1000, depth: 1800, layers: 2 },
+  { side: 1200, depth: 1400, layers: 1 },
+  { side: 1200, depth: 1800, layers: 2 },
+];
+
+/** Espessura das paredes de alvenaria das caixas de piso (mm). */
+export const MASONRY_WALL = 100;
+
+/** Caixas de embutir na parede (chapa de aço), mm: lado × profundidade. */
+export const WALL_BOXES: [number, number][] = [
+  [200, 80],
+  [200, 100],
+  [200, 120],
+  [400, 80],
+  [400, 100],
+  [400, 120],
+  [600, 100],
+  [600, 120],
+];
+
+const cmDims = (d: number[]) => d.map((v) => Math.round(v / 10)).join("×") + " cm";
 
 export interface BoxSpec {
   kind: BoxKind;
@@ -549,6 +593,11 @@ export interface BoxSpec {
   /** Medidas calculadas antes do arredondamento para a caixa comercial. */
   required: [number, number];
   warning?: string;
+  /** Caixa de piso em alvenaria: tampa e camadas de eletrodutos. */
+  lid?: "concreto" | "ferro-fundido";
+  layers?: 1 | 2;
+  /** Caixa de aço: acabamento do galvanizado (como o eletroduto). */
+  finish?: "eletrolitico" | "fogo";
 }
 
 const ceilTo = (v: number, step: number) => Math.ceil(v / step - 1e-9) * step;
@@ -575,7 +624,6 @@ function singleRow(ds: number[]): [number, number] {
 }
 
 const SQUARE_PVC = [100, 150, 200, 250, 300, 400, 500];
-const SQUARE_METAL = [100, 150, 200, 250, 300, 400, 500, 600];
 
 function pickSquare(sizes: number[], need: number): number | null {
   return sizes.find((s) => s >= need - 1e-6) ?? null;
@@ -606,7 +654,7 @@ export const MAX_PER_SIDE = 2;
  * Tipo e dimensão da caixa para os eletrodutos que passam por ela. `perSide`: maior número de
  * eletrodutos que chegam por um mesmo lado (aparente no teto: até 2 por lado, caixa 4×4").
  */
-export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide?: number): BoxSpec {
+export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide?: number, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): BoxSpec {
   const ds = conduits.map((c) => c.size.width);
   const inches = conduits.map((c) => nominalInches(c.size));
   const maxInch = Math.max(...inches);
@@ -619,13 +667,23 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide
     const cols = install.matrix?.cols ?? ds.length;
     const rows = install.matrix?.rows ?? 1;
     const req = matrixDims(ds, cols, rows);
+    const layers: 1 | 2 = rows >= 2 ? 2 : 1;
+    // Fundo abaixo dos eletrodutos: recobrimento + altura dos tubos (com meia bitola de folga em cima e embaixo).
+    const cover = install.mode === "canaleta" ? settings.canaleta.profundidade : install.external ? settings.piso.externa : settings.piso.profundidade;
+    const minDepth = cover + req[1];
+    const lid = install.lid === "rua" ? "ferro-fundido" : "concreto";
+    const lidLabel = lid === "concreto" ? "tampa de concreto" : "tampa de ferro fundido";
+    const pick = FLOOR_BOXES.find((b) => b.layers === layers && b.side >= req[0] - 1e-6 && b.depth >= minDepth - 1e-6);
+    const dims: [number, number, number] = pick ? [pick.side, pick.side, pick.depth] : [Math.max(300, ceilTo(req[0], 100)), Math.max(300, ceilTo(req[0], 100)), ceilTo(minDepth, 100)];
     return {
       kind: "alvenaria",
-      label: BOX_LABEL.alvenaria,
-      dims: [Math.max(300, ceilTo(req[0], 50)), Math.max(300, ceilTo(req[1], 50)), 300],
+      label: `${BOX_LABEL.alvenaria} ${cmDims(dims)}${layers === 2 ? " (2 camadas)" : ""}, ${lidLabel}`,
+      dims,
       count: 1,
       required: req,
-      warning,
+      lid,
+      layers,
+      warning: pick ? warning : `Eletrodutos acima das caixas de piso padronizadas (até 120×120×180 cm): caixa especial ${cmDims(dims)}.`,
     };
   };
 
@@ -641,9 +699,19 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide
   }
 
   if (install.mode === "alvenaria") {
-    // Embutido na parede: caixa de embutir 4×2/4×4 (ou maior, quadrada).
-    const s = pickSquare(SQUARE_PVC, Math.max(...need));
-    return { kind: "pvc-embutir", label: BOX_LABEL["pvc-embutir"], dims: s ? [s, s, 50] : [ceilTo(need[0], 50), ceilTo(need[1], 50), 100], count: 1, required: need };
+    // Embutido na parede: caixa 4×4" de PVC; acima, caixa de embutir de chapa de aço (tabela).
+    if (Math.max(...need) <= 100) return { kind: "pvc-embutir", label: `${BOX_LABEL["pvc-embutir"].replace(" (laje)", "")} 4×4"`, dims: [100, 100, 50], count: 1, required: need };
+    const depth = Math.max(...ds) + 30;
+    const pick = WALL_BOXES.find(([side, d]) => side >= Math.max(...need) - 1e-6 && d >= depth - 1e-6);
+    const dims: [number, number, number] = pick ? [pick[0], pick[0], pick[1]] : [ceilTo(Math.max(...need), 100), ceilTo(Math.max(...need), 100), ceilTo(depth, 10)];
+    return {
+      kind: "embutir-parede",
+      label: `${BOX_LABEL["embutir-parede"]} ${cmDims(dims)}`,
+      dims,
+      count: 1,
+      required: need,
+      warning: pick ? undefined : `Eletrodutos acima das caixas de embutir padronizadas (até 60×60×12 cm): caixa especial ${cmDims(dims)}.`,
+    };
   }
 
   if (install.mode === "laje") {
@@ -661,26 +729,29 @@ export function boxSpec(conduits: BoxConduit[], install: ConduitInstall, perSide
 
   // Aparentes (alvenaria, entreforro, laje) e canaleta perimetral
   const steel = conduits.some((c) => c.type.conduitMaterial === "aco");
+  const finish: "eletrolitico" | "fogo" = install.external || conduits.some((c) => c.type.id === "eletroduto-aco") ? "fogo" : "eletrolitico";
   const ceilingApparent = install.mode === "entreforro" || install.mode === "laje-aparente";
   // Teto aparente: caixa 4×4" com até 2 eletrodutos (até 1") por lado.
   if (ceilingApparent && perSide != null && perSide <= MAX_PER_SIDE && maxInch <= 1 + 1e-6) {
     const kind: BoxKind = steel ? "metalica" : "pvc-sobrepor";
-    return { kind, label: `${BOX_LABEL[kind]} 4×4"`, dims: [100, 100, steel ? 60 : 50], count: 1, required: need };
+    return { kind, label: `${BOX_LABEL[kind]} 4×4"`, dims: [100, 100, steel ? 60 : 50], count: 1, required: need, ...(steel ? { finish } : {}) };
   }
   const sideWarning =
     ceilingApparent && perSide != null && perSide > MAX_PER_SIDE ? `Mais de ${MAX_PER_SIDE} eletrodutos por um mesmo lado da caixa: redistribua as entradas para usar a caixa 4×4".` : undefined;
   if (steel) {
     if (maxInch <= 1 + 1e-6) {
-      return { kind: "condulete", label: `${BOX_LABEL.condulete} até 1"`, dims: [ceilTo(Math.max(...ds) * 2.2, 10), ceilTo(Math.max(...ds) * 2.2, 10), 60], count: conduits.length, required: need };
+      return { kind: "condulete", finish, label: `${BOX_LABEL.condulete} até 1"`, dims: [ceilTo(Math.max(...ds) * 2.2, 10), ceilTo(Math.max(...ds) * 2.2, 10), 60], count: conduits.length, required: need };
     }
-    const s = pickSquare(SQUARE_METAL, Math.max(...need));
+    const pick = STEEL_BOXES.find(([side]) => side >= Math.max(...need) - 1e-6);
+    const dims: [number, number, number] = pick ? [...pick] : [ceilTo(need[0], 100), ceilTo(need[1], 100), 200];
     return {
       kind: "metalica",
-      label: BOX_LABEL.metalica,
-      dims: s ? [s, s, 100] : [ceilTo(need[0], 50), ceilTo(need[1], 50), 150],
+      label: `${BOX_LABEL.metalica} ${cmDims(dims)} (${finish === "fogo" ? "galvanizada a fogo" : "galvanizada eletrolítica"})`,
+      dims,
       count: 1,
       required: need,
-      warning: maxInch > 2 + 1e-6 ? 'Eletroduto acima de 2": confira a caixa metálica com o fabricante.' : sideWarning,
+      finish,
+      warning: !pick ? `Eletrodutos acima das caixas de aço padronizadas (até 100×100×20 cm): caixa especial ${cmDims(dims)}.` : maxInch > 2 + 1e-6 ? 'Eletroduto acima de 2": confira a caixa metálica com o fabricante.' : sideWarning,
     };
   }
   const s = pickSquare(SQUARE_PVC, Math.max(...need));
@@ -837,7 +908,7 @@ const near = (a: Vec3, b: Vec3, tol: number) => Math.hypot(a[0] - b[0], a[2] - b
  * quando ficam próximos (até 30 cm), com tipo e dimensão para os tubos que passam.
  * Eletrodutos flexíveis (corrugados) ficam fora: só o traçado da rede, sem caixas calculadas.
  */
-export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): PullBox[] {
+export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): PullBox[] {
   const conduits = runs.filter((r) => isConduitRun(r) && !RUN_TYPE_BY_ID[r.typeId]?.flexible);
   if (!conduits.length) return [];
   const pointAt = (p: Vec3) => points.some((q) => distance(q.position, p) < 0.25);
@@ -903,7 +974,7 @@ export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): 
       dir,
       runIds: [...ids],
       install,
-      spec: boxSpec(list.map((r) => ({ size: r.size, type: RUN_TYPE_BY_ID[r.typeId] })), install, maxPerSide(entries)),
+      spec: boxSpec(list.map((r) => ({ size: r.size, type: RUN_TYPE_BY_ID[r.typeId] })), install, maxPerSide(entries), settings),
       reasons: [...new Set(g.sites.map((s) => s.reason))],
       entries,
     };
