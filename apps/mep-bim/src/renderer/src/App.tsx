@@ -52,7 +52,9 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { cachedBoxMesh } from "../../core/boxModels";
+import { cachedBoxMesh, RUN_MATERIAL_COLOR } from "../../core/boxModels";
+import { supportsAssembly } from "../../core/devices";
+import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
 import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
@@ -621,7 +623,15 @@ export function App() {
         // Caixa do teto: octogonal (cilindro) na laje; 4×4 ou condulete, quadrada.
         const ceil = ceilingBoxKind(p, store.runs);
         const shape = ceil ? (ceil === "octogonal" ? "cilindro" : "caixa") : def.shape;
-        return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: def.mesh };
+        // Modelo 3D próprio: placa/condulete com os módulos, caixa do ponto de força, tomada industrial.
+        const own =
+          def.mesh ??
+          (p.assembly && supportsAssembly(def)
+            ? cachedAssemblyMesh(p.assembly)
+            : def.id === "tomada-industrial"
+              ? cachedIndustrialMesh(industrialPins(p.params["Polos"] ?? "2P+T"), Number(p.params["Corrente"]) || 32)
+              : undefined);
+        return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );
   }, [store.points, store.runs, model, libraryVersion]);
@@ -644,6 +654,7 @@ export function App() {
         start: sg.start,
         end: sg.end,
         color,
+        ifcColor: RUN_MATERIAL_COLOR[r.typeId],
       }));
     });
     const fittings = runFittings(shown).map((f) => {
@@ -656,6 +667,7 @@ export function App() {
         height: f.size.height / 1000,
         position: f.position,
         color: DISCIPLINE_BY_ID[t.discipline].color,
+        ifcColor: RUN_MATERIAL_COLOR[f.typeId],
       };
     });
     // Caixas de passagem dos eletrodutos, alinhadas ao eletroduto principal.

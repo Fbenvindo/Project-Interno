@@ -12,7 +12,7 @@ import { runIdOfElement, runLength, runSegments, RUN_TYPES, RUN_TYPE_BY_ID, type
 import type { Discipline, ElementInfo, PropertyGroup, PropertyValue } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import { reseatCeiling, type CeilingResolver } from "../locacao/ceiling";
-import { assemblyKey, assemblySize, defaultAssembly, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
+import { applyPowerBox, assemblyKey, assemblySize, defaultAssembly, pointCurrent, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "../locacao/AssemblyEditor";
 import { fmtCoord, toMap, type Georef } from "../../../core/georef";
 import { pointSize } from "../../../core/points";
@@ -414,16 +414,33 @@ function PointRows({
     if (teto) return reseat(null, h);
     store.update(ids, (p) => ({ height: h, position: [p.position[0], elevationFor(COMPONENT_BY_ID[p.componentId], p.refLevel, h), p.position[2]] }), "height");
   };
-  const setParam = (name: string, v: string | number) => store.update(ids, (p) => ({ params: { ...p.params, [name]: v } }), `param:${name}`);
+  /** Ponto de força: a caixa segue a corrente (potência ÷ tensão); a peça avança/recua da parede com a profundidade. */
+  const withPowerBox = (p: PlacedPoint, params: Record<string, string | number>, a = p.assembly): Partial<PlacedPoint> => {
+    if (!a) return {};
+    const next = applyPowerBox(a, pointCurrent(params));
+    if (next === p.assembly) return {};
+    const shift = (assemblySize(next)[1] - pointSize(p, COMPONENT_BY_ID[p.componentId])[1]) / 2000;
+    return { assembly: next, position: [p.position[0] + Math.sin(p.rotation) * shift, p.position[1], p.position[2] + Math.cos(p.rotation) * shift] };
+  };
+  const setParam = (name: string, v: string | number) =>
+    store.update(
+      ids,
+      (p) => {
+        const params = { ...p.params, [name]: v };
+        return { params, ...withPowerBox(p, params) };
+      },
+      `param:${name}`,
+    );
   const asmKey = common(points, (p) => (p.assembly ? assemblyKey(p.assembly) : ""));
   const commonAssembly = !asmKey.varies && points[0].assembly ? points[0].assembly : null;
   /** Nova montagem: a peça avança/recua da parede conforme a profundidade (caixa embutida × condulete). */
   const setAssembly = (a: DeviceAssembly) =>
     store.update(ids, (p) => {
       const d = COMPONENT_BY_ID[p.componentId];
-      const shift = (assemblySize(a)[1] - pointSize(p, d)[1]) / 2000;
+      const b = applyPowerBox(a, pointCurrent(p.params));
+      const shift = (assemblySize(b)[1] - pointSize(p, d)[1]) / 2000;
       return {
-        assembly: { ...a, modules: [...a.modules] },
+        assembly: { ...b, modules: [...b.modules] },
         position: [p.position[0] + Math.sin(p.rotation) * shift, p.position[1], p.position[2] + Math.cos(p.rotation) * shift],
       };
     });

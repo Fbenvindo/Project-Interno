@@ -1,7 +1,7 @@
 // Montagem do ponto em caixa: embutida (caixa 4×2/4×4) ou aparente (condulete simples/duplo)
 // e os módulos do conjunto (tomadas, interruptores, força, telecom e TV).
 import { useState } from "react";
-import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
+import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type BoxSize, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
 
 const CHIP: Record<string, (code: string) => string> = {
   tomada: (c) => `T ${c}`,
@@ -25,8 +25,11 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
   const cap = capacity(value.box);
   const problem = assemblyProblem(value);
   const set = (patch: Partial<DeviceAssembly>) => onChange({ ...value, ...patch });
-  const caixa = (box: "4x2" | "4x4") =>
-    value.install === "embutida" ? (box === "4x2" ? "Caixa 4×2" : "Caixa 4×4") : box === "4x2" ? "Condulete simples" : "Condulete duplo";
+  const caixa = (box: BoxSize) =>
+    box === "20x20" ? "Caixa 20×20×12" : value.install === "embutida" ? (box === "4x2" ? "Caixa 4×2" : "Caixa 4×4") : box === "4x2" ? "Condulete simples" : "Condulete duplo";
+  // Ponto de força sozinho: também a caixa 20×20×12 cm (acima de 50 A). A caixa segue a corrente do ponto.
+  const onlyPower = value.modules.length > 0 && value.modules.every((m) => m === "forca");
+  const boxes: BoxSize[] = onlyPower ? ["4x2", "4x4", "20x20"] : ["4x2", "4x4"];
   return (
     <div className={`assembly ${compact ? "compact" : ""}`}>
       <div className="assembly-row">
@@ -43,7 +46,7 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
       <div className="assembly-row">
         <span className="assembly-label">Caixa</span>
         <div className="segmented">
-          {(["4x2", "4x4"] as const).map((b) => (
+          {boxes.map((b) => (
             <button key={b} className={value.box === b ? "on" : ""} onClick={() => set({ box: b })} title={`até ${capacity(b)} módulos`}>
               {caixa(b)} <span className="muted">({capacity(b)})</span>
             </button>
@@ -107,7 +110,14 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
           + módulo
         </button>
       </div>
-      {problem ? <div className="warn-text small">{problem}</div> : <div className="muted small">{boxLabel(value)}</div>}
+      {problem ? (
+        <div className="warn-text small">{problem}</div>
+      ) : (
+        <div className="muted small">
+          {boxLabel(value)}
+          {onlyPower && " — pela corrente: até 25 A 4×2 / condulete simples, até 50 A 4×4 / condulete duplo, acima caixa 20×20×12 cm."}
+        </div>
+      )}
     </div>
   );
 }

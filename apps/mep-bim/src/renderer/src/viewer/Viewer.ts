@@ -20,7 +20,8 @@ export type Visual =
   /** Nó do trecho (curva, tê ou vértice em desenho). */
   | { kind: "no"; profile: Profile; width: number; height: number; position: Vec3 };
 
-export type PointVisual = Visual & { id: number; color: string };
+/** `ifcColor`: cor do material real, usada no modo de cor original (ex.: eletroduto amarelo, aço galvanizado). */
+export type PointVisual = Visual & { id: number; color: string; ifcColor?: string };
 export type PreviewItem = Visual & { ok: boolean };
 
 export type ExtraLayer = "points" | "runs";
@@ -432,7 +433,8 @@ export class Viewer {
       mesh.userData.expressID = p.id;
       group.add(mesh);
       // Famílias com materiais: no modo de cor original, as cores do Revit/IFC.
-      const original = "mesh" in p && p.mesh?.triColors ? this.vertexColorMaterial : mat;
+      const ic = p.ifcColor ? new THREE.Color(p.ifcColor) : null;
+      const original = "mesh" in p && p.mesh?.triColors ? this.vertexColorMaterial : ic ? this.material(ic.r, ic.g, ic.b, 1) : mat;
       if (original !== mat && this.colorMode === "ifc") mesh.material = original;
       this.entries.set(p.id, { mesh, ifcMaterial: original, disciplineMaterial: mat, layer });
     }

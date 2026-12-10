@@ -70,6 +70,7 @@ const SYMBOLS: Record<string, Omit<SymbolDef, "description">> = {
   "tomada-media": { footprint: false, prims: outletTriangle("media"), labelOffset: 5 },
   "tomada-alta": { footprint: false, prims: outletTriangle("alta"), labelOffset: 5 },
   "tomada-piso": { footprint: false, prims: [box(S, S), { t: "poly", pts: tri(2.6).map(([a, b]): P2 => [a, b - 1.1]), closed: true }], labelOffset: 4 },
+  "tomada-industrial": { footprint: false, prims: [box(3.2, 3.2, [0, 1.6]), text("TI", [0, 1.6], 1.2)], labelOffset: 4.5 },
   "interruptor-simples": { footprint: false, prims: [circle(1.5, false, [0, 1.5]), text("S", [0, 1.5], 1.4)], labelOffset: 4.5 },
   "interruptor-paralelo": { footprint: false, prims: [circle(1.5, false, [0, 1.5]), text("Sp", [0, 1.5], 1.2)], labelOffset: 4.5 },
   "quadro-distribuicao": { footprint: true, prims: [], labelOffset: 4 },
