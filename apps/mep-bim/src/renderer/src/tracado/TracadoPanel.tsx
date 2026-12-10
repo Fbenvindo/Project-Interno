@@ -12,6 +12,7 @@ import {
   closestOnSegment,
   distance,
   perpendicularPath,
+  facePath,
   newRunId,
   nextRunTag,
   orthoSnap,
@@ -55,6 +56,8 @@ import { levelBelow,
   pointAnchor,
   wallNormalOf,
   isJunctionBox,
+  boxFaceAt,
+  boxIndexOf,
   fitToBoxes,
   routePoints,
   wallOffset,
@@ -97,6 +100,8 @@ interface Candidate {
   point: Vec3;
   snap: "ponto" | "trecho" | "superficie" | "plano";
   label: string;
+  /** Caixa locada: face escolhida pelo cursor (normal para fora); o eletroduto entra/sai por ela. */
+  face?: Vec3 | null;
 }
 
 const GROUPS = [...new Set(RUN_TYPES.map((t) => t.group))];
@@ -191,13 +196,23 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     [model.storeyLevels],
   );
 
+  /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
+  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points), [store.runs, store.points]);
   /** Ponto locado ou trecho sob o cursor. */
   const objectCandidate = useCallback(
     (ctx: PointerContext): Candidate | null => {
       if (ctx.objectId == null) return null;
       const p = pointById.get(ctx.objectId);
-      // Eletroduto liga no centro da caixa (embutida: dentro da parede).
-      if (p) return { point: pointAnchor(p), snap: "ponto", label: p.tag };
+      // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
+      // mais próxima do cursor define por onde o eletroduto entra (ou sai).
+      if (p) {
+        const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
+        return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
+      }
+      // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
+      const bi = boxIndexOf(ctx.objectId);
+      const box = bi != null ? autoBoxes.find((b) => b.index === bi) : undefined;
+      if (box) return { point: box.position, snap: "trecho", label: box.tag };
       const runId = runIdOfElement(ctx.objectId);
       const r = runId != null ? runById.get(runId) : undefined;
       if (r && ctx.objectPoint) {
@@ -210,7 +225,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       }
       return null;
     },
-    [pointById, runById],
+    [pointById, runById, autoBoxes],
   );
 
   /**
@@ -277,6 +292,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     },
     [store.points],
   );
+  /** Face de saída escolhida na caixa de início (clique perto da face). */
+  const startFace = useRef<{ point: Vec3; n: Vec3 } | null>(null);
   /**
    * Saída de um ponto de parede: enquanto o traçado ainda não andou na horizontal, o próximo
    * trecho vai perpendicular à parede (nunca ao longo dela). Null se não se aplica.
@@ -286,6 +303,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       if (!draft.length || isWallMode(live.current.install.mode)) return null;
       const s0 = draft[0];
       if (draft.some((v) => Math.hypot(v[0] - s0[0], v[2] - s0[2]) > 1e-6)) return null;
+      const sf = startFace.current;
+      if (sf && distance(sf.point, s0) < 1e-4) return sf.n;
       return wallNormalAt(s0);
     },
     [wallNormalAt],
@@ -360,11 +379,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
 
   /** Chegada a um ponto ou trecho: horizontal até a vertical do destino e desce/sobe até ele. */
   const arriveAt = useCallback(
-    (last: Vec3, target: Vec3): Vec3[] => {
+    (last: Vec3, target: Vec3, face?: Vec3 | null): Vec3[] => {
       const L = live.current;
-      // Pontos de parede: sai e chega perpendicular à parede.
+      // Pontos de parede: sai e chega perpendicular à parede. Caixa com face escolhida: entra por ela.
       const nFrom = exitNormal(L.draft);
-      const nTo = isWallMode(L.install.mode) ? null : wallNormalAt(target);
+      const nTo = face ?? (isWallMode(L.install.mode) ? null : wallNormalAt(target));
+      if (face) return facePath(last, target, last[1], nFrom, face);
       if (!nFrom && !nTo && isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
       return perpendicularPath(last, target, last[1], nFrom, nTo);
     },
@@ -538,7 +558,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           setStatus(`Ligar a ${c.label} pela parede, na mesma altura (${INSTALL_LABEL[link.mode]}) · ${formatNumber(runLength({ vertices: link.vertices } as Run), 2)} m · clique para finalizar`);
           return segPreview(link.vertices);
         }
-        const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point) : [last, c.point];
+        const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point, c.face) : [last, c.point];
         const legLength = runLength({ vertices: tail } as Run);
         const totalLength = runLength({ vertices: [...L.draft, ...tail.slice(1)] } as Run);
         setStatus(
@@ -564,6 +584,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         if (!c) return;
         const last = L.draft[L.draft.length - 1];
         if (!last) {
+          startFace.current = c.face ? { point: c.point, n: c.face } : null;
           setDraft(startAt(c));
           return;
         }
@@ -585,7 +606,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           return;
         }
         if (c.snap === "ponto" || c.snap === "trecho") {
-          finishRun([...L.draft, ...arriveAt(last, c.point).slice(1)]);
+          finishRun([...L.draft, ...arriveAt(last, c.point, c.face).slice(1)]);
           return;
         }
         if (distance(last, c.point) > 0.001) setDraft([...L.draft, c.point]);

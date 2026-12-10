@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { boxEntries, boxSpec, maxPerSide, pullBoxes, routePoints, shiftRunsAtBoxes, type ConduitInstall } from "../src/core/conduits";
+import { boxEntries, boxFaceAt, boxSpec, ceilingBoxKind, maxPerSide, pointAnchor, pullBoxes, routePoints, shiftRunsAtBoxes, type ConduitInstall } from "../src/core/conduits";
 import { COMPONENT_BY_ID } from "../src/core/library";
 import { defaultAssembly } from "../src/core/devices";
 import { newGuid, newPointId, type PlacedPoint } from "../src/core/points";
-import { newRunId, perpendicularPath, RUN_TYPE_BY_ID, type Run } from "../src/core/runs";
+import { facePath, newRunId, perpendicularPath, RUN_TYPE_BY_ID, type Run } from "../src/core/runs";
 import type { Vec3 } from "../src/core/types";
 
 const ENTRE: ConduitInstall = { mode: "entreforro", layout: "horizontal" };
@@ -120,5 +120,61 @@ describe("caixa por curvas junto a subida/descida: fica no trecho horizontal", (
     const d = sites[sites.length - 1].position;
     expect(d[0]).toBeCloseTo(8.2);
     expect(d[1]).toBeCloseTo(Y - 0.3);
+  });
+});
+
+describe("caixa de passagem locada no teto", () => {
+  const pt = (position: Vec3): PlacedPoint => {
+    const def = COMPONENT_BY_ID["caixa-passagem-teto"];
+    return { id: newPointId(), guid: newGuid(), componentId: def.id, tag: "CP1", position, rotation: 0, height: 0, refLevel: 0, storey: "T", system: "", params: {}, assembly: defaultAssembly(def) ?? undefined } as PlacedPoint;
+  };
+
+  it("é quadrada 4×4 (não octogonal)", () => {
+    const def = COMPONENT_BY_ID["caixa-passagem-teto"];
+    expect(def.shape).toBe("caixa");
+    expect(def.size.slice(0, 2)).toEqual([100, 100]);
+  });
+
+  it("não ganha uma caixa automática em cima dela", () => {
+    const main = conduit([[0, Y, -5], [0, Y, 5]], { mode: "laje-aparente", layout: "horizontal" });
+    const tap = conduit([[4, Y, 0], [0, Y, 0]], { mode: "laje-aparente", layout: "horizontal" });
+    expect(pullBoxes([main, tap], []).some((b) => Math.hypot(b.position[0], b.position[2]) < 0.01)).toBe(true);
+    const boxes = pullBoxes([main, tap], [pt([0, Y, 0])]);
+    expect(boxes.some((b) => Math.hypot(b.position[0], b.position[2]) < 0.3)).toBe(false);
+    expect(boxes.every((b) => b.spec.kind === "pvc-sobrepor")).toBe(true);
+  });
+});
+
+describe("caixa do teto: tipo pela instalação e face de chegada", () => {
+  const box = (position: Vec3, rotation = 0): PlacedPoint =>
+    ({ id: newPointId(), guid: newGuid(), componentId: "caixa-passagem-teto", tag: "CP", position, rotation, height: 0, refLevel: 0, storey: "T", system: "", params: {} }) as PlacedPoint;
+
+  it("4×4 no entreforro, condulete aparente sem forro, octogonal na laje", () => {
+    const b = box([0, Y, 0]);
+    const to = (mode: ConduitInstall["mode"]) => [conduit([[5, Y, 0], [0, Y, 0]], { mode, layout: "horizontal" })];
+    expect(ceilingBoxKind(b, to("entreforro"))).toBe("caixa-4x4");
+    expect(ceilingBoxKind(b, to("laje-aparente"))).toBe("condulete");
+    expect(ceilingBoxKind(b, to("laje"))).toBe("octogonal");
+    expect(ceilingBoxKind(b, [])).toBe("caixa-4x4");
+  });
+
+  it("face pelo cursor (eixos da caixa); no centro, nenhuma", () => {
+    const b = box([0, Y, 0]);
+    expect(boxFaceAt(b, [0.04, Y, 0.01])).toEqual([1, 0, 0]);
+    expect(boxFaceAt(b, [0.01, Y, -0.04])).toEqual([0, 0, -1]);
+    expect(boxFaceAt(b, [0.005, Y, 0])).toBeNull();
+  });
+
+  it("CP1 → CP6: pela face voltada para cima ou pela da direita, caminhos diferentes", () => {
+    const cp1: Vec3 = [4, Y, 0];
+    const cp6 = pointAnchor(box([0, Y, 6]));
+    // Face de cima (para −z, lado de CP1): corre em x e desce em z até a caixa.
+    expect(facePath(cp1, cp6, Y, null, [0, 0, -1])).toEqual([cp1, [0, Y, 0], cp6]);
+    // Face da direita (+x): desce em z e corre em x até a caixa.
+    expect(facePath(cp1, cp6, Y, null, [1, 0, 0])).toEqual([cp1, [4, Y, 6], cp6]);
+    // Face de trás (+z, oposta a CP1): contorna e entra por ela.
+    const back = facePath(cp1, cp6, Y, null, [0, 0, 1]);
+    expect(back[back.length - 2]).toEqual([0, Y, 6.3]);
+    expect(back[back.length - 1]).toEqual(cp6);
   });
 });

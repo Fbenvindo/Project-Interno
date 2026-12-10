@@ -376,11 +376,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (best) objectId = best.id;
       }
       let objectPoint: Vec3 | null = null;
+      let cursor: Vec3 | null = null;
       if (objectId != null) {
         const pt = store.points.find((x) => x.id === objectId);
         const runId = runIdOfElement(objectId);
         const run = runId != null ? store.runs.find((r) => r.id === runId) : undefined;
-        if (pt) objectPoint = pt.position;
+        if (pt) {
+          objectPoint = pt.position;
+          cursor = planToWorld(p, pt.position[1]);
+        }
         else if (run) {
           // Ponto do trecho mais próximo do cursor (na projeção em planta).
           let best: { d: number; v: Vec3 } | null = null;
@@ -418,7 +422,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       // A planta é de um pavimento: o ponto entra nele (o teto achado pode estar no nível do pavimento de cima).
       if (hit) hit = { ...hit, floorLevel: level };
       const top = planToWorld(p, level + 100);
-      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint } };
+      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor } };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey],

@@ -52,7 +52,7 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
+import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useTitleBlocks } from "./planta/titleBlocks";
@@ -615,10 +615,13 @@ export function App() {
     viewerRef.current?.setPoints(
       store.points.map((p) => {
         const def = COMPONENT_BY_ID[p.componentId];
-        return { id: p.id, shape: def.shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: def.mesh };
+        // Caixa do teto: octogonal (cilindro) na laje; 4×4 ou condulete, quadrada.
+        const ceil = ceilingBoxKind(p, store.runs);
+        const shape = ceil ? (ceil === "octogonal" ? "cilindro" : "caixa") : def.shape;
+        return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: def.mesh };
       }),
     );
-  }, [store.points, model, libraryVersion]);
+  }, [store.points, store.runs, model, libraryVersion]);
 
   // Trechos na cena: segmentos e conexões.
   useEffect(() => {
