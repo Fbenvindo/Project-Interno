@@ -83,6 +83,36 @@ export function typeAllowed(t: RunType, mode: InstallMode): boolean {
   return isApparent(mode) ? !t.flexible : true;
 }
 
+/**
+ * Eletroduto pela forma de instalação (elétrica):
+ * - entreforro (aparente sobre o forro): rígido de PVC;
+ * - aparente sem forro ou na alvenaria: aço galvanizado eletrolítico (interno) ou a fogo (externo);
+ * - embutido na alvenaria: corrugado PVC amarelo; na laje: corrugado reforçado laranja;
+ * - piso: corrugado reforçado (interno) ou PEAD (externo/enterrado).
+ * Null: a forma não define o material (canaleta, altura livre).
+ */
+export function conduitTypeFor(mode: InstallMode, external = false): string | null {
+  switch (mode) {
+    case "entreforro":
+      return "eletroduto-pvc";
+    case "laje-aparente":
+    case "alvenaria-aparente":
+      return external ? "eletroduto-aco" : "eletroduto-aco-eletrolitico";
+    case "alvenaria":
+      return "eletroduto-flexivel";
+    case "laje":
+      return "eletroduto-flexivel-reforcado";
+    case "piso":
+      return external ? "eletroduto-pead" : "eletroduto-flexivel-reforcado";
+    default:
+      return null;
+  }
+}
+/** Bitola do tipo mais próxima de um diâmetro (mm), ao trocar o material. */
+export function nearestSize(t: RunType, width: number) {
+  return t.sizes.reduce((best, s) => (Math.abs(s.width - width) < Math.abs(best.width - width) ? s : best), t.sizes[0]);
+}
+
 // ---- Regras por família de rede --------------------------------------------------------------
 
 /** Família de regras: elétrica e sistemas (eletrodutos, eletrocalhas), hidráulica/incêndio/gás e ar condicionado. */

@@ -111,7 +111,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#F59E0B",
     text: "#B45309",
     groups: ["Iluminação", "Tomadas e comandos", "Telecom e segurança"],
-    runs: ["eletroduto-pvc", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-pead", "eletrocalha", "eletroduto-dados"],
+    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "eletroduto-dados"],
   },
   hidraulica: {
     label: "Hidráulica",

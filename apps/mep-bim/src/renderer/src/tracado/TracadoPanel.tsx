@@ -56,6 +56,9 @@ import { levelBelow,
   pointAnchor,
   wallNormalOf,
   isJunctionBox,
+  conduitTypeFor,
+  nearestSize,
+  familyOf,
   isLightingPoint,
   LIGHTING_INSTALL_MODE,
   boxFaceAt,
@@ -153,11 +156,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [destination, setDestination] = useState<Candidate | null>(null);
   const [pickingDestination, setPickingDestination] = useState(false);
 
-  const chooseType = (id: string) => {
+  /** `keepWidth`: troca de material mantendo a bitola mais próxima (ex.: PVC Ø25 → aço 3/4"). */
+  const chooseType = (id: string, keepWidth?: number) => {
     const t = RUN_TYPE_BY_ID[id];
-    const s = t.sizes.find((x) => x.label === t.defaultSize)!;
+    const s = keepWidth != null ? nearestSize(t, keepWidth) : t.sizes.find((x) => x.label === t.defaultSize)!;
     setTypeId(id);
-    setSizeLabel(t.defaultSize);
+    setSizeLabel(s.label);
     setSystem(t.system);
     setSlope(t.slopeFor?.(s) ?? 0);
     // Cada rede tem as suas formas de instalação: se a atual não vale para ela, usa a padrão.
@@ -168,6 +172,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const chooseInstall = (next: ConduitInstall) => {
     installTouched.current = true;
     setInstall(next);
+    // Elétrica: o material do eletroduto segue a forma de instalação (PVC no entreforro, aço
+    // aparente, corrugado embutido, PEAD enterrado externo).
+    const auto = isConduitType(type) && familyOf(type) === "eletrica" && type.discipline === "eletrica" ? conduitTypeFor(next.mode, !!next.external) : null;
+    if (auto && auto !== type.id && (!typeIds || typeIds.includes(auto))) return chooseType(auto, size.width);
     // Aparente exige eletroduto rígido.
     if (isConduitType(type) && !typeAllowed(type, next.mode)) chooseType(RUN_TYPES.find((t) => isConduitType(t) && typeAllowed(t, next.mode) && (!typeIds || typeIds.includes(t.id)))?.id ?? "eletroduto-pvc");
   };
@@ -199,7 +207,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const next: ConduitInstall = { ...L.install, mode: LIGHTING_INSTALL_MODE };
     L.install = next;
     setInstall(next);
-    if (!typeAllowed(L.type, next.mode)) chooseType(RUN_TYPES.find((t) => isConduitType(t) && typeAllowed(t, next.mode) && (!typeIds || typeIds.includes(t.id)))?.id ?? "eletroduto-pvc");
+    const auto = L.type.discipline === "eletrica" ? conduitTypeFor(next.mode) : null;
+    if (auto && auto !== L.type.id && (!typeIds || typeIds.includes(auto))) chooseType(auto, L.size.width);
+    else if (!typeAllowed(L.type, next.mode)) chooseType(RUN_TYPES.find((t) => isConduitType(t) && typeAllowed(t, next.mode) && (!typeIds || typeIds.includes(t.id)))?.id ?? "eletroduto-pvc");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typeIds]);
   // Sistema de iluminação ou pontos de iluminação selecionados para ligar: entreforro.
@@ -452,20 +462,27 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const v = simplify(mode ? vertices : fitToBoxes(vertices, store.points));
       if (v.length < 2) return;
       // Rede de piso no térreo que passa fora da edificação: externa (caixas em alvenaria).
+      // Aparente (sem forro ou na parede) fora da edificação: área externa (aço a fogo).
+      const apparentOut = (L.install.mode === "laje-aparente" || L.install.mode === "alvenaria-aparente") && !mode;
       const outside =
-        L.install.mode === "piso" &&
         isConduitType(L.type) &&
         !L.install.external &&
-        v.some((p) => {
-          const f = floorAt(p[1] + 1.0);
-          return levelBelow(model.storeyLevels, f) == null && !insideAt(p[0], p[2], f);
-        });
+        ((L.install.mode === "piso" &&
+          v.some((p) => {
+            const f = floorAt(p[1] + 1.0);
+            return levelBelow(model.storeyLevels, f) == null && !insideAt(p[0], p[2], f);
+          })) ||
+          (apparentOut && v.some((p) => !insideAt(p[0], p[2], floorAt(p[1] - 0.1)))));
+      // Material de área externa no lugar do interno escolhido pela regra (eletrolítico → a fogo; corrugado → PEAD).
+      const extType = outside && L.type.discipline === "eletrica" && L.type.id === conduitTypeFor(L.install.mode, false) ? conduitTypeFor(L.install.mode, true) : null;
+      const runType = extType ? RUN_TYPE_BY_ID[extType] : L.type;
+      const runSize = extType ? nearestSize(runType, L.size.width) : L.size;
       const run: Run = {
         id: newRunId(),
         guid: newGuid(),
-        typeId: L.type.id,
-        tag: nextRunTag(store.runs, L.type.tagPrefix),
-        size: L.size,
+        typeId: runType.id,
+        tag: nextRunTag(store.runs, runType.tagPrefix),
+        size: runSize,
         system: L.system.trim(),
         slope: L.slope,
         vertices: L.slope ? applySlope(v, L.slope) : v,
@@ -732,7 +749,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const inst = { ...(r.install ?? defaultInstallFor(RUN_TYPE_BY_ID[r.typeId])), ...patch };
         const floorY = floorAt(runFloorProbeY(r));
         const mid = r.vertices[Math.floor(r.vertices.length / 2)];
-        return [r.id, applyInstall(r, inst, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings, points: store.points, floorSlab: floorSlabAt(mid[0], mid[2], floorY) })];
+        const moved = applyInstall(r, inst, { floorY, slabUnderside: slabAt(mid[0], mid[2], floorY), settings, points: store.points, floorSlab: floorSlabAt(mid[0], mid[2], floorY) });
+        // Mudou a forma: o material do eletroduto segue a regra (PVC, aço eletrolítico/a fogo, corrugado, PEAD).
+        const t = RUN_TYPE_BY_ID[r.typeId];
+        const auto = patch.mode && t && isConduitType(t) && t.discipline === "eletrica" ? conduitTypeFor(inst.mode, !!inst.external) : null;
+        if (!auto || auto === r.typeId) return [r.id, moved];
+        return [r.id, { ...moved, typeId: auto, size: nearestSize(RUN_TYPE_BY_ID[auto], r.size.width) }];
       }),
     );
     store.updateRuns([...changes.keys()], (r) => changes.get(r.id)!);
