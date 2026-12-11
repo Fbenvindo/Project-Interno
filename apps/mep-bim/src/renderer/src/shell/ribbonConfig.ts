@@ -370,6 +370,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("mec-ix", "MEC IX", "mec", "mec-ix"),
         loc("mec-xii", "MEC XII", "mec", "mec-xii"),
         loc("cofre-derivacao", "Cofre de derivação", "quadro", "cofre-derivacao"),
+        loc("qgbt", "QGBT modular", "quadro", "qgbt"),
       ],
     },
     {

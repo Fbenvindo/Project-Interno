@@ -3,6 +3,7 @@
 // As alturas são valores usuais de projeto no Brasil, servindo apenas como
 // ponto de partida: todas são editáveis no app e devem seguir o padrão do
 // cliente, o memorial e as normas aplicáveis.
+import { FORMAS, PARAM as QP, QGBT_ID, qgbtSize, SISTEMAS } from "./qgbt";
 import type { Discipline } from "./types";
 
 /** Onde o componente é fixado. */
@@ -109,6 +110,43 @@ function mecDefs(): ComponentDef[] {
   }));
 }
 
+/** Quadro geral de baixa tensão modular: o tamanho e a malha saem dos parâmetros (qgbt.ts). */
+function qgbtDef(): ComponentDef {
+  const params: ComponentParam[] = [
+    { name: "Sistema", default: "3F-127/220" },
+    { name: QP.linha, default: SISTEMAS[0].label, options: SISTEMAS.map((s) => s.label) },
+    { name: QP.forma, default: "4b", options: [...FORMAS] },
+    { name: QP.polos, default: "4P", options: ["4P", "3P"] },
+    { name: QP.entrada, unit: "A", default: 2000 },
+    { name: QP.gerador, unit: "A", default: 0 },
+    { name: QP.s160, default: 8 },
+    { name: QP.s250, default: 6 },
+    { name: QP.s400, default: 4 },
+    { name: QP.s630, default: 2 },
+    { name: QP.sGrande, default: 0 },
+    { name: QP.reserva, unit: "%", default: 25 },
+    { name: QP.definidos, default: "" },
+    { name: QP.portas, default: "Fechadas", options: ["Fechadas", "Abertas"] },
+  ];
+  return {
+    id: QGBT_ID,
+    group: "Entrada de energia",
+    label: "Quadro geral de baixa tensão (QGBT) modular",
+    discipline: "eletrica",
+    ifcType: "IFCELECTRICDISTRIBUTIONBOARD",
+    predefinedType: "SWITCHBOARD",
+    mounting: "piso",
+    defaultHeight: 0,
+    size: qgbtSize(Object.fromEntries(params.map((x) => [x.name, x.default]))),
+    shape: "caixa",
+    system: "Distribuição",
+    systemType: "ELECTRICAL",
+    tagPrefix: "QGBT",
+    funcao: "quadro-geral",
+    params,
+  };
+}
+
 type Def = Omit<ComponentDef, "params"> & { params?: ComponentParam[] };
 const def = (d: Def): ComponentDef => ({ params: [], ...d });
 
@@ -145,6 +183,7 @@ export const COMPONENTS: ComponentDef[] = [
 
   // ---- Entrada de energia (Enel, barramento blindado com medição eletrônica) ----------------
   ...mecDefs(),
+  qgbtDef(),
   def({ id: "cofre-derivacao", group: "Entrada de energia", label: "Cofre de derivação (barramento blindado)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "SWITCHDISCONNECTOR", mounting: "parede", defaultHeight: 1090, size: [320, 230, 460], shape: "caixa", system: "Entrada de energia", systemType: "ELECTRICAL", tagPrefix: "CD", params: [{ name: "Corrente", unit: "A", default: 250 }, { name: "Proteção", default: "Disjuntor", options: ["Disjuntor", "Chave seccionadora com fusíveis"] }] }),
 
   // ---- Telecom e segurança -------------------------------------------------

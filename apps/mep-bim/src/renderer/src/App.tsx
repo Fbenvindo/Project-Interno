@@ -57,6 +57,8 @@ import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "../../core/c
 import { isTrayRun, trayModels } from "../../core/tray3d";
 import { buswayModels, isBuswayRun } from "../../core/busway3d";
 import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
+import { QGBT_ID } from "../../core/qgbt";
+import { cachedQgbtMesh } from "../../core/qgbt3d";
 import type { PointVisual } from "./viewer/Viewer";
 import { supportsAssembly } from "../../core/devices";
 import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
@@ -640,7 +642,9 @@ export function App() {
                 ? cachedMecMesh(mecModelOf(def.id)!, p.params)
                 : def.id === COFRE_ID
                   ? cachedCofreMesh()
-                  : undefined);
+                  : def.id === QGBT_ID
+                    ? cachedQgbtMesh(p.params)
+                    : undefined);
         return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );

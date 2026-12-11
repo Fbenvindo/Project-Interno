@@ -40,6 +40,7 @@ import type { PointsStore } from "./usePointsStore";
 import { useProjectFiles } from "./useProjectFiles";
 import { AmbientesSection } from "./AmbientesSection";
 import { MecTools } from "./MecTools";
+import { QgbtTools } from "./QgbtTools";
 import { spaceAt, spaceLabel } from "../../../core/spaces";
 
 interface Props {
@@ -870,6 +871,7 @@ function PointEditor({
           </datalist>
         ))}
       {single && <MecTools point={single} store={store} storeyLevels={storeyLevels} />}
+      {single && <QgbtTools point={single} store={store} />}
       <datalist id="systems-list-edit">
         {systems.map((s) => (
           <option key={s} value={s} />

@@ -447,14 +447,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
     } else if (sym.footprint) {
-      const [w, d] = [def.size[0] / 1000, def.size[1] / 1000];
+      const [w, d] = [size[0] / 1000, size[1] / 1000];
       if (shape === "cilindro") {
         prims.push({ t: "circle", c: center, r: w / 2, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
       } else {
         const corner = (su: number, sv: number): P2 => [center[0] + (r[0] * su * w + f[0] * sv * d) / 2, center[1] + (r[1] * su * w + f[1] * sv * d) / 2];
         const pts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
         prims.push({ t: "poly", pts, closed: true, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
-        if (def.id === "quadro-distribuicao") {
+        if (def.id === "quadro-distribuicao" || def.id === "qgbt") {
           prims.push({ t: "poly", pts: [pts[0], pts[1], pts[2]], closed: true, weight: PEN.simbolo, fill: color, layer: `${prefix}-PONTOS`, color, id: p.id });
         }
       }
@@ -466,7 +466,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
     if (!own && !wall && !real) {
       if (sym.footprint) {
-        const [w, d] = [def.size[0] / 2000, def.size[1] / 2000];
+        const [w, d] = [size[0] / 2000, size[1] / 2000];
         const outline: SymbolPrim = shape === "cilindro" ? { t: "circle", c: [0, 0], r: w } : { t: "poly", pts: [[-w, -d], [w, -d], [w, d], [-w, d]], closed: true };
         stops.push({ c: center, prims: [outline], r, f, k: 1 });
       } else stops.push({ c: center, prims: symPrims, r, f, k: m });
@@ -482,7 +482,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
     const ident = String(p.params[IDENT_PARAM] ?? "").trim();
     if (parts.length || ident) {
-      const [w, d] = [def.size[0] / 1000, def.size[1] / 1000];
+      const [w, d] = [size[0] / 1000, size[1] / 1000];
       let at: P2;
       if (wall) {
         // Além do símbolo e, se houver contorno real, além da profundidade da peça.

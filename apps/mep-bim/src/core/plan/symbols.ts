@@ -74,6 +74,7 @@ const SYMBOLS: Record<string, Omit<SymbolDef, "description">> = {
   "interruptor-simples": { footprint: false, prims: [circle(1.5, false, [0, 1.5]), text("S", [0, 1.5], 1.4)], labelOffset: 4.5 },
   "interruptor-paralelo": { footprint: false, prims: [circle(1.5, false, [0, 1.5]), text("Sp", [0, 1.5], 1.2)], labelOffset: 4.5 },
   "quadro-distribuicao": { footprint: true, prims: [], labelOffset: 4 },
+  qgbt: { footprint: true, prims: [], labelOffset: 4 },
   "caixa-passagem-teto": { footprint: false, prims: [box(2.6, 2.6), ...x(1.3)], labelOffset: 3 },
   // Telecom e segurança
   "ponto-dados": { footprint: false, prims: [{ t: "poly", pts: tri(), closed: true }, text("D", [0, 1.05], 1.3)], labelOffset: 5 },
