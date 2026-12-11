@@ -21,7 +21,7 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
 };
 
 /** Raio de curvatura (em diâmetros): curva comercial do rígido e curvatura livre do flexível. */
-export const BEND_RADIUS = { rigido: 4, flexivel: 6 };
+export const BEND_RADIUS = { rigido: 1.5, flexivel: 6 };
 /** Comprimento da barra do eletroduto rígido (m): uma luva a cada emenda. */
 export const BAR_LENGTH = 3;
 
@@ -150,7 +150,7 @@ function arcRings(
   return out;
 }
 
-/** Luva: anel mais largo (1,18 × D) com 1,5 × D de comprimento, centrado em `c` na direção `d`. */
+/** Luva: anel discreto (1,08 × D) com 0,7 × D de comprimento, centrado em `c` na direção `d`. */
 export function coupling(
   m: MeshBuilder,
   c: Vec3,
@@ -158,10 +158,10 @@ export function coupling(
   D: number,
   color: RGB,
 ) {
-  const h = 0.75 * D;
+  const h = 0.35 * D;
   const u = perp(d);
   const w = cross(d, u);
-  const r = 0.59 * D;
+  const r = 0.54 * D;
   tube(
     m,
     [
