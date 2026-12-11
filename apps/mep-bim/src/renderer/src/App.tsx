@@ -39,11 +39,11 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
-import { setDimProjector } from "../../core/draft";
+import { newDraftId, setDimProjector } from "../../core/draft";
 import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
@@ -1383,6 +1383,9 @@ export function App() {
     () => (planModel && activeViewDef ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
     [planModel, activeViewDef, floorPlan?.section, floorPlan?.type],
   );
+  /** Barra da vista: ampliações e plantas à parte também escolhem piso, teto ou geral (com a faixa da planta do pavimento). */
+  const barPlanLike = !floorPlan && (activeViewDef?.kind === "planta" || activeViewDef?.kind === "ampliacao");
+  const barType: PlanType | null = floorPlan ? floorPlan.type : barPlanLike && activeViewDef?.range ? (activeViewDef.planType ?? "piso") : null;
   // ---- Filtros -------------------------------------------------------------
   const visibleElements = useMemo<ElementInfo[]>(() => {
     if (!model) return [];
@@ -1502,6 +1505,53 @@ export function App() {
       if (v) openViewDef(v);
     },
     [resolveView, openViewDef, openSheet],
+  );
+  /** "+" do navegador: cópia semelhante da vista (com as anotações dela), do pavimento (planta à parte), da vista 3D ou da folha. */
+  const duplicateKey = useCallback(
+    (key: string) => {
+      if (!model) return;
+      const names = new Set([...store.views.map((v) => v.name), ...store.sheets.map((s) => s.name)]);
+      const copyName = (name: string) => {
+        const m = /^(.*?)(\d+)$/.exec(name);
+        for (let i = 2; i < 999; i++) {
+          const n = m ? `${m[1]}${Number(m[2]) + i - 1}` : `${name} (${i})`;
+          if (!names.has(n)) return n;
+        }
+        return `${name} (cópia)`;
+      };
+      if (key.startsWith("sheet:")) {
+        const src = store.sheets.find((x) => x.id === key.slice(6));
+        if (!src) return;
+        const s: SheetDef = { ...structuredClone(src), id: newSheetId(), name: copyName(src.name), cde: undefined };
+        store.setSheets((l) => [...l, s]);
+        return openSheet(s.id);
+      }
+      if (key === "3d:geral" || key.startsWith("3d:pav:")) {
+        const st = key === "3d:geral" ? undefined : key.slice(7);
+        const cam = viewerRef.current?.getCamera();
+        const v: ViewDef = { id: newViewId("3d"), name: copyName(`Vista 3D${st ? ` — ${floorName(model.storeyLevels, st)}` : ""}`), kind: "3d", section: "trabalho", storey: st, scale: 100, eye: cam?.eye, target: cam?.target };
+        store.setViews((l) => [...l, v]);
+        return open3D(v);
+      }
+      const fk = parseFloorKey(key);
+      const src = fk ? floorPlanOf(store.views, "trabalho", "piso", fk.storey, fk.sub) : resolveView(key.slice(5));
+      if (!src) return;
+      const kind = src.kind;
+      const name = fk
+        ? `${floorName(model.storeyLevels, fk.storey)} — vista ${store.views.filter((v) => v.kind === "planta" && !isFloorPlanId(v.id) && v.storey === fk.storey).length + 2}`
+        : kind === "corte"
+          ? nextViewName(store.views, "corte")
+          : copyName(src.name);
+      const v: ViewDef = { ...structuredClone(src), id: newViewId(kind), name };
+      store.mutate((cur) => ({
+        ...cur,
+        views: [...cur.views, v],
+        // As anotações da vista vão junto (as plantas de trabalho já compartilham as do pavimento).
+        drafts: [...cur.drafts, ...cur.drafts.filter((d) => d.view === src.id).map((d) => ({ ...structuredClone(d), id: newDraftId(), view: v.id }))],
+      }));
+      openViewDef(v);
+    },
+    [model, store, openSheet, open3D, resolveView, openViewDef],
   );
   const addToSheet = useCallback(
     (viewId: string, target: string | null) => {
@@ -2475,6 +2525,7 @@ export function App() {
                       if (planKey === key) setPlanKey("trab");
                       if (view3dId === id) setView3dId(null);
                     }}
+                    onDuplicate={duplicateKey}
                     onNewSheet={() => openSheet(newSheet().id)}
                     storeys={floors.map((f) => ({ storey: f.principal, name: f.name }))}
                     levelChoices={floors.map((f) => ({
@@ -2591,20 +2642,25 @@ export function App() {
             <div className="spacer" />
             {/* Controles da vista: rolam na horizontal se faltar espaço; o botão do painel fica sempre visível. */}
             <div className="view-tools">
-            {model && view === "planta" && floorPlan && (
+            {model && view === "planta" && (floorPlan || activeViewDef) && (
               <>
-                <div className="segmented small" role="group" aria-label="Planta de piso, de teto ou geral">
-                  {(["piso", "teto", "geral"] as const).map((t) => (
-                    <button
-                      key={t}
-                      className={floorPlan.type === t ? "on" : ""}
-                      onClick={() => setPlanKey(PLAN_PREFIX[floorPlan.section][t])}
-                      title={t === "teto" ? "Vigas do pavimento de cima" : t === "geral" ? "Do piso até o teto, com o forro hachurado" : "Vigas da laje de baixo"}
-                    >
-                      {t === "piso" ? "Piso" : t === "teto" ? "Teto" : "Geral"}
-                    </button>
-                  ))}
-                </div>
+                {(floorPlan || barPlanLike) && (
+                  <div className="segmented small" role="group" aria-label="Planta de piso, de teto ou geral">
+                    {(["piso", "teto", "geral"] as const).map((t) => (
+                      <button
+                        key={t}
+                        className={barType === t ? "on" : ""}
+                        onClick={() => {
+                          if (floorPlan) return setPlanKey(PLAN_PREFIX[floorPlan.section][t]);
+                          if (activeViewDef) updateView({ ...activeViewDef, planType: t, range: rangeOf(activeViewDef.planType === t ? activeViewDef : null, t) });
+                        }}
+                        title={t === "teto" ? "Vigas do pavimento de cima" : t === "geral" ? "Do piso até o teto, com o forro hachurado" : "Vigas da laje de baixo"}
+                      >
+                        {t === "piso" ? "Piso" : t === "teto" ? "Teto" : "Geral"}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="segmented small" role="group" aria-label="Representação das instalações">
                   {(["simbolica", "real"] as const).map((st) => (
                     <button
@@ -2618,22 +2674,25 @@ export function App() {
                   ))}
                 </div>
                 <div className="segmented small" role="group" aria-label="Seção da planta">
-                  <button className={floorPlan.section === "trabalho" ? "on" : ""} onClick={() => setPlanKey(PLAN_PREFIX.trabalho[floorPlan.type])} title="Tudo visível">
-                    Trabalho
-                  </button>
-                  <button
-                    className={floorPlan.section === "documentacao" ? "on" : ""}
-                    onClick={() => setPlanKey(PLAN_PREFIX.documentacao[floorPlan.type])}
-                    title="Só as disciplinas do projeto (vai para as folhas)"
-                  >
-                    Documentação
-                  </button>
+                  {(["trabalho", "documentacao"] as const).map((sec) => (
+                    <button
+                      key={sec}
+                      className={(floorPlan?.section ?? activeViewDef?.section) === sec ? "on" : ""}
+                      onClick={() => {
+                        if (floorPlan) return setPlanKey(PLAN_PREFIX[sec][floorPlan.type]);
+                        if (activeViewDef) updateView({ ...activeViewDef, section: sec });
+                      }}
+                      title={sec === "trabalho" ? "Tudo visível" : "Só as disciplinas do projeto (vai para as folhas)"}
+                    >
+                      {sec === "trabalho" ? "Trabalho" : "Documentação"}
+                    </button>
+                  ))}
                 </div>
               </>
             )}
-            {model && view === "planta" && floorPlan && activeViewDef && planRange && (
+            {model && view === "planta" && barType && activeViewDef && planRange && (floorPlan || activeViewDef.range) && (
               <div className="range-inputs" title="Faixa de visualização em relação ao nível base">
-                <span className="muted small" title={floorPlan.type === "teto" ? "Face inferior da laje de teto" : "Nível do piso da arquitetura"}>
+                <span className="muted small" title={barType === "teto" ? "Face inferior da laje de teto" : "Nível do piso da arquitetura"}>
                   base {fmtLevel(model.coordinates.worldToIfc([0, planRange.base, 0])[2])}
                 </span>
                 {(["below", "above"] as const).map((k) => (
@@ -2642,12 +2701,12 @@ export function App() {
                     className="cut-input"
                     title={
                       k === "below"
-                        ? floorPlan.type !== "teto"
+                        ? barType !== "teto"
                           ? "Corte inferior: instalações abaixo do piso até esta altura"
                           : "Corte inferior: todos os elementos abaixo da laje até esta altura"
-                        : floorPlan.type === "geral"
+                        : barType === "geral"
                           ? "Folga acima da face inferior da laje de teto: instalações até esta altura"
-                          : floorPlan.type === "piso"
+                          : barType === "piso"
                           ? "Corte superior: todos os elementos acima do piso até esta altura"
                           : "Corte superior: instalações acima da face inferior da laje até esta altura"
                     }
@@ -2657,10 +2716,10 @@ export function App() {
                       type="number"
                       step={0.05}
                       min={0}
-                      value={rangeOf(activeViewDef, floorPlan.type)[k]}
+                      value={rangeOf(activeViewDef, barType)[k]}
                       onChange={(e) => {
                         const v = Math.max(0, Number(e.target.value) || 0);
-                        updateView({ ...activeViewDef, range: { ...rangeOf(activeViewDef, floorPlan.type), [k]: v } });
+                        updateView({ ...activeViewDef, planType: barType, range: { ...rangeOf(activeViewDef, barType), [k]: v } });
                       }}
                     />
                     m
@@ -2668,7 +2727,7 @@ export function App() {
                 ))}
               </div>
             )}
-            {model && view === "planta" && !floorPlan && activeViewDef?.kind !== "corte" && activeViewDef?.kind !== "isometrico" && (
+            {model && view === "planta" && !floorPlan && !activeViewDef?.range && activeViewDef?.kind !== "corte" && activeViewDef?.kind !== "isometrico" && (
               <label className="cut-input" title="Altura do plano de corte acima do piso">
                 corte
                 <input

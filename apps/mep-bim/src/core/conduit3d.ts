@@ -195,25 +195,16 @@ export const hasConduitModel = (run: Pick<Run, "typeId">) => {
   return !!t && t.profile === "circular" && !!t.conduitMaterial;
 };
 
-const pieceCache = new WeakMap<Run, ConduitPiece[]>();
-
 /**
- * Peças 3D de um eletroduto. As curvas que são conexões (rígido; flexível na subida/descida) são
- * peças próprias, na mesma ordem de `runFittings`; as curvas livres do flexível vão junto do trecho.
+ * Curvas do eletroduto (mm): direção de cada trecho e, em cada vértice interno, o recuo das
+ * pontas retas, o raio efetivo e se a curva é conexão (peça própria). Usado no 3D e na planta.
  */
-export function conduitPieces(run: Run): ConduitPiece[] {
-  const hit = pieceCache.get(run);
-  if (hit) return hit;
+export function conduitBends(run: Pick<Run, "typeId" | "vertices" | "size">) {
   const t = RUN_TYPE_BY_ID[run.typeId];
   const v = run.vertices;
   const D = run.size.width;
-  const r = D / 2;
-  const flexible = !!t.flexible;
-  const color = hexRgb(RUN_MATERIAL_COLOR[run.typeId] ?? "#8a8f96");
-  const pitch = flexible ? 0.9 * D : null;
-  const sides = flexible ? 10 : 16;
+  const flexible = !!t?.flexible;
   const n = v.length;
-  const mm = (p: Vec3): Vec3 => mul(p, 1000);
   const dirs: Vec3[] = [];
   const lens: number[] = [];
   for (let i = 0; i + 1 < n; i++) {
@@ -221,9 +212,9 @@ export function conduitPieces(run: Run): ConduitPiece[] {
     lens.push(len(sub(v[i + 1], v[i])) * 1000);
   }
   // Recuo de cada vértice interno (mm) e raio efetivo da curva.
-  const trim = new Array(n).fill(0);
-  const radius = new Array(n).fill(0);
-  const isFitting = new Array(n).fill(false);
+  const trim: number[] = new Array(n).fill(0);
+  const radius: number[] = new Array(n).fill(0);
+  const isFitting: boolean[] = new Array(n).fill(false);
   for (let i = 1; i < n - 1; i++) {
     const c = dot(dirs[i - 1], dirs[i]);
     const theta = Math.acos(Math.max(-1, Math.min(1, c)));
@@ -246,6 +237,49 @@ export function conduitPieces(run: Run): ConduitPiece[] {
       Math.abs(dirs[i - 1][1]) >= 0.7 ||
       Math.abs(dirs[i][1]) >= 0.7;
   }
+  return { dirs, trim, radius, isFitting };
+}
+
+/**
+ * Eixo do eletroduto como no 3D (m, cena): cada trecho reto recuado nas curvas e, no fim dele,
+ * os pontos do arco até o trecho seguinte. A planta desenha este eixo para ficar igual ao 3D.
+ */
+export function conduitAxis(run: Pick<Run, "typeId" | "vertices" | "size">): { a: Vec3; b: Vec3; arc: Vec3[] }[] {
+  const v = run.vertices;
+  const n = v.length;
+  const { dirs, trim, radius } = conduitBends(run);
+  const out: { a: Vec3; b: Vec3; arc: Vec3[] }[] = [];
+  for (let k = 0; k + 1 < n; k++) {
+    const d = dirs[k];
+    const a = add(v[k], mul(d, trim[k] / 1000));
+    const b = sub(v[k + 1], mul(d, trim[k + 1] / 1000));
+    const j = k + 1;
+    const arc = j < n - 1 && trim[j] > 0 ? arcRings(b, dirs[j - 1], dirs[j], radius[j] / 1000, 0, null).map((r) => r.p).slice(1) : [];
+    out.push({ a, b, arc });
+  }
+  return out;
+}
+
+const pieceCache = new WeakMap<Run, ConduitPiece[]>();
+
+/**
+ * Peças 3D de um eletroduto. As curvas que são conexões (rígido; flexível na subida/descida) são
+ * peças próprias, na mesma ordem de `runFittings`; as curvas livres do flexível vão junto do trecho.
+ */
+export function conduitPieces(run: Run): ConduitPiece[] {
+  const hit = pieceCache.get(run);
+  if (hit) return hit;
+  const t = RUN_TYPE_BY_ID[run.typeId];
+  const v = run.vertices;
+  const D = run.size.width;
+  const r = D / 2;
+  const flexible = !!t.flexible;
+  const color = hexRgb(RUN_MATERIAL_COLOR[run.typeId] ?? "#8a8f96");
+  const pitch = flexible ? 0.9 * D : null;
+  const sides = flexible ? 10 : 16;
+  const n = v.length;
+  const mm = (p: Vec3): Vec3 => mul(p, 1000);
+  const { dirs, trim, radius, isFitting } = conduitBends(run);
   const pieces: ConduitPiece[] = [];
   let fit = 0;
   for (let k = 0; k + 1 < n; k++) {

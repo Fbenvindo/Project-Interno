@@ -1944,11 +1944,22 @@ h3 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vb-del {
-  padding: 0 6px;
+.vb-act {
+  padding: 0 5px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
   visibility: hidden;
 }
-.vb-item:hover .vb-del {
+.vb-copy {
+  color: #2e9e3e;
+}
+.vb-act:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.vb-item:hover .vb-act,
+.vb-item.on .vb-act {
   visibility: visible;
 }
 .vb-rename {
@@ -2065,6 +2076,23 @@ h3 {
   background: #ffffff;
   color: #111827;
   z-index: 6;
+}
+.len-input {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+  border: 1.5px solid #0ea5e9;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #111827;
+  z-index: 6;
+}
+.len-input input {
+  width: 64px;
+  font: 13px Arial, sans-serif;
 }
 .plan-view.selecting {
   cursor: default;

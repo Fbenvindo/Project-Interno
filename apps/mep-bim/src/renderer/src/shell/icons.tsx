@@ -395,6 +395,13 @@ const P: Record<string, ReactNode> = {
       <path d="M9 9 H15" />
     </>
   ),
+  dCotaSeq: (
+    <>
+      <path d="M3 8 V20 M10 8 V20 M17 8 V20 M3 12 H21" />
+      <path d="M2 13.5 L4 10.5 M9 13.5 L11 10.5 M16 13.5 L18 10.5" />
+      <path d="M21 8 V20" strokeDasharray="2 2" />
+    </>
+  ),
   dCotaInclinada: (
     <>
       <path d="M4 18 L18 4" />

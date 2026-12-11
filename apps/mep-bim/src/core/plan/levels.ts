@@ -101,7 +101,10 @@ export function ceilingBase(elements: ElementInfo[], levels: StoreyLevel[], stor
 
 /** Faixa de visualização de uma planta de pavimento (null para as demais vistas). */
 export function planRangeOf(view: ViewDef, elements: ElementInfo[], levels: StoreyLevel[]): PlanRange | undefined {
-  const p = parseFloorPlanId(view.id);
+  // Ampliações e plantas à parte com o tipo escolhido na barra (piso, teto ou geral): mesma faixa da planta do pavimento.
+  const p =
+    parseFloorPlanId(view.id) ??
+    ((view.kind === "ampliacao" || view.kind === "planta") && view.storey && view.planType && view.range ? { section: view.section, type: view.planType, storey: view.storey, sub: 0 } : null);
   if (!p) return detailRangeOf(view, elements, levels);
   const subs = floorSubLevels(elements, levels, p.storey);
   const floor = subs[Math.min(p.sub, subs.length - 1)];
