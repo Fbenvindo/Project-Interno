@@ -3,6 +3,7 @@ import { dimProjector, syncDims } from "../../../core/draft";
 import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
 import type { Run } from "../../../core/runs";
 import type { Circuit } from "../../../core/circuits";
+import { syncQdCounts } from "../../../core/qdTerminal";
 import { EMPTY_PROGRAM, type ProgramState } from "../../../core/program";
 import type { LinkMeta } from "../../../ifc/federate";
 import type { GeorefSettings } from "../../../core/georef";
@@ -148,10 +149,10 @@ export function usePointsStore() {
       });
       return changed ? next : list;
     };
-    return { ...st, points: fix(st.points), runs: fix(st.runs) };
+    return { ...st, points: syncQdCounts(fix(st.points), st.circuits), runs: fix(st.runs) };
   };
 
-  const addCircuits = useCallback((cs: Circuit[]) => cs.length && commit((cur) => ({ ...cur, circuits: [...cur.circuits, ...cs] })), [commit]);
+  const addCircuits = useCallback((cs: Circuit[]) => cs.length && commit((cur) => syncNames({ ...cur, circuits: [...cur.circuits, ...cs] })), [commit]);
   const updateCircuits = useCallback(
     (ids: number[], patch: Patch<Circuit>, key: string | null = null) =>
       commit((cur) => syncNames({ ...cur, circuits: patchList(cur.circuits, ids, patch) }), key && `c:${key}:${ids.join(",")}`),

@@ -8,6 +8,7 @@ import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placeme
 import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
+import { QD_ID, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 export interface PlacedPoint {
@@ -39,6 +40,7 @@ export interface PlacedPoint {
 /** Tamanho real do ponto (mm): o do QGBT (pelos parâmetros), o da montagem (caixa/condulete), senão o do componente. */
 export function pointSize(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPoint["params"] }, def: ComponentDef): [number, number, number] {
   if (def.id === QGBT_ID && p.params) return qgbtSize(p.params);
+  if (def.id === QD_ID && p.params) return qdSize(p.params);
   return p.assembly ? assemblySize(p.assembly) : def.size;
 }
 

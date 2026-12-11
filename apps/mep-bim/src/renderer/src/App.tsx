@@ -59,6 +59,8 @@ import { buswayModels, isBuswayRun } from "../../core/busway3d";
 import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
 import { QGBT_ID } from "../../core/qgbt";
 import { cachedQgbtMesh } from "../../core/qgbt3d";
+import { QD_ID } from "../../core/qdTerminal";
+import { cachedQdMesh } from "../../core/qdTerminal3d";
 import type { PointVisual } from "./viewer/Viewer";
 import { supportsAssembly } from "../../core/devices";
 import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
@@ -644,7 +646,9 @@ export function App() {
                   ? cachedCofreMesh()
                   : def.id === QGBT_ID
                     ? cachedQgbtMesh(p.params)
-                    : undefined);
+                    : def.id === QD_ID
+                      ? cachedQdMesh(p.params)
+                      : undefined);
         return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );

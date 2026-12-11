@@ -24,8 +24,9 @@ describe("área livre dos quadros", () => {
   });
   it("quadro de parede: sem faixa atrás (parede)", () => {
     const q = pt("quadro-distribuicao", { height: 1.5 });
+    const [w, d] = pointSize(q, COMPONENT_BY_ID["quadro-distribuicao"]).map((v) => v / 1000);
     const fill = plan([q], true).prims.filter((p) => p.layer === "ELE-AREA-LIVRE" && p.t === "poly" && p.fill);
-    expect(area((fill[0] as { pts: unknown }).pts)).toBeCloseTo((0.5 + 1.6) * (0.15 + 1.5), 4);
+    expect(area((fill[0] as { pts: unknown }).pts)).toBeCloseTo((w + 1.6) * (d + 1.5), 4);
   });
   it("controlada pela Visibilidade da vista", () => {
     expect(plan([pt("qgbt")]).prims.some((p) => p.layer === "ELE-AREA-LIVRE")).toBe(false);

@@ -358,7 +358,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("interruptor-intermediario", "Intermediário", "interruptor", "interruptor-intermediario"),
         loc("interruptor-bipolar", "Bipolar", "interruptor", "interruptor-bipolar"),
         loc("luminaria", "Luminária", "luminaria", "lum-embutir-6060"),
-        loc("quadro", "Quadro", "quadro", "quadro-distribuicao"),
+        loc("quadro", "Quadro terminal", "quadro", "quadro-distribuicao"),
       ],
     },
     {
