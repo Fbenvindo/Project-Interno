@@ -27,10 +27,19 @@ export const BAR_LENGTH = 3;
 
 export const hexRgb = (h: string): RGB =>
   [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16) || 0) as RGB;
-export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+export const sub = (a: Vec3, b: Vec3): Vec3 => [
+  a[0] - b[0],
+  a[1] - b[1],
+  a[2] - b[2],
+];
+export const add = (a: Vec3, b: Vec3): Vec3 => [
+  a[0] + b[0],
+  a[1] + b[1],
+  a[2] + b[2],
+];
 export const mul = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-export const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const dot = (a: Vec3, b: Vec3) =>
+  a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -142,7 +151,13 @@ function arcRings(
 }
 
 /** Luva: anel mais largo (1,18 × D) com 1,5 × D de comprimento, centrado em `c` na direção `d`. */
-export function coupling(m: MeshBuilder, c: Vec3, d: Vec3, D: number, color: RGB) {
+export function coupling(
+  m: MeshBuilder,
+  c: Vec3,
+  d: Vec3,
+  D: number,
+  color: RGB,
+) {
   const h = 0.75 * D;
   const u = perp(d);
   const w = cross(d, u);
@@ -210,7 +225,11 @@ export function conduitPieces(run: Run): ConduitPiece[] {
     if (theta < Math.PI / 180) continue;
     let R = (flexible ? BEND_RADIUS.flexivel : BEND_RADIUS.rigido) * D;
     let tr = R * Math.tan(theta / 2);
-    const cap = 0.45 * Math.min(lens[i - 1], lens[i]);
+    // Cada trecho cede até metade do comprimento a cada curva; o da ponta pode ceder quase tudo.
+    const cap = Math.min(
+      lens[i - 1] * (i - 1 === 0 ? 0.9 : 0.5),
+      lens[i] * (i + 1 === n - 1 ? 0.9 : 0.5),
+    );
     if (tr > cap) {
       tr = cap;
       R = tr / Math.tan(theta / 2);

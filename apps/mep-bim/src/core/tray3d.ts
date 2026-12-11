@@ -41,9 +41,26 @@ interface TraySpec {
   colPitch: number;
 }
 
-const ELETROCALHA: TraySpec = { lip: 12, ret: 0, radius: 100, bar: 3, slot: [7, 25], pitch: 50, colPitch: 35 };
-const PERFILADO: TraySpec = { lip: 9, ret: 6, radius: null, bar: 6, slot: [9, 20], pitch: 50, colPitch: 99 };
-export const traySpec = (typeId: string) => (typeId === "perfilado" ? PERFILADO : ELETROCALHA);
+const ELETROCALHA: TraySpec = {
+  lip: 12,
+  ret: 0,
+  radius: 100,
+  bar: 3,
+  slot: [7, 25],
+  pitch: 50,
+  colPitch: 35,
+};
+const PERFILADO: TraySpec = {
+  lip: 9,
+  ret: 6,
+  radius: null,
+  bar: 6,
+  slot: [9, 20],
+  pitch: 50,
+  colPitch: 99,
+};
+export const traySpec = (typeId: string) =>
+  typeId === "perfilado" ? PERFILADO : ELETROCALHA;
 /** Junção do perfilado: trecho de cada lado do vértice que forma a peça (mm). */
 const JOINT = 60;
 const HOLE = hexRgb("#4b5056");
@@ -96,9 +113,13 @@ function floorNormals(dirs: Vec3[]): Vec3[] {
   if (k0 < 0) return dirs.map((d) => perp(d));
   out[k0] = level(dirs[k0]);
   for (let i = k0 + 1; i < dirs.length; i++)
-    out[i] = horiz(dirs[i]) ? level(dirs[i]) : transport(out[i - 1], dirs[i - 1], dirs[i]);
+    out[i] = horiz(dirs[i])
+      ? level(dirs[i])
+      : transport(out[i - 1], dirs[i - 1], dirs[i]);
   for (let i = k0 - 1; i >= 0; i--)
-    out[i] = horiz(dirs[i]) ? level(dirs[i]) : transport(out[i + 1], dirs[i + 1], dirs[i]);
+    out[i] = horiz(dirs[i])
+      ? level(dirs[i])
+      : transport(out[i + 1], dirs[i + 1], dirs[i]);
   return out;
 }
 
@@ -142,17 +163,38 @@ const miter = (ring: Vec3[], v: Vec3, d: Vec3, m: Vec3): Vec3[] =>
   ring.map((p) => add(p, mul(d, -dot(sub(p, v), m) / dot(d, m))));
 
 /** Chapa entre anéis consecutivos; `skip(i, side)` omite as paredes de um lado num intervalo. */
-function sweep(m: MeshBuilder, rings: Vec3[][], pr: Profile, color: RGB, skip?: (i: number, side: number) => boolean) {
+function sweep(
+  m: MeshBuilder,
+  rings: Vec3[][],
+  pr: Profile,
+  color: RGB,
+  skip?: (i: number, side: number) => boolean,
+) {
   for (let i = 0; i + 1 < rings.length; i++)
     for (let e = 0; e + 1 < pr.pts.length; e++) {
       if (skip?.(i, pr.side[e])) continue;
-      m.quad(rings[i][e], rings[i + 1][e], rings[i + 1][e + 1], rings[i][e + 1], color);
+      m.quad(
+        rings[i][e],
+        rings[i + 1][e],
+        rings[i + 1][e + 1],
+        rings[i][e + 1],
+        color,
+      );
     }
 }
 
 /** Retângulo (centro c, semieixos ea·ha e eb·hb). */
-function rect(m: MeshBuilder, c: Vec3, ea: Vec3, ha: number, eb: Vec3, hb: number, color: RGB) {
-  const p = (i: number, j: number) => add(c, add(mul(ea, i * ha), mul(eb, j * hb)));
+function rect(
+  m: MeshBuilder,
+  c: Vec3,
+  ea: Vec3,
+  ha: number,
+  eb: Vec3,
+  hb: number,
+  color: RGB,
+) {
+  const p = (i: number, j: number) =>
+    add(c, add(mul(ea, i * ha), mul(eb, j * hb)));
   m.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), color);
 }
 
@@ -178,20 +220,41 @@ interface SegCtx {
 }
 
 /** Trecho reto: chapa, furos do fundo, talas de emenda (eletrocalha) ou chapa sob o fundo (perfilado). */
-function straight(m: MeshBuilder, o: Vec3, c: SegCtx, pr: Profile, w: number, h: number, s: TraySpec, color: RGB) {
+function straight(
+  m: MeshBuilder,
+  o: Vec3,
+  c: SegCtx,
+  pr: Profile,
+  w: number,
+  h: number,
+  s: TraySpec,
+  color: RGB,
+) {
   const L = len(sub(c.b, c.a));
   if (L < 1e-3) return;
   const at = (t: number) => sub(add(c.a, mul(c.d, t)), o);
   const cuts = [0, L];
-  for (const op of c.openings) cuts.push(Math.max(0, Math.min(L, op.s0)), Math.max(0, Math.min(L, op.s1)));
-  const ss = [...new Set(cuts.map((x) => Math.round(x * 100) / 100))].sort((x, y) => x - y);
+  for (const op of c.openings)
+    cuts.push(Math.max(0, Math.min(L, op.s0)), Math.max(0, Math.min(L, op.s1)));
+  const ss = [...new Set(cuts.map((x) => Math.round(x * 100) / 100))].sort(
+    (x, y) => x - y,
+  );
   const rings = ss.map((t) => ringAt(at(t), c.u, c.n, pr));
-  if (c.miterStart) rings[0] = miter(rings[0], sub(c.miterStart[0], o), c.d, c.miterStart[1]);
-  if (c.miterEnd) rings[rings.length - 1] = miter(rings[rings.length - 1], sub(c.miterEnd[0], o), c.d, c.miterEnd[1]);
+  if (c.miterStart)
+    rings[0] = miter(rings[0], sub(c.miterStart[0], o), c.d, c.miterStart[1]);
+  if (c.miterEnd)
+    rings[rings.length - 1] = miter(
+      rings[rings.length - 1],
+      sub(c.miterEnd[0], o),
+      c.d,
+      c.miterEnd[1],
+    );
   sweep(m, rings, pr, color, (i, side) => {
     if (!side) return false;
     const mid = (ss[i] + ss[i + 1]) / 2;
-    return c.openings.some((op) => op.side === side && mid > op.s0 && mid < op.s1);
+    return c.openings.some(
+      (op) => op.side === side && mid > op.s0 && mid < op.s1,
+    );
   });
   // Furos oblongos do fundo (os dois lados da chapa).
   const a = w / 2;
@@ -203,7 +266,15 @@ function straight(m: MeshBuilder, o: Vec3, c: SegCtx, pr: Profile, w: number, h:
     for (let j = 0; j < cols; j++) {
       const x = (j - (cols - 1) / 2) * s.colPitch;
       for (const y of [-b + 0.6, -b - 0.6])
-        rect(m, add(at(t), add(mul(c.u, x), mul(c.n, y))), c.d, s.slot[1] / 2, c.u, s.slot[0] / 2, HOLE);
+        rect(
+          m,
+          add(at(t), add(mul(c.u, x), mul(c.n, y))),
+          c.d,
+          s.slot[1] / 2,
+          c.u,
+          s.slot[0] / 2,
+          HOLE,
+        );
     }
   }
   // Emendas: nas pontas junto às conexões e a cada barra.
@@ -219,19 +290,42 @@ function straight(m: MeshBuilder, o: Vec3, c: SegCtx, pr: Profile, w: number, h:
       continue;
     }
     for (const sd of [-1, 1]) {
-      if (c.openings.some((op) => op.side === sd && t > op.s0 - 50 && t < op.s1 + 50)) continue;
+      if (
+        c.openings.some(
+          (op) => op.side === sd && t > op.s0 - 50 && t < op.s1 + 50,
+        )
+      )
+        continue;
       const p = add(at(t), add(mul(c.u, sd * (a + 1.2)), mul(c.n, -2)));
       rect(m, p, c.d, 50, c.n, b - 8, dark);
       // Parafusos da tala.
       for (const dx of [-30, 30])
         for (const dy of [-(b - 18), b - 18])
-          rect(m, add(add(p, mul(c.u, sd * 0.8)), add(mul(c.d, dx), mul(c.n, dy))), c.d, 4, c.n, 4, HOLE);
+          rect(
+            m,
+            add(add(p, mul(c.u, sd * 0.8)), add(mul(c.d, dx), mul(c.n, dy))),
+            c.d,
+            4,
+            c.n,
+            4,
+            HOLE,
+          );
     }
   }
 }
 
 /** Curva com raio entre d1 e d2, de p1 (mm, relativo): normal do fundo de n1 para n2, com torção se preciso. */
-function bend(m: MeshBuilder, p1: Vec3, d1: Vec3, d2: Vec3, n1: Vec3, n2: Vec3, R: number, pr: Profile, color: RGB) {
+function bend(
+  m: MeshBuilder,
+  p1: Vec3,
+  d1: Vec3,
+  d2: Vec3,
+  n1: Vec3,
+  n2: Vec3,
+  R: number,
+  pr: Profile,
+  color: RGB,
+) {
   const theta = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
   const nIn = norm(sub(d2, mul(d1, dot(d1, d2))));
   const ax = norm(cross(d1, d2));
@@ -296,7 +390,11 @@ const cache = new WeakMap<Run[], TrayModels>();
 export function trayModels(runs: Run[]): TrayModels {
   const hit = cache.get(runs);
   if (hit) return hit;
-  const out: TrayModels = { pieces: new Map(), conduits: new Map(), handled: new Set() };
+  const out: TrayModels = {
+    pieces: new Map(),
+    conduits: new Map(),
+    handled: new Set(),
+  };
   const trays = runs.filter(isTrayRun);
   if (!trays.length) {
     cache.set(runs, out);
@@ -327,15 +425,20 @@ export function trayModels(runs: Run[]): TrayModels {
     const H = host.size.height;
     const bv = branch.vertices.map((q) => mul(q, 1000));
     const atStart = len(sub(bv[0], p)) <= len(sub(bv[bv.length - 1], p));
-    const away = atStart ? norm(sub(bv[1], bv[0])) : norm(sub(bv[bv.length - 2], bv[bv.length - 1]));
-    const firstLen = atStart ? len(sub(bv[1], bv[0])) : len(sub(bv[bv.length - 2], bv[bv.length - 1]));
+    const away = atStart
+      ? norm(sub(bv[1], bv[0]))
+      : norm(sub(bv[bv.length - 2], bv[bv.length - 1]));
+    const firstLen = atStart
+      ? len(sub(bv[1], bv[0]))
+      : len(sub(bv[bv.length - 2], bv[bv.length - 1]));
     const spec = traySpec(host.typeId);
     const key = `${branch.id}:${fit.index}`;
     const hc = color(host);
 
     if (isTrayRun(branch)) {
       // Tê horizontal entre bandejas: abre a parede da principal; cantos com raio na eletrocalha.
-      if (Math.abs(dot(away, n)) > 0.3 || Math.abs(dot(away, e)) > 0.3) continue;
+      if (Math.abs(dot(away, n)) > 0.3 || Math.abs(dot(away, e)) > 0.3)
+        continue;
       const wb = branch.size.width;
       const hb = branch.size.height;
       const R = spec.radius ?? 0;
@@ -346,7 +449,10 @@ export function trayModels(runs: Run[]): TrayModels {
       c[atStart ? 0 : 1] = { trim };
       cuts.set(branch.id, c);
       const ho = openings.get(host.id) ?? new Map<number, Opening[]>();
-      ho.set(k, [...(ho.get(k) ?? []), { s0: s - wb / 2 - R, s1: s + wb / 2 + R, side }]);
+      ho.set(k, [
+        ...(ho.get(k) ?? []),
+        { s0: s - wb / 2 - R, s1: s + wb / 2 + R, side },
+      ]);
       openings.set(host.id, ho);
       const mb = new MeshBuilder();
       const fl = mul(n, -H / 2);
@@ -355,10 +461,19 @@ export function trayModels(runs: Run[]): TrayModels {
         const steps = 8;
         for (const tau of [-1, 1]) {
           const C = add(fl, add(mul(e, (tau * wb) / 2), mul(away, W / 2)));
-          const Q = add(fl, add(mul(e, tau * (wb / 2 + R)), mul(away, W / 2 + R)));
+          const Q = add(
+            fl,
+            add(mul(e, tau * (wb / 2 + R)), mul(away, W / 2 + R)),
+          );
           const P = (i: number) => {
             const ph = ((Math.PI / 2) * i) / steps;
-            return add(Q, add(mul(away, -R * Math.cos(ph)), mul(e, -tau * R * Math.sin(ph))));
+            return add(
+              Q,
+              add(
+                mul(away, -R * Math.cos(ph)),
+                mul(e, -tau * R * Math.sin(ph)),
+              ),
+            );
           };
           for (let i = 0; i < steps; i++) {
             const p0 = P(i);
@@ -368,16 +483,38 @@ export function trayModels(runs: Run[]): TrayModels {
             mb.quad(p0, p1, add(p1, up), add(p0, up), bc);
             const r0 = mul(norm(sub(p0, Q)), spec.lip);
             const r1 = mul(norm(sub(p1, Q)), spec.lip);
-            mb.quad(add(p0, up), add(p1, up), add(add(p1, up), r1), add(add(p0, up), r0), bc);
+            mb.quad(
+              add(p0, up),
+              add(p1, up),
+              add(add(p1, up), r1),
+              add(add(p0, up), r0),
+              bc,
+            );
           }
         }
         // Fundo entre a parede da principal e o início do ramal.
         rect(mb, add(fl, mul(away, W / 2 + R / 2)), e, wb / 2, away, R / 2, bc);
       } else {
         // Perfilado: junção T sob o fundo.
-        rect(mb, add(mul(n, -H / 2 - 1.2), mul(away, W / 4 + 20)), e, wb / 2 + 40, away, W / 4 + 20, hc.map((x) => Math.round(x * 0.82)) as RGB);
+        rect(
+          mb,
+          add(mul(n, -H / 2 - 1.2), mul(away, W / 4 + 20)),
+          e,
+          wb / 2 + 40,
+          away,
+          W / 4 + 20,
+          hc.map((x) => Math.round(x * 0.82)) as RGB,
+        );
       }
-      extra.push({ runId: branch.id, piece: { kind: "te", index: fit.index, position: mul(p, 1 / 1000), mesh: mb.build() } });
+      extra.push({
+        runId: branch.id,
+        piece: {
+          kind: "te",
+          index: fit.index,
+          position: mul(p, 1 / 1000),
+          mesh: mb.build(),
+        },
+      });
       out.handled.add(key);
       continue;
     }
@@ -386,7 +523,12 @@ export function trayModels(runs: Run[]): TrayModels {
     const t = RUN_TYPE_BY_ID[branch.typeId];
     if (t.profile !== "circular") continue;
     const into = mul(away, -1);
-    const depth = Math.abs(dot(into, n)) > 0.7 ? H / 2 : Math.abs(dot(into, u)) > 0.7 ? W / 2 : null;
+    const depth =
+      Math.abs(dot(into, n)) > 0.7
+        ? H / 2
+        : Math.abs(dot(into, u)) > 0.7
+          ? W / 2
+          : null;
     if (depth === null || firstLen < depth + 20) continue;
     const verts = branch.vertices.slice();
     const end = add(p, mul(away, depth));
@@ -398,7 +540,15 @@ export function trayModels(runs: Run[]): TrayModels {
     const q2 = cross(away, q1);
     rect(mb, mul(away, 1.5), q1, 0.9 * D, q2, 0.9 * D, hc);
     coupling(mb, mul(away, 0.75 * D + 1.5), away, D, hc);
-    extra.push({ runId: branch.id, piece: { kind: "te", index: fit.index, position: mul(end, 1 / 1000), mesh: mb.build() } });
+    extra.push({
+      runId: branch.id,
+      piece: {
+        kind: "te",
+        index: fit.index,
+        position: mul(end, 1 / 1000),
+        mesh: mb.build(),
+      },
+    });
     out.handled.add(key);
   }
 
@@ -417,14 +567,20 @@ export function trayModels(runs: Run[]): TrayModels {
       const d2 = f.dirs[i];
       const theta = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
       if (theta < Math.PI / 180) continue;
-      const cap = 0.45 * Math.min(f.lens[i - 1], f.lens[i]);
+      // Cada trecho cede até metade do comprimento a cada curva; o da ponta pode ceder quase tudo.
+      const cap = Math.min(
+        f.lens[i - 1] * (i - 1 === 0 ? 0.9 : 0.5),
+        f.lens[i] * (i + 1 === n - 1 ? 0.9 : 0.5),
+      );
       if (spec.radius === null) {
         trim[i] = Math.min(JOINT, cap);
         continue;
       }
       const nIn = norm(sub(d2, mul(d1, dot(d1, d2))));
       const u1 = lateral(d1, f.ns[i - 1]);
-      const ext = Math.abs(dot(nIn, u1)) * (w / 2) + Math.abs(dot(nIn, f.ns[i - 1])) * (h / 2);
+      const ext =
+        Math.abs(dot(nIn, u1)) * (w / 2) +
+        Math.abs(dot(nIn, f.ns[i - 1])) * (h / 2);
       let R = ext + spec.radius;
       let tr = R * Math.tan(theta / 2);
       if (tr > cap) {
@@ -449,7 +605,9 @@ export function trayModels(runs: Run[]): TrayModels {
       const nn = f.ns[k];
       const m = new MeshBuilder();
       const miterAt = (i: number): [Vec3, Vec3] | undefined =>
-        spec.radius === null && i > 0 && i < n - 1 && trim[i] > 0 ? [f.v[i], norm(add(f.dirs[i - 1], f.dirs[i]))] : undefined;
+        spec.radius === null && i > 0 && i < n - 1 && trim[i] > 0
+          ? [f.v[i], norm(add(f.dirs[i - 1], f.dirs[i]))]
+          : undefined;
       straight(
         m,
         a,
@@ -461,7 +619,11 @@ export function trayModels(runs: Run[]): TrayModels {
           u: lateral(d, nn),
           jointStart: trim[k] > 0,
           jointEnd: trim[k + 1] > 0,
-          openings: (ho?.get(k) ?? []).map((o) => ({ ...o, s0: o.s0 - trim[k], s1: o.s1 - trim[k] })),
+          openings: (ho?.get(k) ?? []).map((o) => ({
+            ...o,
+            s0: o.s0 - trim[k],
+            s1: o.s1 - trim[k],
+          })),
         },
         pr,
         w,
@@ -469,23 +631,70 @@ export function trayModels(runs: Run[]): TrayModels {
         spec,
         col,
       );
-      pieces.push({ kind: "reta", index: k, position: mul(a, 1 / 1000), mesh: m.build() });
+      pieces.push({
+        kind: "reta",
+        index: k,
+        position: mul(a, 1 / 1000),
+        mesh: m.build(),
+      });
       const j = k + 1;
       if (j < n - 1 && trim[j] > 0) {
         const cm = new MeshBuilder();
         if (spec.radius !== null) {
-          bend(cm, [0, 0, 0], f.dirs[j - 1], f.dirs[j], f.ns[j - 1], f.ns[j], radius[j], pr, col);
+          bend(
+            cm,
+            [0, 0, 0],
+            f.dirs[j - 1],
+            f.dirs[j],
+            f.ns[j - 1],
+            f.ns[j],
+            radius[j],
+            pr,
+            col,
+          );
         } else {
           // Perfilado: dois toquinhos em meia-esquadria formando a junção.
           const mi = miterAt(j)!;
           const d1 = f.dirs[j - 1];
           const d2 = f.dirs[j];
-          const st = (from: Vec3, to: Vec3, dd: Vec3, ns: Vec3, mStart?: [Vec3, Vec3], mEnd?: [Vec3, Vec3]) =>
-            straight(cm, b, { a: from, b: to, d: dd, n: ns, u: lateral(dd, ns), jointStart: false, jointEnd: false, miterStart: mStart, miterEnd: mEnd, openings: [] }, pr, w, h, { ...spec, pitch: 1e9 }, col);
+          const st = (
+            from: Vec3,
+            to: Vec3,
+            dd: Vec3,
+            ns: Vec3,
+            mStart?: [Vec3, Vec3],
+            mEnd?: [Vec3, Vec3],
+          ) =>
+            straight(
+              cm,
+              b,
+              {
+                a: from,
+                b: to,
+                d: dd,
+                n: ns,
+                u: lateral(dd, ns),
+                jointStart: false,
+                jointEnd: false,
+                miterStart: mStart,
+                miterEnd: mEnd,
+                openings: [],
+              },
+              pr,
+              w,
+              h,
+              { ...spec, pitch: 1e9 },
+              col,
+            );
           st(b, f.v[j], d1, f.ns[j - 1], undefined, mi);
           st(f.v[j], add(f.v[j], mul(d2, trim[j])), d2, f.ns[j], mi, undefined);
         }
-        pieces.push({ kind: "curva", index: fit, position: mul(b, 1 / 1000), mesh: cm.build() });
+        pieces.push({
+          kind: "curva",
+          index: fit,
+          position: mul(b, 1 / 1000),
+          mesh: cm.build(),
+        });
         out.handled.add(`${r.id}:${fit}`);
         fit++;
       }
