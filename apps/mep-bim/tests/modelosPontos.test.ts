@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assemblyMesh, industrialMesh, industrialPins, industrialCurrent } from "../src/core/deviceModels";
 import { applyPowerBox, assemblySize, boxLabel, pointCurrent, powerBoxFor, type DeviceAssembly } from "../src/core/devices";
-import { RUN_MATERIAL_COLOR } from "../src/core/boxModels";
+import { RUN_MATERIAL_COLOR } from "../src/core/conduit3d";
 
 const bounds = (p: Float32Array) => {
   const min = [Infinity, Infinity, Infinity];

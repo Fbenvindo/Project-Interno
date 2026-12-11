@@ -111,7 +111,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#F59E0B",
     text: "#B45309",
     groups: ["Iluminação", "Tomadas e comandos", "Telecom e segurança"],
-    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "eletroduto-dados"],
+    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "eletroduto-dados"],
   },
   hidraulica: {
     label: "Hidráulica",
@@ -375,6 +375,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         run("eletroduto", "Eletroduto rígido", "eletroduto", "eletroduto-pvc"),
         run("eletroduto-flex", "Eletroduto flexível", "eletrodutoFlex", "eletroduto-flexivel"),
         run("eletrocalha", "Eletrocalha", "eletrocalha", "eletrocalha"),
+        run("perfilado", "Perfilado", "perfilado", "perfilado"),
         { key: "instalacoes", label: "Instalações", icon: "gInstal", tool: { kind: "instalacoes" } },
       ],
     },

@@ -262,7 +262,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
 
   // Caixas calculadas e eletrodutos como na obra (dois pelo mesmo lado da caixa: lado a lado).
   const pulls = pullBoxes(runs, points);
-  const laid = realRuns(runs, pulls);
+  const laid = realRuns(runs, pulls, points);
   for (const r of laid) {
     const t = RUN_TYPE_BY_ID[r.typeId];
     for (const seg of runSegments(r)) {

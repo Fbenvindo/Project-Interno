@@ -1,7 +1,7 @@
 // Modelos 3D das caixas de passagem (geometria própria, em mm). Referencial local: x ao longo do
 // eletroduto principal, z perpendicular a ele na horizontal, y para cima; origem no eixo do eletroduto.
 import type { ComponentMesh } from "./library";
-import type { BoxSpec, InstallMode } from "./conduits";
+import type { BoxSpec, CeilingBoxKind, InstallMode } from "./conduits";
 import { CAST_IRON_LID, MASONRY_WALL } from "./conduits";
 
 type RGB = [number, number, number];
@@ -244,12 +244,10 @@ export function cachedBoxMesh(spec: BoxSpec, mode: InstallMode, cover = 200): Co
   return m;
 }
 
-/** Cor do material dos eletrodutos no 3D (modo de cor original). */
-export const RUN_MATERIAL_COLOR: Record<string, string> = {
-  "eletroduto-pvc": "#2a2a2a",
-  "eletroduto-aco-eletrolitico": "#cfd4d9",
-  "eletroduto-aco": "#9ea4a6",
-  "eletroduto-flexivel": "#f4c20d",
-  "eletroduto-flexivel-reforcado": "#ef7a12",
-  "eletroduto-pead": "#1c1c1c",
-};
+/** Caixa de teto locada pelo usuário: 4×4" de sobrepor (entreforro), condulete (aparente) ou octogonal (laje). */
+export function ceilingBoxMesh(kind: CeilingBoxKind): ComponentMesh {
+  const spec = (k: BoxSpec["kind"], dims: [number, number, number], label: string): BoxSpec => ({ kind: k, label, dims, count: 1, required: [dims[0], dims[1]] });
+  if (kind === "octogonal") return cachedBoxMesh(spec("octogonal-pvc", [100, 100, 50], "octogonal"), "laje");
+  if (kind === "condulete") return cachedBoxMesh(spec("condulete", [60, 60, 60], "condulete"), "laje-aparente");
+  return cachedBoxMesh(spec("pvc-sobrepor", [100, 100, 50], "4x4"), "entreforro");
+}
