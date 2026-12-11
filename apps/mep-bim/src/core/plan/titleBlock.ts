@@ -4,7 +4,9 @@
 export interface TitleBlock {
   id: string;
   name: string;
-  kind: "svg" | "image";
+  kind: "svg" | "image" | "layout";
+  /** Carimbo padronizado desenhado pelo app (kind "layout"). */
+  layout?: import("./titleLayout").TitleLayout;
   /** SVG interno (sem a tag <svg>) ou data URL da imagem. */
   content: string;
   /** Sistema de coordenadas do conteúdo (SVG): x, y, largura, altura. */

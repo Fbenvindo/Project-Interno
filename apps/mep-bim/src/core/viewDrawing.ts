@@ -202,6 +202,8 @@ export interface SheetDef {
   viewports: SheetViewportDef[];
   /** Gestão da informação (ISO 19650): código, revisão, estado e histórico. */
   cde?: import("./cde").DocMeta;
+  /** Campos e revisões do carimbo padronizado desta folha. */
+  stamp?: import("./plan/titleLayout").SheetStamp;
 }
 
 let sheetSeq = 0;

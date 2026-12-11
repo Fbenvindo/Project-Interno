@@ -1,3 +1,4 @@
+import type { ProjectStamp } from "../../../core/plan/titleLayout";
 import { useCallback, useMemo, useState } from "react";
 import { dimProjector, syncDims } from "../../../core/draft";
 import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
@@ -55,6 +56,8 @@ interface ProjectState {
   groups: GroupData;
   /** Ajustes dos pavimentos: nível do modelo → pavimento cujo andar ele integra ("" = andar próprio). */
   floorMap?: Record<string, string>;
+  /** Carimbo padronizado: campos globais do projeto e logo do cliente. */
+  stamp?: ProjectStamp;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -70,6 +73,7 @@ interface History {
 
 const LIMIT = 200;
 const NO_MAP: Record<string, string> = {};
+const NO_STAMP: ProjectStamp = {};
 const EMPTY: ProjectState = { points: [], runs: [], circuits: [], program: EMPTY_PROGRAM, links: [], georef: null, drafts: [], views: [], sheets: [], disciplines: [], choices: EMPTY_CHOICES, installSettings: DEFAULT_INSTALL_SETTINGS, profile: null, visibility: {}, doors: {}, arch: [], cde: EMPTY_CDE, underlays: [], base: null, groups: EMPTY_GROUPS };
 
 type Patch<T> = (item: T) => Partial<T>;
@@ -202,6 +206,7 @@ export function usePointsStore() {
   /** Fundos DWG/DXF (camadas, posição) e o modelo base de projeto DWG. */
   const setUnderlays = useCallback((fn: (u: Underlay[]) => Underlay[], key: string | null = null) => commit((cur) => ({ ...cur, underlays: fn(cur.underlays ?? []) }), key && `fd:${key}`), [commit]);
   const setBase = useCallback((b: DwgBase | null) => commit((cur) => ({ ...cur, base: b })), [commit]);
+  const setStamp = useCallback((fn: (s: ProjectStamp) => ProjectStamp, key: string | null = null) => commit((cur) => ({ ...cur, stamp: fn(cur.stamp ?? {}) }), key && `cb:${key}`), [commit]);
   const setFloorMap = useCallback((fn: (m: Record<string, string>) => Record<string, string>) => commit((cur) => ({ ...cur, floorMap: fn(cur.floorMap ?? {}) })), [commit]);
   const setChoices = useCallback((fn: (c: ProjectChoices) => ProjectChoices) => commit((cur) => ({ ...cur, choices: fn(cur.choices) })), [commit]);
 
@@ -255,6 +260,7 @@ export function usePointsStore() {
       base: h.present.base ?? null,
       groups: h.present.groups ?? EMPTY_GROUPS,
       floorMap: h.present.floorMap ?? NO_MAP,
+      stamp: h.present.stamp ?? NO_STAMP,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,
@@ -288,12 +294,13 @@ export function usePointsStore() {
       setUnderlays,
       setBase,
       setFloorMap,
+      setStamp,
       reset,
       markSaved,
       undo,
       redo,
     }),
-    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, reset, markSaved, undo, redo],
+    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, reset, markSaved, undo, redo],
   );
 }
 

@@ -67,7 +67,8 @@ import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../
 import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
-import { defaultTitleBlockId, titleBlockById, useTitleBlocks } from "./planta/titleBlocks";
+import { defaultTitleBlockId, titleBlockById, useOfficeLogo, useTitleBlocks } from "./planta/titleBlocks";
+import { stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
@@ -389,6 +390,7 @@ export function App() {
   }, [model, storey, store.points]);
 
   const titleBlocks = useTitleBlocks();
+  const officeLogo = useOfficeLogo();
   const activeSheet = store.sheets.find((x) => x.id === sheetId) ?? null;
   /** Andares do modelo: os níveis do mesmo andar (osso, acabado, forro) viram um só pavimento. */
   // Pavimentos pelo conteúdo do modelo (paredes e lajes de piso de cada nível) e pelos ajustes do
@@ -508,9 +510,16 @@ export function App() {
       conteudo: sheet.info.conteudo || sheet.name,
       ...(meta ? { codigo: docCode(store.cde.coding, meta), revisao: meta.revisao, estado: STATE_LABEL[meta.estado], finalidade: meta.finalidade } : {}),
     };
-    const result = renderSheetViews(vps, sheet.format, info, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
+    // Carimbo padronizado: globais do projeto + folha; escala pelas vistas (na montagem da folha).
+    const revs = sheet.stamp?.revisoes ?? [];
+    const stamp = {
+      values: stampValues(store.stamp, sheet.stamp ?? {}, { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined }),
+      revisions: revs,
+      logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
+    };
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
@@ -1094,7 +1103,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap, stamp: store.stamp }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2294,6 +2303,8 @@ export function App() {
               return `${docCode(store.cde.coding, m)}_${m.revisao}`;
             })()}
             sheet={activeSheet}
+            projectStamp={store.stamp}
+            onProjectStamp={store.setStamp}
             onChange={(sh) => store.setSheets((l) => l.map((x) => (x.id === sh.id ? sh : x)), sh.id)}
             docViews={docViews}
             rendered={sheetRender.result}
