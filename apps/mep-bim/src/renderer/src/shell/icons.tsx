@@ -171,6 +171,13 @@ const P: Record<string, ReactNode> = {
       <path d="M7 12 H8 M11 12 H12 M15 12 H16" />
     </>
   ),
+  perfilado: (
+    <>
+      <path d="M9 9 H6 V15 H18 V9 H15" />
+      <path d="M9 9 V10.5 M15 9 V10.5" />
+      <path d="M3 12 H6 M18 12 H21" />
+    </>
+  ),
   circuito: (
     <>
       <circle cx="6" cy="6" r="2.5" />

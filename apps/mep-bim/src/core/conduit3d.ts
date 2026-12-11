@@ -16,6 +16,8 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   "eletroduto-flexivel": "#f4c20d",
   "eletroduto-flexivel-reforcado": "#ef7a12",
   "eletroduto-pead": "#1c1c1c",
+  eletrocalha: "#b5bbc0",
+  perfilado: "#c6cbcf",
 };
 
 /** Raio de curvatura (em diâmetros): curva comercial do rígido e curvatura livre do flexível. */
@@ -23,29 +25,29 @@ export const BEND_RADIUS = { rigido: 4, flexivel: 6 };
 /** Comprimento da barra do eletroduto rígido (m): uma luva a cada emenda. */
 export const BAR_LENGTH = 3;
 
-const hexRgb = (h: string): RGB =>
+export const hexRgb = (h: string): RGB =>
   [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16) || 0) as RGB;
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
+export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+export const mul = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+export const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
-const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
-const norm = (a: Vec3): Vec3 => {
+export const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+export const norm = (a: Vec3): Vec3 => {
   const l = len(a);
   return l > 1e-12 ? mul(a, 1 / l) : [0, 0, 0];
 };
 /** Um vetor perpendicular a `d` (estável). */
-function perp(d: Vec3): Vec3 {
+export function perp(d: Vec3): Vec3 {
   const ref: Vec3 = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
   return norm(cross(d, ref));
 }
 
-interface Ring {
+export interface Ring {
   /** Centro (mm, relativo à peça). */
   p: Vec3;
   a: Vec3;
@@ -54,7 +56,7 @@ interface Ring {
 }
 
 /** Tubo por anéis (quads entre anéis consecutivos), com tampas opcionais nas pontas. */
-function tube(
+export function tube(
   m: MeshBuilder,
   rings: Ring[],
   sides: number,
@@ -140,7 +142,7 @@ function arcRings(
 }
 
 /** Luva: anel mais largo (1,18 × D) com 1,5 × D de comprimento, centrado em `c` na direção `d`. */
-function coupling(m: MeshBuilder, c: Vec3, d: Vec3, D: number, color: RGB) {
+export function coupling(m: MeshBuilder, c: Vec3, d: Vec3, D: number, color: RGB) {
   const h = 0.75 * D;
   const u = perp(d);
   const w = cross(d, u);

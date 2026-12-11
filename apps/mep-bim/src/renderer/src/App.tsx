@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DISCIPLINE_BY_ID, DISCIPLINES, getTypeLabel } from "../../core/disciplines";
-import { COMPONENT_BY_ID } from "../../core/library";
+import { COMPONENT_BY_ID, type ComponentMesh } from "../../core/library";
 import { sizeMeters } from "../../core/placement";
 import { pointProperties, pointSize, pointToElement, type PlacedPoint } from "../../core/points";
 import type { Circuit } from "../../core/circuits";
@@ -54,6 +54,7 @@ import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
 import { cachedBoxMesh, ceilingBoxMesh } from "../../core/boxModels";
 import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "../../core/conduit3d";
+import { isTrayRun, trayModels } from "../../core/tray3d";
 import type { PointVisual } from "./viewer/Viewer";
 import { supportsAssembly } from "../../core/devices";
 import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
@@ -643,25 +644,28 @@ export function App() {
   useEffect(() => {
     // Dois eletrodutos pelo mesmo lado da caixa: lado a lado, como na planta (sem colidir).
     const shown = realRuns(store.runs, boxes, store.points);
-    const visuals = shown.flatMap((r) => {
+    // Eletrocalhas e perfilados: chapa, furação, emendas, curvas e tês; eletrodutos terminam na parede delas.
+    const trays = trayModels(shown);
+    const visuals = shown.flatMap((r0) => {
+      const r = trays.conduits.get(r0.id) ?? r0;
       const t = RUN_TYPE_BY_ID[r.typeId];
       const color = DISCIPLINE_BY_ID[t.discipline].color;
       const w = r.size.width / 1000;
       const h = r.size.height / 1000;
+      const piece = (pc: { kind: string; index: number; position: Vec3; mesh: ComponentMesh }): PointVisual => ({
+        id: pc.kind === "reta" ? segmentElementId(r.id, pc.index) : fittingElementId(r.id, pc.index),
+        shape: "caixa",
+        size: [w, h, w],
+        position: pc.position,
+        rotation: 0,
+        color,
+        mesh: pc.mesh,
+      });
+      const extra = (trays.pieces.get(r.id) ?? []).map(piece);
+      if (isTrayRun(r)) return extra;
       // Eletrodutos: modelo próprio (curvas com raio, luvas, corrugado), no lugar de cilindros e esferas.
-      if (hasConduitModel(r))
-        return conduitPieces(r).map(
-          (pc): PointVisual => ({
-            id: pc.kind === "reta" ? segmentElementId(r.id, pc.index) : fittingElementId(r.id, pc.index),
-            shape: "caixa",
-            size: [w, w, w],
-            position: pc.position,
-            rotation: 0,
-            color,
-            mesh: pc.mesh,
-          }),
-        );
-      return runSegments(r).map((sg): PointVisual => ({
+      if (hasConduitModel(r)) return [...conduitPieces(r).map(piece), ...extra];
+      return [...extra, ...runSegments(r).map((sg): PointVisual => ({
         id: segmentElementId(r.id, sg.index),
         kind: "segmento" as const,
         profile: t.profile,
@@ -671,10 +675,11 @@ export function App() {
         end: sg.end,
         color,
         ifcColor: RUN_MATERIAL_COLOR[r.typeId],
-      }));
+      }))];
     });
     const byRun = new Map(shown.map((r) => [r.id, r]));
     const fittings = runFittings(shown).flatMap((f): PointVisual[] => {
+      if (trays.handled.has(`${f.runId}:${f.index}`)) return [];
       if (f.kind === "curva" && hasConduitModel(byRun.get(f.runId)!)) return [];
       const t = RUN_TYPE_BY_ID[f.typeId];
       return [{
