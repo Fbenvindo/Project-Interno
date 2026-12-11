@@ -62,6 +62,17 @@ export function qdMesh(params: Params): ComponentMesh {
   const aba = embutir ? 15 : metal ? 12 : 10;
   const frente = zf - 4; // face do espelho interno
   box(m, [-W / 2, -H / 2, z0], [W / 2, H / 2, z0 + 2], sh(corpo, 0.85));
+  if (embutir && t.caixa) {
+    // Caixa embutida na alvenaria, atrás do espelho: fundo e quatro paredes.
+    const [bw, bh, zb] = [(W - 20) / 2, (H - 20) / 2, z0 - t.caixa];
+    const c = sh(corpo, 0.7);
+    const e = metal ? 1.5 : 3;
+    box(m, [-bw, -bh, zb], [bw, bh, zb + e], c);
+    box(m, [-bw, -bh, zb], [-bw + e, bh, z0], c);
+    box(m, [bw - e, -bh, zb], [bw, bh, z0], c);
+    box(m, [-bw, bh - e, zb], [bw, bh, z0], c);
+    box(m, [-bw, -bh, zb], [bw, -bh + e, z0], c);
+  }
   box(m, [-W / 2, -H / 2, z0], [-W / 2 + aba, H / 2, zf - 3], corpo);
   box(m, [W / 2 - aba, -H / 2, z0], [W / 2, H / 2, zf - 3], corpo);
   box(m, [-W / 2, H / 2 - aba, z0], [W / 2, H / 2, zf - 3], corpo);

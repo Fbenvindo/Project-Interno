@@ -490,7 +490,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (shape === "cilindro") {
         prims.push({ t: "circle", c: center, r: w / 2, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
       } else {
-        const corner = (su: number, sv: number): P2 => [center[0] + (r[0] * su * w + f[0] * sv * d) / 2, center[1] + (r[1] * su * w + f[1] * sv * d) / 2];
+        // Quadro de embutir: o símbolo cobre a caixa na alvenaria e o espelho.
+        const qbox = wall && (def.id === "quadro-distribuicao" || def.id === "qgbt") ? embeddedBox(p) : null;
+        const dd = qbox ? d + qbox.size[2] : d;
+        const cc: P2 = qbox ? [center[0] - (f[0] * qbox.size[2]) / 2, center[1] - (f[1] * qbox.size[2]) / 2] : center;
+        const corner = (su: number, sv: number): P2 => [cc[0] + (r[0] * su * w + f[0] * sv * dd) / 2, cc[1] + (r[1] * su * w + f[1] * sv * dd) / 2];
         const pts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
         prims.push({ t: "poly", pts, closed: true, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
         if (def.id === "quadro-distribuicao" || def.id === "qgbt") {

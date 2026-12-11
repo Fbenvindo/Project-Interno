@@ -1272,7 +1272,7 @@ export function wallNormalOf(p: Pick<PlacedPoint, "rotation" | "componentId">): 
   return COMPONENT_BY_ID[p.componentId]?.mounting === "parede" ? [Math.sin(p.rotation), 0, Math.cos(p.rotation)] : null;
 }
 
-export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): Vec3 {
+export function pointAnchor(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId"> & { params?: PlacedPoint["params"] }): Vec3 {
   return embeddedBox(p)?.center ?? p.position;
 }
 

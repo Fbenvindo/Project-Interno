@@ -8,7 +8,7 @@ import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placeme
 import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
-import { QD_ID, qdSize } from "./qdTerminal";
+import { QD_ID, qdLayout, qdSaliencia, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 export interface PlacedPoint {
@@ -50,8 +50,21 @@ export function pointSize(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPo
  * `n`: normal da parede para o ambiente; `r`: ao longo da parede; `size`: largura, altura e
  * profundidade (m).
  */
-export function embeddedBox(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): { center: Vec3; n: Vec3; r: Vec3; size: [number, number, number] } | null {
+export function embeddedBox(
+  p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId"> & { params?: PlacedPoint["params"] },
+): { center: Vec3; n: Vec3; r: Vec3; size: [number, number, number] } | null {
   const def = COMPONENT_BY_ID[p.componentId];
+  if (def?.id === QD_ID && p.params) {
+    // Quadro de embutir: caixa na alvenaria atrás do espelho (o eletroduto chega nela).
+    const l = qdLayout(p.params);
+    const t = l.tamanho;
+    if (l.instalacao !== "Embutir" || !t.caixa) return null;
+    const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+    const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+    const c = t.caixa / 1000;
+    const k = -(qdSaliencia(t) / 2000 + c / 2);
+    return { center: [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k], n, r, size: [(t.w - 20) / 1000, (t.h - 20) / 1000, c] };
+  }
   if (!def || def.mounting !== "parede" || !p.assembly || p.assembly.install !== "embutida") return null;
   const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
   const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
