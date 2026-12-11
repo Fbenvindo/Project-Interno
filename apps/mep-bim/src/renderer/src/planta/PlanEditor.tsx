@@ -264,7 +264,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       });
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
-    if (showCuts && (!viewDef || viewDef.kind === "planta"))
+    if (showCuts && (!viewDef || viewDef.kind === "planta" || viewDef.kind === "ampliacao"))
       prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
