@@ -78,6 +78,7 @@ import { storeyScheme } from "../../../core/plan/levels";
 import { runLevel } from "../../../core/runHeight";
 import { LevelScheme } from "../shell/LevelScheme";
 import type { PointerContext, PreviewItem, Viewer } from "../viewer/Viewer";
+import { getDrawAids } from "../desenho/drawAids";
 
 interface Props {
   model: LoadedModel;
@@ -123,7 +124,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [circuit, setCircuit] = useState("");
   const [slope, setSlope] = useState(type.slopeFor?.(size) ?? 0);
   const [workElevation, setWorkElevation] = useState(2.8);
-  const [ortho, setOrtho] = useState(true);
+  // Rígido: curvas de 45° liberadas por padrão ("Só 90°" ou o ORTO/F8 da barra restringem a 90°).
+  const [ortho, setOrtho] = useState(() => !isConduitType(RUN_TYPE_BY_ID[preset?.typeId ?? typeIds?.[0] ?? "eletroduto-pvc"]));
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
   const conduit = isConduitType(type);
   const slabAt = useMemo(() => makeSlabProbe(viewer, elementById, model.storeyLevels), [viewer, elementById, model.storeyLevels]);
@@ -379,14 +381,21 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       if (!p) return null;
       const nx = exitNormal(L.draft);
       if (nx) {
-        // Saindo da parede: só na perpendicular a ela.
-        const k = roundStep((p[0] - last[0]) * nx[0] + (p[2] - last[2]) * nx[2]);
-        return { point: [last[0] + nx[0] * k, last[1], last[2] + nx[2] * k], snap: "plano", label: "perpendicular à parede" };
+        // Saindo da parede: perpendicular a ela ou ao longo dela, por dentro (o que estiver mais
+        // perto do cursor); nunca em diagonal.
+        const tx: Vec3 = [-nx[2], 0, nx[0]];
+        const kn = (p[0] - last[0]) * nx[0] + (p[2] - last[2]) * nx[2];
+        const kt = (p[0] - last[0]) * tx[0] + (p[2] - last[2]) * tx[2];
+        const along = Math.abs(kt) > Math.abs(kn);
+        const u = along ? tx : nx;
+        const k = roundStep(along ? kt : kn);
+        return { point: [last[0] + u[0] * k, last[1], last[2] + u[2] * k], snap: "plano", label: along ? "ao longo da parede (embutido)" : "perpendicular à parede" };
       }
+      const only90 = L.ortho || getDrawAids().ortho;
       if (isConduitType(L.type)) {
         // Rígido: curvas de 45° e 90°; flexível: curvatura livre.
-        if (!L.type.flexible) p = angleSnap(last, p, L.ortho ? 90 : 45);
-      } else if (L.ortho) p = orthoSnap(last, p);
+        if (!L.type.flexible) p = angleSnap(last, p, only90 ? 90 : 45);
+      } else if (only90) p = orthoSnap(last, p);
       return {
         point: [last[0] + roundStep(p[0] - last[0]), last[1], last[2] + roundStep(p[2] - last[2])],
         snap: "plano",
@@ -868,7 +877,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
             {!(conduit && type.flexible) && (
               <label className="check-row">
                 <input type="checkbox" checked={ortho} onChange={(e) => setOrtho(e.target.checked)} />{" "}
-                {conduit ? "Só 90° (desmarque para permitir curvas de 45°)" : "Ortogonal (trechos em X, Y ou vertical)"}
+                {conduit ? "Só curvas de 90° (desmarcado: curvas de 45° e 90°; o ORTO/F8 também força 90°)" : "Ortogonal (trechos em X, Y ou vertical)"}
               </label>
             )}
             {conduit && type.flexible && (
