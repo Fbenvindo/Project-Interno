@@ -20,6 +20,18 @@ describe("carimbo DXF", () => {
     expect((t.content.match(/<line /g) ?? []).length).toBe(6);
   });
 
+  it("carimbo desenhado em polegadas num arquivo em mm: tamanho real e espessura da camada", () => {
+    const L = (x1: number, y1: number, x2: number, y2: number) => `0\nLINE\n8\nCARIMBO\n370\n-1\n10\n${x1}\n20\n${y1}\n11\n${x2}\n21\n${y2}\n`;
+    const src =
+      "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n" +
+      "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\nCARIMBO\n62\n7\n370\n35\n0\nENDTAB\n0\nENDSEC\n" +
+      "0\nSECTION\n2\nENTITIES\n" + L(0, 0, 8.75, 0) + L(8.75, 0, 8.75, 10.5) + L(8.75, 10.5, 0, 10.5) + L(0, 10.5, 0, 0) + "0\nENDSEC\n0\nEOF\n";
+    const r = parseDxfTemplate(src);
+    expect(r.width).toBeGreaterThan(222);
+    expect(r.width).toBeLessThan(224);
+    expect(r.content).toContain('stroke-width="0.35"');
+  });
+
   it("traz textos, acentos e atributos de blocos", () => {
     expect(t.content).toContain("CONTEÚDO");
     expect(t.content).toContain("ART {{art}}");
