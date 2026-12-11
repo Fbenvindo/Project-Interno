@@ -111,7 +111,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#F59E0B",
     text: "#B45309",
     groups: ["Iluminação", "Tomadas e comandos", "Entrada de energia", "Telecom e segurança"],
-    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "barramento-cobre", "barramento-aluminio", "eletroduto-dados"],
+    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "barramento-gimi-bxe-cu", "barramento-gimi-bxe-al", "barramento-schneider-kta", "barramento-bbtec-espacada", "barramento-novemp-mbi", "barramento-cobre", "barramento-aluminio", "eletroduto-dados"],
   },
   hidraulica: {
     label: "Hidráulica",
@@ -387,8 +387,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         run("eletroduto-flex", "Eletroduto flexível", "eletrodutoFlex", "eletroduto-flexivel"),
         run("eletrocalha", "Eletrocalha", "eletrocalha", "eletrocalha"),
         run("perfilado", "Perfilado", "perfilado", "perfilado"),
-        run("barramento-cobre", "Barramento (cobre)", "barramento", "barramento-cobre"),
-        run("barramento-aluminio", "Barramento (alumínio)", "barramento", "barramento-aluminio"),
+        run("barramento", "Barramento blindado", "barramento", "barramento-gimi-bxe-cu"),
         { key: "instalacoes", label: "Instalações", icon: "gInstal", tool: { kind: "instalacoes" } },
       ],
     },

@@ -9,6 +9,15 @@ import {
   type UsoEdificacao,
 } from "../../../core/calc/barramento";
 import { formatNumber } from "../../../core/format";
+import {
+  atendeEnel,
+  BUSWAY_LINE_BY_ID,
+  BUSWAY_LINES,
+  CONSTRUCTION_LABEL,
+  ENEL_IP_MIN,
+  findRating,
+  ratingK,
+} from "../../../core/buswayCatalog";
 
 // Começa com o exemplo 1 da norma (edifício residencial, rede aérea).
 const EXEMPLO = trechosDaPrumada({
@@ -34,6 +43,9 @@ export function BarramentoCard() {
   const [x, setX] = useState(0.03);
   const [cos, setCos] = useState(COS_PHI_PADRAO);
   const [copiado, setCopiado] = useState(false);
+  // Barramento de catálogo
+  const [linhaId, setLinhaId] = useState("gimi-bxe-cu");
+  const [catCorrente, setCatCorrente] = useState(1000);
 
   const set = (i: number, patch: Partial<TrechoBarramento>) =>
     setTrechos((ts) => ts.map((t, j) => (j === i ? { ...t, ...patch } : t)));
@@ -76,6 +88,32 @@ export function BarramentoCard() {
       return NaN;
     }
   })();
+
+  const linha = BUSWAY_LINE_BY_ID[linhaId];
+  const demanda = res instanceof Error ? 0 : res.correnteMaximaBarramento;
+  const sugerido = linha.ratings.find((t) => t.corrente >= demanda);
+  const rating = findRating(linha, catCorrente) ?? linha.ratings[0];
+  const kCat = ratingK(rating, cos);
+  const escolherLinha = (id: string) => {
+    const l = BUSWAY_LINE_BY_ID[id];
+    setLinhaId(id);
+    const alvo = l.ratings.find((t) => t.corrente >= demanda) ?? l.ratings[l.ratings.length - 1];
+    setCatCorrente(alvo.corrente);
+  };
+  const aplicarCatalogo = () => {
+    if (kCat === null) return;
+    setTrechos((ts) =>
+      ts.map((t) =>
+        t.tipo === "barramento"
+          ? { ...t, k: Number(kCat.toFixed(5)), correnteNominal: rating.corrente }
+          : t,
+      ),
+    );
+    if (rating.r !== undefined && rating.x !== undefined) {
+      setR(rating.r);
+      setX(rating.x);
+    }
+  };
 
   const copiar = () => {
     if (res instanceof Error) return;
@@ -335,6 +373,57 @@ export function BarramentoCard() {
           ))}
         </div>
       )}
+
+      <h3 style={{ marginTop: 14 }}>Barramento do catálogo</h3>
+      <div className="form-grid">
+        <label>
+          Fabricante e linha
+          <select value={linhaId} onChange={(e) => escolherLinha(e.target.value)}>
+            {BUSWAY_LINES.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.fabricante} {l.linha} — {l.material === "cobre" ? "Cu" : "Al"}, IP{l.ip}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Corrente nominal
+          <select value={rating.corrente} onChange={(e) => setCatCorrente(Number(e.target.value))}>
+            {linha.ratings.map((t) => (
+              <option key={t.corrente} value={t.corrente}>
+                {t.corrente} A{t.largura ? ` · ${t.largura}×${t.altura}` : ` · h ${t.altura}`}
+                {ratingK(t, cos) === null ? " (sem k)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className={`result ${atendeEnel(linha) ? "" : "fail"}`}>
+        {CONSTRUCTION_LABEL[linha.construcao]}, IP{linha.ip}
+        {rating.correnteVertical ? ` · ${rating.correnteVertical} A na vertical` : ""}
+        {rating.peso ? ` · ${formatNumber(rating.peso, 1)} kg/m` : ""}
+        <br />k em cos φ {formatNumber(cos, 2)}:{" "}
+        <b>{kCat !== null ? `${formatNumber(kCat, 5)} V/100m·A` : "não publicado para este cos φ / tamanho"}</b>
+        {demanda > 0 && (
+          <>
+            <br />
+            Menor tamanho da linha para {formatNumber(demanda, 0)} A:{" "}
+            <b>{sugerido ? `${sugerido.corrente} A` : "a linha não chega a essa corrente"}</b>
+          </>
+        )}
+        {!atendeEnel(linha) && (
+          <div>
+            ⚠ IP{linha.ip}: a Enel exige IP{ENEL_IP_MIN} e IK-08 no barramento da entrada coletiva.
+          </div>
+        )}
+        {linha.observacao && <div className="muted small">{linha.observacao}</div>}
+        <div className="muted small">Fonte: {linha.fonte}</div>
+      </div>
+      <div className="btn-row wrap">
+        <button className="btn" onClick={aplicarCatalogo} disabled={kCat === null}>
+          Aplicar k e In aos trechos de barramento
+        </button>
+      </div>
 
       <h3 style={{ marginTop: 14 }}>k a partir do fabricante</h3>
       <div className="form-grid">

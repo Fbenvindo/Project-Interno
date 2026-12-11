@@ -7,6 +7,7 @@ import { COMPONENT_BY_ID } from "./library";
 import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
+import { atendeEnel, BUSWAY_LINES, buswayLineOfRunType, CONSTRUCTION_LABEL, ENEL_IP_MIN, findRating, ratingK, ratingLabel } from "./buswayCatalog";
 
 export type Profile = "circular" | "retangular";
 
@@ -52,15 +53,29 @@ const CONDUIT = { segmentType: "IFCCABLECARRIERSEGMENT", segmentPredefined: "CON
 const TRAY = { ...CONDUIT, segmentPredefined: "CABLETRAYSEGMENT" };
 const BUSWAY = { segmentType: "IFCCABLESEGMENT", segmentPredefined: "BUSBARSEGMENT", fittingType: "IFCCABLEFITTING", bendPredefined: "TRANSITION", teePredefined: "JUNCTION" };
 /**
- * Barramento blindado: corrente nominal → invólucro (largura × altura, mm). Valores típicos de
- * mercado para referência do modelo; confira o catálogo do fabricante homologado. Acima de
- * ~2000 A (cobre) ou ~1600 A (alumínio) o barramento tem dois ou três pacotes lado a lado.
+ * Barramento blindado genérico: corrente nominal → invólucro único (largura × altura, mm), valores
+ * típicos para estudo. Para especificar, use as linhas de catálogo (Gimi, Schneider, BBTec, Novemp).
  */
 const busway = (rows: [number, number, number][]): RunSize[] => rows.map(([a, w, h]) => ({ label: `${a} A`, width: w, height: h }));
 export const BUSWAY_SIZES = {
-  cobre: busway([[250, 130, 70], [400, 130, 80], [630, 130, 90], [800, 130, 105], [1000, 130, 120], [1250, 130, 140], [1600, 130, 165], [2000, 130, 200], [2500, 280, 140], [3200, 280, 165], [4000, 280, 200], [5000, 430, 165]]),
-  aluminio: busway([[250, 130, 80], [400, 130, 95], [630, 130, 115], [800, 130, 135], [1000, 130, 155], [1250, 130, 185], [1600, 130, 225], [2000, 280, 155], [2500, 280, 185], [3200, 280, 225], [4000, 430, 185]]),
+  cobre: busway([[250, 130, 70], [400, 130, 80], [630, 130, 90], [800, 130, 105], [1000, 130, 120], [1250, 130, 140], [1600, 130, 165], [2000, 130, 200], [2500, 140, 250], [3200, 140, 300], [4000, 140, 360], [5000, 140, 420]]),
+  aluminio: busway([[250, 130, 80], [400, 130, 95], [630, 130, 115], [800, 130, 135], [1000, 130, 155], [1250, 130, 185], [1600, 130, 225], [2000, 140, 260], [2500, 140, 300], [3200, 140, 380], [4000, 140, 440]]),
 };
+/** Tipos de trecho das linhas de catálogo de barramento blindado. */
+const BUSWAY_TYPES: RunType[] = BUSWAY_LINES.filter((l) => l.runTypeId).map((l) => ({
+  id: l.runTypeId!,
+  group: "Barramento blindado",
+  label: `${l.fabricante} ${l.linha} — ${CONSTRUCTION_LABEL[l.construcao]}, ${l.material === "cobre" ? "cobre" : "alumínio"} (IP${l.ip})`,
+  discipline: "eletrica",
+  profile: "retangular",
+  sizes: l.ratings.map((r) => ({ label: ratingLabel(r), width: r.largura, height: r.altura })),
+  defaultSize: ratingLabel(l.ratings.find((r) => r.corrente >= 800) ?? l.ratings[0]),
+  system: "Distribuição",
+  systemType: "ELECTRICAL",
+  material: `${l.material === "cobre" ? "Cobre" : "Alumínio"} — barramento ${l.fabricante} ${l.linha}`,
+  tagPrefix: "BW",
+  ...BUSWAY,
+}));
 /** Corrente nominal (A) de um tamanho de barramento ("800 A"). */
 export const buswayCurrent = (s: Pick<RunSize, "label">) => Number.parseFloat(s.label) || 0;
 const PIPE = { segmentType: "IFCPIPESEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCPIPEFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
@@ -85,8 +100,9 @@ export const RUN_TYPES: RunType[] = [
   { id: "eletroduto-aco", group: "Elétrica", label: "Eletroduto rígido de aço galvanizado a fogo (áreas externas)", discipline: "eletrica", profile: "circular", sizes: circ(STEEL_INCH), defaultSize: '1"', system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado a fogo", tagPrefix: "ELD", circuit: true, conduitMaterial: "aco", ...CONDUIT },
   { id: "eletrocalha", group: "Elétrica", label: "Eletrocalha perfurada", discipline: "eletrica", profile: "retangular", sizes: rect([[50, 50], [100, 50], [100, 100], [150, 50], [150, 100], [200, 50], [200, 100], [300, 100], [400, 100], [500, 100]]), defaultSize: "200x100", system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "ELC", ...TRAY },
   { id: "perfilado", group: "Elétrica", label: "Perfilado perfurado (aço galvanizado)", discipline: "eletrica", profile: "retangular", sizes: rect([[38, 38], [38, 19]]), defaultSize: "38x38", system: "Iluminação", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "PFL", ...TRAY },
-  { id: "barramento-cobre", group: "Elétrica", label: "Barramento blindado — cobre", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.cobre, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Cobre (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
-  { id: "barramento-aluminio", group: "Elétrica", label: "Barramento blindado — alumínio", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.aluminio, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Alumínio (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
+  ...BUSWAY_TYPES,
+  { id: "barramento-cobre", group: "Barramento blindado", label: "Barramento genérico — cobre (dimensões típicas)", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.cobre, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Cobre (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
+  { id: "barramento-aluminio", group: "Barramento blindado", label: "Barramento genérico — alumínio (dimensões típicas)", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.aluminio, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Alumínio (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
   { id: "eletroduto-dados", group: "Telecom", label: "Eletroduto de dados (PVC)", discipline: "telecom", profile: "circular", sizes: mm([20, 25, 32, 40, 50]), defaultSize: "Ø25", system: "Telecom - Dados", systemType: "COMMUNICATION", material: "PVC rígido", tagPrefix: "ELT", ...CONDUIT },
   // Hidráulica
   { id: "agua-fria", group: "Hidráulica", label: "Água fria — PVC soldável", discipline: "hidraulica", profile: "circular", sizes: mm([20, 25, 32, 40, 50, 60, 75, 85, 110]), defaultSize: "Ø25", system: "Água Fria", systemType: "DOMESTICCOLDWATER", material: "PVC soldável", tagPrefix: "AF", ...PIPE },
@@ -536,6 +552,43 @@ export function runProperties(r: Run): PropertyGroup[] {
         { name: "Curvas", value: fittings.filter((f) => f.kind === "curva").length },
         ...(r.slope ? [{ name: "Declividade (%)", value: r.slope }] : []),
         ...Object.entries(r.params).map(([name, value]) => ({ name, value })),
+      ],
+    },
+    ...buswayProperties(r),
+  ];
+}
+
+const fmt = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
+
+/** Dados de catálogo do barramento blindado (fabricante, construção, IP, R/X/k, peso) e conferência Enel. */
+function buswayProperties(r: Run): PropertyGroup[] {
+  const line = buswayLineOfRunType(r.typeId);
+  if (!line) return [];
+  const rating = findRating(line, buswayCurrent(r.size));
+  const k = rating ? ratingK(rating) : null;
+  const L = runLength(r);
+  return [
+    {
+      name: "Barramento blindado",
+      kind: "propriedades",
+      values: [
+        { name: "Fabricante", value: line.fabricante },
+        { name: "Linha", value: line.linha },
+        { name: "Construção", value: CONSTRUCTION_LABEL[line.construcao] },
+        { name: "Grau de proteção", value: `IP${line.ip}` },
+        { name: "Condutores", value: line.material === "cobre" ? "cobre" : "alumínio" },
+        { name: "Invólucro", value: line.involucro },
+        { name: "Seção do invólucro (mm)", value: `${r.size.width} × ${r.size.height}` },
+        ...(rating?.dutos && rating.dutos > 1 ? [{ name: "Dutos na carcaça", value: rating.dutos }] : []),
+        ...(rating?.pilhas && rating.pilhas > 1 ? [{ name: "Perfis empilhados", value: rating.pilhas }] : []),
+        ...(rating?.correnteVertical ? [{ name: "Corrente na vertical (A)", value: rating.correnteVertical }] : []),
+        ...(rating?.r !== undefined ? [{ name: "R (mΩ/m)", value: rating.r }] : []),
+        ...(rating?.x !== undefined ? [{ name: "X (mΩ/m)", value: rating.x }] : []),
+        ...(k !== null ? [{ name: "k em cosφ 0,92 (V/100 m·A)", value: fmt(k, 5) }] : []),
+        ...(rating?.peso ? [{ name: "Peso (kg/m)", value: rating.peso }, { name: "Peso do trecho (kg)", value: fmt(rating.peso * L, 1) }] : []),
+        { name: "Elemento reto (m)", value: line.elemento + (line.elementoDoCatalogo ? "" : " (adotado)") },
+        { name: "Enel — entrada coletiva", value: atendeEnel(line) ? `atende (IP${line.ip} ≥ IP${ENEL_IP_MIN})` : `não atende: exige IP${ENEL_IP_MIN} e IK-08` },
+        { name: "Fonte", value: line.fonte },
       ],
     },
   ];

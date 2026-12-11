@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buswayModels, buswayPacks } from "../src/core/busway3d";
+import { buswayModels, buswaySpec } from "../src/core/busway3d";
+import { atendeEnel, BUSWAY_LINES, BUSWAY_LINE_BY_ID, findRating, ratingK } from "../src/core/buswayCatalog";
+import { fatorK } from "../src/core/calc/barramento";
 import { COMPONENT_BY_ID } from "../src/core/library";
 import {
   COFRE_ID,
@@ -17,6 +19,7 @@ import {
   newRunId,
   RUN_TYPE_BY_ID,
   runFittings,
+  runProperties,
   type Run,
 } from "../src/core/runs";
 import type { Vec3 } from "../src/core/types";
@@ -50,18 +53,72 @@ const bounds = (p: ArrayLike<number>, axis: number) => {
 };
 
 describe("barramento blindado", () => {
-  it("tipos de cobre e alumínio com corrente nominal no tamanho", () => {
+  it("tipos genéricos de cobre e alumínio com corrente nominal no tamanho", () => {
     const cu = RUN_TYPE_BY_ID["barramento-cobre"];
     const al = RUN_TYPE_BY_ID["barramento-aluminio"];
     expect(cu.segmentType).toBe("IFCCABLESEGMENT");
     expect(buswayCurrent(cu.sizes.find((s) => s.label === "800 A")!)).toBe(800);
-    // Alumínio mais alto que cobre na mesma corrente; dois pacotes nas correntes altas.
     expect(al.sizes.find((s) => s.label === "800 A")!.height).toBeGreaterThan(
       cu.sizes.find((s) => s.label === "800 A")!.height,
     );
-    expect(buswayPacks(cu.sizes.find((s) => s.label === "3200 A")!.width)).toBe(
-      2,
-    );
+    // Carcaça única: a largura não cresce em pacotes lado a lado.
+    expect(Math.max(...cu.sizes.map((s) => s.width))).toBeLessThanOrEqual(140);
+  });
+
+  it("linhas de catálogo viram tipos de trecho com as dimensões do fabricante", () => {
+    const gimi = RUN_TYPE_BY_ID["barramento-gimi-bxe-cu"];
+    const s5000 = gimi.sizes.find((s) => s.label === "5000 A")!;
+    expect([s5000.width, s5000.height]).toEqual([137, 376]);
+    expect(findRating(BUSWAY_LINE_BY_ID["gimi-bxe-al"], 5000)!.dutos).toBe(3);
+    const kta = RUN_TYPE_BY_ID["barramento-schneider-kta"].sizes.find((s) => s.label === "5000 A")!;
+    expect([kta.width, kta.height]).toEqual([140, 618]);
+    expect(RUN_TYPE_BY_ID["barramento-bbtec-espacada"].sizes.find((s) => s.label === "5000 A")!.width).toBe(470);
+    // Novemp MBM sem largura no catálogo: só no cálculo, sem tipo de trecho.
+    expect(BUSWAY_LINE_BY_ID["novemp-mbm"].runTypeId).toBeUndefined();
+    for (const l of BUSWAY_LINES.filter((x) => x.runTypeId))
+      expect(RUN_TYPE_BY_ID[l.runTypeId!].group).toBe("Barramento blindado");
+  });
+
+  it("k do catálogo: de R e X ou o publicado em cosφ 0,92", () => {
+    const mbm = findRating(BUSWAY_LINE_BY_ID["novemp-mbm"], 225)!;
+    // Novemp publica k = 0,0464 em cosφ 0,92 para o MBM 225.
+    expect(ratingK(mbm)!).toBeCloseTo(0.0464, 3);
+    const kta = findRating(BUSWAY_LINE_BY_ID["schneider-kta"], 1600)!;
+    expect(ratingK(kta, 0.8)).toBeCloseTo(fatorK(0.042, 0.013, 0.8), 9);
+    const bb = findRating(BUSWAY_LINE_BY_ID["bbtec-espacada"], 630)!;
+    expect(ratingK(bb)).toBe(0.0194);
+    expect(ratingK(bb, 0.8)).toBeNull();
+    expect(atendeEnel(BUSWAY_LINE_BY_ID["novemp-mbi"])).toBe(false);
+    expect(atendeEnel(BUSWAY_LINE_BY_ID["gimi-bxe-cu"])).toBe(true);
+  });
+
+  it("propriedades do trecho trazem fabricante, IP e conferência Enel", () => {
+    const r = bus([[0, 0, 0], [0, 6, 0]], "barramento-novemp-mbi", "2000 A");
+    const g = runProperties(r).find((p) => p.name === "Barramento blindado")!;
+    const v = Object.fromEntries(g.values.map((x) => [x.name, x.value]));
+    expect(v["Fabricante"]).toBe("Novemp");
+    expect(v["Grau de proteção"]).toBe("IP31");
+    expect(String(v["Enel — entrada coletiva"])).toMatch(/não atende/);
+    expect(v["Peso do trecho (kg)"]).toBeCloseTo(42.9 * 6, 1);
+  });
+
+  it("geometria por construção: carcaça única, perfil I empilhado e espaçada ventilada", () => {
+    const width = (typeId: string, size: string) => {
+      const r = bus([[0, 3, 0], [3, 3, 0]], typeId, size);
+      const p = buswayModels([r]).pieces.get(r.id)![0].mesh.positions;
+      const [lo, hi] = bounds(p, 2);
+      return { w: hi - lo, tris: p.length / 9 };
+    };
+    // Gimi 5000 A Al (3 dutos): carcaça de 137 mm, junção/suporte podem exceder um pouco.
+    const g = width("barramento-gimi-bxe-al", "5000 A");
+    expect(g.w).toBeLessThan(137 + 2 * 120);
+    expect(buswaySpec({ typeId: "barramento-gimi-bxe-al", size: { label: "5000 A", width: 137, height: 567 } }).rating!.dutos).toBe(3);
+    // Ventilado tem as perfurações: muito mais triângulos que o fechado do mesmo porte.
+    const vent = width("barramento-novemp-mbi", "2000 A");
+    const fech = width("barramento-bbtec-espacada", "2000 A");
+    expect(vent.tris).toBeGreaterThan(fech.tris * 2);
+    const kta = width("barramento-schneider-kta", "5000 A");
+    expect(kta.tris).toBeGreaterThan(0);
   });
 
   it("horizontal + prumada: retos, cotovelo em bloco e recuo até a face", () => {
