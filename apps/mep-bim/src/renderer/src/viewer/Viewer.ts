@@ -136,6 +136,8 @@ export class Viewer {
   private moveDrag: { start: THREE.Vector3; d: Vec3 } | null = null;
   /** Ortogonal (botão ORTO): o arraste fica preso ao eixo dominante; Shift inverte. */
   ortho = false;
+  /** Passo do arraste de mover (m), do botão PASSO (F9); 0 = livre (arredonda a 1 mm). */
+  moveStep = 0;
   private moveLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0x7c3aed, dashSize: 0.08, gapSize: 0.05, depthTest: false, transparent: true }));
   private moveLabel: HTMLDivElement;
   // ---- Medição no 3D ----
@@ -738,12 +740,13 @@ export class Viewer {
 
   /**
    * Deslocamento do arraste: no plano horizontal do ponto pego; com Alt ou Ctrl, só na vertical
-   * (num plano de frente para a câmera). Com o ortogonal (ORTO, ou Shift), fica no eixo dominante. Arredonda a 10 mm.
+   * (num plano de frente para a câmera). Com o ortogonal (ORTO, ou Shift), fica no eixo dominante. Arredonda ao passo (PASSO) ou a 1 mm.
    */
   private moveDelta(start: THREE.Vector3, e: PointerEvent): Vec3 {
     this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.camera);
     const ray = this.raycaster.ray;
-    const r = (v: number) => Math.round(v * 100) / 100;
+    const g = this.moveStep > 0 ? this.moveStep : 0.001;
+    const r = (v: number) => Math.round(Math.round(v / g) * g * 1e6) / 1e6;
     if (e.altKey || e.ctrlKey || e.metaKey) {
       const n = new THREE.Vector3().subVectors(this.camera.position, start).setY(0);
       if (n.lengthSq() < 1e-9) n.set(0, 0, 1);

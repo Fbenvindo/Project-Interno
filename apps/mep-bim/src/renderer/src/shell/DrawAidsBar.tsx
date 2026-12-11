@@ -1,8 +1,9 @@
 // Botão ORTO (movimentos livres ou só em X, Y e Z) e menu de encaixe a objetos, na barra de
-// status e no editor de elementos. F8 liga/desliga o ortogonal; F3, o encaixe.
+// status e no editor de elementos. F8 liga/desliga o ortogonal; F3, o encaixe; F9, o passo;
+// F10, o rastreamento polar; F11, o rastreamento de objeto.
 import { useEffect, useRef, useState } from "react";
 import { SNAP_LABEL, SNAP_MODES, type SnapMode } from "../../../core/osnap";
-import { setDrawAids, useDrawAids } from "../desenho/drawAids";
+import { POLAR_PRESETS, STEP_PRESETS, setDrawAids, useDrawAids } from "../desenho/drawAids";
 
 const SNAP_ICON: Record<SnapMode, string> = {
   fim: "□",
@@ -16,16 +17,25 @@ const SNAP_ICON: Record<SnapMode, string> = {
   insercao: "⊞",
 };
 
-/** Atalhos F8/F3 (uma vez no app). */
+/** Atalhos F8/F3/F9/F10/F11 (uma vez no app). Ortogonal e polar se excluem, como no CAD. */
 export function useDrawAidsKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F8") {
         e.preventDefault();
-        setDrawAids((s) => ({ ...s, ortho: !s.ortho }));
+        setDrawAids((s) => ({ ...s, ortho: !s.ortho, polar: s.ortho ? s.polar : false }));
       } else if (e.key === "F3") {
         e.preventDefault();
         setDrawAids((s) => ({ ...s, snapOn: !s.snapOn }));
+      } else if (e.key === "F9") {
+        e.preventDefault();
+        setDrawAids((s) => ({ ...s, stepOn: !s.stepOn }));
+      } else if (e.key === "F10") {
+        e.preventDefault();
+        setDrawAids((s) => ({ ...s, polar: !s.polar, ortho: s.polar ? s.ortho : false }));
+      } else if (e.key === "F11") {
+        e.preventDefault();
+        setDrawAids((s) => ({ ...s, track: !s.track }));
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -35,23 +45,30 @@ export function useDrawAidsKeys() {
 
 export function DrawAidsBar({ up = true }: { up?: boolean }) {
   const a = useDrawAids();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<null | "snap" | "step" | "polar">(null);
   // Posição fixa (a barra de status corta o que transborda), calculada a partir do botão.
   const [at, setAt] = useState<{ left: number; top?: number; bottom?: number }>({ left: 0 });
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(null);
     window.addEventListener("pointerdown", close, true);
     return () => window.removeEventListener("pointerdown", close, true);
   }, [open]);
   const on = SNAP_MODES.filter((m) => a.snaps[m]);
+  const openMenu = (which: "snap" | "step" | "polar", el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 272));
+    setAt(up ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
+    setOpen(open === which ? null : which);
+  };
+  const fmt = (v: number) => String(Math.round(v * 1000) / 1000).replace(".", ",");
   return (
     <div className="draw-aids" ref={ref}>
       <button
         className={`aid-btn ${a.ortho ? "on" : ""}`}
         title="Ortogonal (F8): criar e modificar só na horizontal ou vertical (X/Y na planta; no 3D, X, Y ou Z). Desligado: movimentos livres. Shift inverte enquanto pressionado."
-        onClick={() => setDrawAids((s) => ({ ...s, ortho: !s.ortho }))}
+        onClick={() => setDrawAids((s) => ({ ...s, ortho: !s.ortho, polar: s.ortho ? s.polar : false }))}
       >
         {a.ortho ? "ORTO X·Y·Z" : "LIVRE"}
       </button>
@@ -62,17 +79,90 @@ export function DrawAidsBar({ up = true }: { up?: boolean }) {
         className="aid-btn caret"
         title="Escolher os encaixes"
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          const left = Math.max(8, Math.min(r.left, window.innerWidth - 272));
-          setAt(up ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
-          setOpen(!open);
-        }}
+        aria-expanded={open === "snap"}
+        onClick={(e) => openMenu("snap", e.currentTarget)}
       >
         {on.length ? on.map((m) => SNAP_ICON[m]).join("") : "—"} ▾
       </button>
-      {open && (
+      <button
+        className={`aid-btn ${a.stepOn ? "on" : ""}`}
+        title="Passo (F9): copiar, mover e desenhar em múltiplos da distância escolhida a partir do ponto anterior. Desligado: distância livre."
+        onClick={() => setDrawAids((s) => ({ ...s, stepOn: !s.stepOn }))}
+      >
+        PASSO {a.stepOn ? `${fmt(a.step)} mm` : "OFF"}
+      </button>
+      <button className="aid-btn caret" title="Distância do passo" aria-haspopup="menu" aria-expanded={open === "step"} onClick={(e) => openMenu("step", e.currentTarget)}>
+        ▾
+      </button>
+      <button
+        className={`aid-btn ${a.polar ? "on" : ""}`}
+        title="Rastreamento polar (F10): guias do ponto anterior a cada ângulo escolhido, com a distância e o ângulo. Desliga o ortogonal."
+        onClick={() => setDrawAids((s) => ({ ...s, polar: !s.polar, ortho: s.polar ? s.ortho : false }))}
+      >
+        POLAR {fmt(a.polarAngle)}°
+      </button>
+      <button className="aid-btn caret" title="Ângulo do rastreamento polar" aria-haspopup="menu" aria-expanded={open === "polar"} onClick={(e) => openMenu("polar", e.currentTarget)}>
+        ▾
+      </button>
+      <button
+        className={`aid-btn ${a.track ? "on" : ""}`}
+        title="Rastreamento de objeto (F11): pare o cursor sobre um ponto de encaixe para adquiri-lo (marca +); aparecem guias horizontais e verticais (e polares) a partir dele. Pare de novo para soltar."
+        onClick={() => setDrawAids((s) => ({ ...s, track: !s.track }))}
+      >
+        RASTR.
+      </button>
+      {open === "step" && (
+        <div className="aid-menu" role="menu" style={at}>
+          <div className="aid-menu-head">Passo (mm)</div>
+          <label className="aid-item">
+            <input
+              type="number"
+              min={0.1}
+              step="any"
+              autoFocus
+              defaultValue={a.step}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v > 0) setDrawAids((s) => ({ ...s, step: v, stepOn: true }));
+              }}
+            />
+            mm
+          </label>
+          {STEP_PRESETS.map((v) => (
+            <label key={v} className="aid-item">
+              <input type="radio" checked={a.step === v} onChange={() => setDrawAids((s) => ({ ...s, step: v, stepOn: true }))} />
+              {fmt(v)} mm
+            </label>
+          ))}
+          <p className="muted small">Vale para a distância a partir do ponto anterior (copiar, mover, linhas…). O encaixe a objetos tem prioridade quando o cursor está sobre um ponto.</p>
+        </div>
+      )}
+      {open === "polar" && (
+        <div className="aid-menu" role="menu" style={at}>
+          <div className="aid-menu-head">Incremento polar</div>
+          {POLAR_PRESETS.map((v) => (
+            <label key={v} className="aid-item">
+              <input type="radio" checked={a.polarAngle === v} onChange={() => setDrawAids((s) => ({ ...s, polarAngle: v, polar: true, ortho: false }))} />
+              {fmt(v)}°
+            </label>
+          ))}
+          <label className="aid-item">
+            <input
+              type="number"
+              min={1}
+              max={180}
+              step="any"
+              defaultValue={a.polarAngle}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v > 0 && v <= 180) setDrawAids((s) => ({ ...s, polarAngle: v, polar: true, ortho: false }));
+              }}
+            />
+            °
+          </label>
+        </div>
+      )}
+      {open === "snap" && (
         <div className="aid-menu" role="menu" style={at}>
           <div className="aid-menu-head">Encaixe a objetos</div>
           {SNAP_MODES.map((m) => (

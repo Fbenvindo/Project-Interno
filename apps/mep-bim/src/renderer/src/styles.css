@@ -2117,6 +2117,18 @@ h3 {
   color: #111827;
   z-index: 6;
 }
+.track-tip {
+  position: absolute;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid #16a34a;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #111827;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 6;
+}
 .len-input input {
   width: 64px;
   font: 13px Arial, sans-serif;

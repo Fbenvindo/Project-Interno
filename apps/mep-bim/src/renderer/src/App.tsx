@@ -1892,8 +1892,11 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => {
-    if (viewerRef.current) viewerRef.current.ortho = drawAids.ortho;
-  }, [drawAids.ortho]);
+    if (viewerRef.current) {
+      viewerRef.current.ortho = drawAids.ortho;
+      viewerRef.current.moveStep = drawAids.stepOn ? drawAids.step / 1000 : 0;
+    }
+  }, [drawAids.ortho, drawAids.stepOn, drawAids.step]);
   // 3D: arrastar com o botão direito sobre um ponto ou trecho (em Selecionar) move a seleção.
   const move3dAllowed = useRef(false);
   move3dAllowed.current = tool.kind === "propriedades" && view === "3d";
