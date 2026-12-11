@@ -34,6 +34,8 @@ interface Props {
   onOpen: (key: ViewKey) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (key: ViewKey) => void;
+  /** Cria uma cópia semelhante da vista, do pavimento (planta à parte), da vista 3D ou da folha. */
+  onDuplicate: (key: ViewKey) => void;
   onNewSheet: () => void;
   /** Andares do modelo (uma vista 3D para cada) e a vista 3D por pavimento aberta. */
   storeys: { storey: string; name: string }[];
@@ -70,7 +72,7 @@ export function parseFloorKey(key: ViewKey): { storey: string; sub: number } | n
   return i < 0 ? { storey: rest, sub: 0 } : { storey: rest.slice(0, i), sub: Number(rest.slice(i + 2)) || 0 };
 }
 
-export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onNewSheet, storeys, storey3d, onOpen3d, levelChoices, onAddLevel, onAddPlanView, modelLevels, onAssignLevel, onResetFloors }: Props) {
+export function VistasBrowser({ floors, views, sheets, active, disciplines, available, onDisciplines, onOpen, onRename, onDelete, onDuplicate, onNewSheet, storeys, onOpen3d, levelChoices, onAddLevel, onAddPlanView, modelLevels, onAssignLevel, onResetFloors }: Props) {
   const [arranging, setArranging] = useState(false);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   /** Formulário "novo nível ou vista do pavimento". */
@@ -78,7 +80,7 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
   const [editing, setEditing] = useState<string | null>(null);
   const toggle = (k: string) => setClosed((c) => ({ ...c, [k]: !c[k] }));
 
-  const item = (key: ViewKey, label: string, opts: { id?: string; deletable?: boolean; hint?: string; tag?: string } = {}) => (
+  const item = (key: ViewKey, label: string, opts: { id?: string; deletable?: boolean; copyable?: boolean; hint?: string; tag?: string } = {}) => (
     <li key={key} className={`vb-item ${active === key ? "on" : ""}`} title={opts.hint}>
       {editing === key && opts.id ? (
         <input
@@ -92,16 +94,24 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
           }}
         />
       ) : (
-        <button className="vb-open" onClick={() => onOpen(key)} onDoubleClick={() => opts.id && setEditing(key)}>
+        <button className="vb-open" onClick={() => (key === "3d:geral" ? onOpen3d(null) : key.startsWith("3d:pav:") ? onOpen3d(key.slice(7)) : onOpen(key))} onDoubleClick={() => opts.id && setEditing(key)}>
           {label}
           {opts.tag && <span className="vb-tag small">{opts.tag}</span>}
         </button>
       )}
-      {opts.deletable && (
-        <button className="link danger-link vb-del" title="Excluir" onClick={() => window.confirm(`Excluir "${label}"?`) && onDelete(key)}>
-          ✕
+      {opts.copyable !== false && (
+        <button className="link vb-act vb-copy" title="Criar uma cópia semelhante" onClick={() => onDuplicate(key)}>
+          +
         </button>
       )}
+      <button
+        className="link danger-link vb-act vb-del"
+        disabled={!opts.deletable}
+        title={opts.deletable ? "Excluir" : "Vem do modelo e não pode ser excluída (crie uma cópia para trabalhar à parte)"}
+        onClick={() => opts.deletable && window.confirm(`Excluir "${label}"?`) && onDelete(key)}
+      >
+        ✕
+      </button>
     </li>
   );
 
@@ -227,18 +237,8 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
     <div className="vistas-browser">
       <ul className="vb-tree">
         {group("3d", "Vistas 3D", [
-          <li key="3d:geral" className={`vb-item ${active === "3d:geral" ? "on" : ""}`} title="Modelo completo em 3D">
-            <button className="vb-open" onClick={() => onOpen3d(null)}>
-              Geral
-            </button>
-          </li>,
-          ...storeys.map(({ storey: st, name }) => (
-            <li key={`3d:${st}`} className={`vb-item ${storey3d === st && active === `3d:pav:${st}` ? "on" : ""}`} title={`3D só do pavimento ${name}`}>
-              <button className="vb-open" onClick={() => onOpen3d(st)}>
-                {name}
-              </button>
-            </li>
-          )),
+          item("3d:geral", "Geral", { hint: "Modelo completo em 3D" }),
+          ...storeys.map(({ storey: st, name }) => item(`3d:pav:${st}`, name, { hint: `3D só do pavimento ${name}` })),
           ...custom("3d"),
         ])}
         {group("pav", "Plantas", [...floorItems, ...extraPlans], undefined, addForm)}

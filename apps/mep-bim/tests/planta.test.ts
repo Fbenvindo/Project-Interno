@@ -150,7 +150,7 @@ describe("planta do pavimento", () => {
     const pisoLine = lines.find((p) => p.t === "line" && Math.abs(p.a[1] - 4) < 1e-6) as Extract<Prim, { t: "line" }>;
     expect(tetoLine.dashed).toBeFalsy();
     expect(pisoLine.dashed).toBe(true);
-    const calhaPoly = lines.find((p) => p.t === "poly") as Extract<Prim, { t: "poly" }>;
+    const calhaPoly = lines.find((p) => p.t === "poly" && p.closed) as Extract<Prim, { t: "poly" }>;
     expect(Math.abs(polygonArea(calhaPoly.pts))).toBeCloseTo(5.5 * 0.2, 4);
     // Subida do ponto (0,3 m) até o teto: no início do trecho horizontal o eletroduto desce até a tomada
     const marks = lines.filter((p) => p.t === "circle");
@@ -158,6 +158,25 @@ describe("planta do pavimento", () => {
     expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto", "eletroduto-pvc-piso", "eletrocalha-teto", "riser-down"]));
     const texts = byLayer(d.prims, "ELE-TEXTOS").map((p) => (p.t === "text" ? p.text : ""));
     expect(texts).toContain("ELD-1 Ø25 C2");
+  });
+
+  it("curva do eletroduto na planta igual à do 3D (recuo e raio de 1,5 × D), simbólica e real", () => {
+    const r1 = run("eletroduto-pvc", [[1, 2, 2.8], [4, 2, 2.8], [4, 5, 2.8]], "ELD-9");
+    const D = r1.size.width / 1000;
+    const R = 1.5 * D;
+    const lines = byLayer(buildPlan(input({ runs: [r1] })).prims, "ELE-TRECHOS");
+    const straight = lines.filter((p) => p.t === "line") as Extract<Prim, { t: "line" }>[];
+    const first = straight.find((l) => Math.abs(l.a[1] - 2) < 1e-6 && Math.abs(l.b[1] - 2) < 1e-6)!;
+    expect(Math.max(first.a[0], first.b[0])).toBeCloseTo(4 - R, 4);
+    const arc = lines.find((p) => p.t === "poly" && !p.closed) as Extract<Prim, { t: "poly" }>;
+    expect(arc.pts.length).toBeGreaterThan(4);
+    // Todos os pontos do arco a R do centro da curva.
+    const c = arc.pts[0][1] > arc.pts[arc.pts.length - 1][1] ? [4 - R, 2 - R] : [4 - R, 2 + R];
+    for (const p of arc.pts) expect(Math.hypot(p[0] - c[0], p[1] - c[1])).toBeCloseTo(R, 4);
+    // Real: a faixa passa pela curva (mais de 4 pontos no eixo).
+    const real = buildPlan(input({ runs: [r1], mepStyle: "real" }));
+    const eixo = byLayer(real.prims, "ELE-EIXOS").find((p) => p.t === "poly") as Extract<Prim, { t: "poly" }>;
+    expect(eixo.pts.length).toBeGreaterThan(6);
   });
 
   it("eletroduto para na linha externa da caixa de passagem e do ponto de teto, sem invadir o símbolo", () => {

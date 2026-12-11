@@ -62,6 +62,7 @@ export type DraftCmd =
   | "texto"
   | "cota-ortogonal"
   | "cota-inclinada"
+  | "cota-sequencia"
   | "cota-angular"
   | "coordenada"
   | "copiar"
@@ -98,6 +99,7 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   texto: "Texto",
   "cota-ortogonal": "Cota ortogonal",
   "cota-inclinada": "Cota inclinada",
+  "cota-sequencia": "Cota em sequência",
   "cota-angular": "Cota angular",
   coordenada: "Indicar coordenada",
   copiar: "Copiar",
@@ -212,6 +214,8 @@ export function useDraftTool(a: Args) {
   const [pts, setPts] = useState<P2[]>([]);
   /** Pontas da cota em criação presas a pontos locados (índice = clique). */
   const dimRefs = useRef<(DimRef | null)[]>([]);
+  /** Cota em sequência: a última ponta, a linha de cota e a direção da primeira cota. */
+  const [seq, setSeq] = useState<{ last: P2; at: P2; mode: "horizontal" | "vertical"; ref: DimRef | null } | null>(null);
   const [phase, setPhase] = useState<Phase>("selecionar");
   const [message, setMessage] = useState<string | null>(null);
   const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1 });
@@ -255,6 +259,7 @@ export function useDraftTool(a: Args) {
     setDesvioStart(null);
     setAlignRef(null);
     setOffsetSrc(null);
+    setSeq(null);
     if (!isMeasureCmd(cmd)) (setMeasures([]), setMeasures3d([]));
     if (NEEDS_SELECTION.has(cmd)) argsRef.current.setSelection(editable(argsRef.current.selection));
     // Com algo já selecionado, o comando segue direto (sem pedir a seleção de novo).
@@ -334,7 +339,10 @@ export function useDraftTool(a: Args) {
           return p.length >= 2 ? { id, ...base, kind: "poligono", pts: p, closed: opts.closed && p.length >= 3, shape: "poligonal" } : null;
         case "texto":
           return p.length >= 1 && opts.text.trim() ? { id, ...base, kind: "texto", p: p[0], text: opts.text, size: opts.textSize, rot: (opts.textRot * Math.PI) / 180 } : null;
+        case "cota-sequencia":
         case "cota-ortogonal": {
+          // Em sequência: cada nova cota parte da ponta anterior, na mesma linha de cota.
+          if (cmd === "cota-sequencia" && seq) return p.length >= 1 && dist(seq.last, p[p.length - 1]) > 1e-4 ? { id, ...base, kind: "cota", mode: seq.mode, a: seq.last, b: p[p.length - 1], at: seq.at } : null;
           if (p.length < 2) return null;
           const at = p[2] ?? p[1];
           const mid: P2 = [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2];
@@ -353,7 +361,7 @@ export function useDraftTool(a: Args) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cmd, storey, opts, coordLabel],
+    [cmd, storey, opts, coordLabel, seq],
   );
 
   /** Pontos necessários por comando de criação (poligonal: aberto, termina com Enter). */
@@ -368,6 +376,7 @@ export function useDraftTool(a: Args) {
     texto: 1,
     "cota-ortogonal": 3,
     "cota-inclinada": 3,
+    "cota-sequencia": 3,
     "cota-angular": 4,
     coordenada: 2,
     "corte-linha": 3,
@@ -556,7 +565,15 @@ export function useDraftTool(a: Args) {
     const last = pts[pts.length - 1];
     if (last && dist(last, p) < 1e-6) return; // duplo clique: ignora o ponto repetido
     const next = [...pts, p];
-    if ((cmd === "cota-ortogonal" || cmd === "cota-inclinada") && next.length <= 2 && !a.isSection) dimRefs.current[next.length - 1] = dimRefFor(p, info);
+    if (cmd === "cota-sequencia" && seq) {
+      const ref = a.isSection ? null : dimRefFor(p, info);
+      let e = build([p]);
+      if (!e || e.kind !== "cota") return;
+      if (seq.ref || ref) e = { ...e, refs: [seq.ref, ref] };
+      addDraft({ ...e, id: newDraftId() } as DraftEntity);
+      return setSeq({ ...seq, last: p, ref });
+    }
+    if ((cmd === "cota-ortogonal" || cmd === "cota-inclinada" || cmd === "cota-sequencia") && next.length <= 2 && !a.isSection) dimRefs.current[next.length - 1] = dimRefFor(p, info);
     if (cmd === "poligonal") {
       if (next.length >= 3 && dist(next[0], p) < 1e-3) {
         addDraft({ ...(build(next.slice(0, -1)) as DraftEntity), closed: true, id: newDraftId() } as DraftEntity);
@@ -568,6 +585,7 @@ export function useDraftTool(a: Args) {
     if (next.length < need) return setPts(next);
     let e = build(next);
     if (e?.kind === "cota" && (dimRefs.current[0] || dimRefs.current[1])) e = { ...e, refs: [dimRefs.current[0] ?? null, dimRefs.current[1] ?? null] };
+    if (cmd === "cota-sequencia" && e?.kind === "cota" && e.mode !== "alinhada") setSeq({ last: e.b, at: e.at, mode: e.mode, ref: dimRefs.current[1] ?? null });
     dimRefs.current = [];
     if (e) addDraft({ ...e, id: newDraftId() } as DraftEntity);
     // Linha encadeada: o fim vira o início da próxima.
@@ -777,7 +795,7 @@ export function useDraftTool(a: Args) {
   };
 
   const tool: PlanTool = {
-    prompt: textAt ? "Texto: digite e tecle Enter para gravar · Esc cancela" : promptFor(cmd, phase, cmd === "desvio" ? (desvioStart ? 1 : 0) : cmd === "alinhar" ? (alignRef ? 1 : 0) : cmd === "offset" ? (offsetSrc != null ? 1 : 0) : Math.max(pts.length, pending3d.length), count),
+    prompt: textAt ? "Texto: digite e tecle Enter para gravar · Esc cancela" : promptFor(cmd, phase, cmd === "desvio" ? (desvioStart ? 1 : 0) : cmd === "alinhar" ? (alignRef ? 1 : 0) : cmd === "offset" ? (offsetSrc != null ? 1 : 0) : cmd === "cota-sequencia" && seq ? 3 : Math.max(pts.length, pending3d.length), count),
     question,
     textInput: textAt
       ? {
@@ -799,7 +817,7 @@ export function useDraftTool(a: Args) {
     selecting: !pending && NEEDS_SELECTION.has(cmd) && phase !== "executar" && phase !== "confirmar",
     snap: !(NEEDS_SELECTION.has(cmd) && phase !== "executar") && !(cmd === "estender") && !(cmd === "offset" && offsetSrc == null),
     // Retângulo por cantos opostos: o ortogonal deixaria o segundo canto sem área.
-    anchor: cmd === "retangulo" ? null : (pts[pts.length - 1] ?? null),
+    anchor: cmd === "retangulo" ? null : cmd === "cota-sequencia" && seq && !pts.length ? seq.last : (pts[pts.length - 1] ?? null),
     preview(cursor) {
       const out: Prim[] = [];
       if (cmd === "desvio") {
@@ -964,6 +982,7 @@ export function useDraftTool(a: Args) {
           const e = build(pts);
           if (e) addDraft({ ...e, id: newDraftId() } as DraftEntity);
         }
+        setSeq(null);
         return setPts([]);
       }
       if (cmd === "recorte-poligonal") {
@@ -984,6 +1003,7 @@ export function useDraftTool(a: Args) {
     },
     cancel() {
       if (pts.length) return setPts([]);
+      if (seq) return setSeq(null);
       if (cmd === "alinhar" && alignRef) return setAlignRef(null);
       if (cmd === "offset" && offsetSrc != null) return setOffsetSrc(null);
       if (NEEDS_SELECTION.has(cmd) && phase !== "selecionar") {
@@ -1085,6 +1105,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     texto: ["clique onde o texto começa (a altura e a rotação ficam no painel)"],
     "cota-ortogonal": ["primeiro ponto", "segundo ponto", "posição da linha de cota (acima/abaixo: horizontal; ao lado: vertical)"],
     "cota-inclinada": ["primeiro ponto", "segundo ponto", "posição da linha de cota"],
+    "cota-sequencia": ["primeiro ponto", "segundo ponto", "posição da linha de cota (acima/abaixo: horizontal; ao lado: vertical)", "próximo ponto: nova cota a partir do anterior (Enter ou Esc encerra a sequência)"],
     "cota-angular": ["vértice do ângulo", "ponto na primeira direção", "ponto na segunda direção", "posição do arco de cota"],
     coordenada: ["ponto a indicar", "posição do texto"],
     copiar: ["ponto base", "ponto de destino"],

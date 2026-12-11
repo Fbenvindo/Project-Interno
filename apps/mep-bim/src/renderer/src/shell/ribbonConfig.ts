@@ -214,6 +214,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         draw("texto", "Texto", "dTexto"),
         draw("cota-ortogonal", "Cota ortogonal", "dCotaOrto"),
         draw("cota-inclinada", "Cota inclinada", "dCotaInclinada"),
+        draw("cota-sequencia", "Cota em sequência", "dCotaSeq"),
         draw("cota-angular", "Cota angular", "dCotaAngular"),
         draw("coordenada", "Indicar coordenada", "gIndicar"),
       ],

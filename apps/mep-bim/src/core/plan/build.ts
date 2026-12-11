@@ -21,6 +21,7 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
+import { conduitAxis, hasConduitModel } from "../conduit3d";
 import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, type BoxKind, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
@@ -602,12 +603,21 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     /** Real: trechos horizontais contínuos (cada um vira uma faixa da largura real). */
     const chains: { pts: P2[]; id: number }[] = [];
     const realW = Math.max(run.size.width, 1) / 1000;
+    // Eletrodutos: o eixo igual ao do 3D (trechos recuados e as curvas com o raio da peça).
+    const axis = hasConduitModel(run) ? conduitAxis(run) : null;
+    /** Estilo de linha do eletroduto pela instalação (piso tracejado, laje contínuo, aparente traço-ponto). */
+    const lineStyle = (meanY: number) => {
+      const mode = isConduit ? (run.install?.mode ?? null) : null;
+      const onFloor = isConduit && (mode ? INSTALL_ZONE[mode] === "piso" : meanY < level + 0.5);
+      return { mode, onFloor, dashdot: isApparent(mode ?? undefined), style: isConduit ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
+    };
 
     segs.forEach((s, i) => {
       const lowY = Math.min(s.start[1], s.end[1]);
       if (R ? !inMepRange(lowY, Math.max(s.start[1], s.end[1])) : !inStorey(storeyProbeY(run, lowY))) return;
-      const a0 = plan(s.start);
-      const b0 = plan(s.end);
+      const a0 = plan(axis ? axis[i].a : s.start);
+      const b0 = plan(axis ? axis[i].b : s.end);
+      const arc = axis ? axis[i].arc.map(plan) : [];
       const len0 = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
       const id = segmentElementId(run.id, i);
       if (real) {
@@ -615,12 +625,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
           // Vertical: o tubo visto de cima (círculo ou retângulo da seção).
           if (t.profile === "retangular") pushReal({ pts: rectAt(a0, [1, 0], [0, 1], realW, Math.max(run.size.height, 1) / 1000) }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
           else pushReal({ c: a0, r: realW / 2 }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
+          // Curva da subida/descida para o trecho seguinte: começa a faixa.
+          if (arc.length) chains.push({ pts: [b0, ...arc], id });
           return;
         }
         const last = chains[chains.length - 1];
         const tail = last?.pts[last.pts.length - 1];
-        if (tail && Math.hypot(tail[0] - a0[0], tail[1] - a0[1]) < 1e-6) last.pts.push(b0);
-        else chains.push({ pts: [a0, b0], id });
+        if (tail && Math.hypot(tail[0] - a0[0], tail[1] - a0[1]) < 1e-5) last.pts.push(b0, ...arc);
+        else chains.push({ pts: [a0, b0, ...arc], id });
         if (!labelSeg || len0 > labelSeg.len) labelSeg = { a: a0, b: b0, len: len0 };
         const key = `${t.id}-real`;
         if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
@@ -631,6 +643,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const b = len0 < 0.001 || t.flexible ? b0 : trimAt(b0, a0);
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len0 >= 0.001 && (len < 1e-4 || (b[0] - a[0]) * (b0[0] - a0[0]) + (b[1] - a[1]) * (b0[1] - a0[1]) <= 0)) return; // todo dentro do símbolo
+      // Curva no fim do trecho (vista de cima): arco no plano; na subida/descida, a projeção dela.
+      if (arc.length) {
+        const next = segs[i + 1];
+        const st = lineStyle(len0 < 0.001 && next ? (next.start[1] + next.end[1]) / 2 : (s.start[1] + s.end[1]) / 2);
+        prims.push({ t: "poly", pts: [b0, ...arc], closed: false, weight: PEN.mep, dashed: st.onFloor, dashdot: st.dashdot, layer: `${prefix}-TRECHOS`, color, id });
+      }
       if (len0 < 0.001) {
         // Trecho vertical: marca de subida/descida em relação ao trecho horizontal vizinho.
         const neighbor = [segs[i - 1], segs[i + 1]].find((n) => n && Math.hypot(n.end[0] - n.start[0], n.end[2] - n.start[2]) > 0.001);
@@ -643,12 +661,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (!legend.has(key)) legend.set(key, { key, label: up ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: up ? RISER_UP : RISER_DOWN });
         return;
       }
-      const meanY = (s.start[1] + s.end[1]) / 2;
-      // Eletrodutos: estilo pela instalação (piso tracejado, laje contínuo, aparente traço-ponto).
-      const mode = isConduit ? (run.install?.mode ?? null) : null;
-      const onFloor = isConduit && (mode ? INSTALL_ZONE[mode] === "piso" : meanY < level + 0.5);
-      const dashdot = isApparent(mode ?? undefined);
-      const style = isConduit ? (mode ?? (onFloor ? "piso" : "teto")) : "rede";
+      const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
       if (t.profile === "retangular") {
         const w = run.size.width / 1000;
         const n: P2 = [(-(b[1] - a[1]) / len) * (w / 2), ((b[0] - a[0]) / len) * (w / 2)];

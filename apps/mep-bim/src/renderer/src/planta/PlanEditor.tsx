@@ -492,6 +492,20 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
 
   type Resolved = { p: P2; snapped: boolean; kind?: SnapMode; ref?: P2 };
   const [toolCursor, setToolCursor] = useState<Resolved | null>(null);
+  /** Distância digitada (m) a partir do ponto anterior do comando; a direção vem do cursor. */
+  const [lenInput, setLenInput] = useState<string | null>(null);
+  const lenInputRef = useRef(lenInput);
+  lenInputRef.current = lenInput;
+  /** Ponto final pela distância digitada: do ponto anterior na direção do cursor (encaixe e ortogonal valem). */
+  const typedPoint = (txt: string | null): P2 | null => {
+    const anchor = planTool?.anchor;
+    const d = txt != null ? Number(txt.replace(",", ".")) : NaN;
+    if (!anchor || !toolCursor || !(d > 0)) return null;
+    const v: P2 = [toolCursor.p[0] - anchor[0], toolCursor.p[1] - anchor[1]];
+    const n = Math.hypot(v[0], v[1]);
+    const u: P2 = n > 1e-9 ? [v[0] / n, v[1] / n] : [1, 0];
+    return [anchor[0] + u[0] * d, anchor[1] + u[1] * d];
+  };
   const [boxRect, setBoxRect] = useState<{ a: P2; b: P2 } | null>(null);
 
   // ---- Encaixe a objetos e ortogonal (barra de status: ORTO / Encaixe) -----------------------
@@ -611,6 +625,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") return (e.preventDefault(), e.shiftKey ? storeRef.current.redo() : storeRef.current.undo());
       if (mod && e.key.toLowerCase() === "y") return (e.preventDefault(), storeRef.current.redo());
+      // Número com um ponto anterior no comando: abre o campo de distância (a direção vem do cursor).
+      if (!mod && !e.altKey && lenInputRef.current == null && toolRef.current?.anchor && !toolRef.current.textInput && /^[0-9.,]$/.test(e.key)) {
+        e.preventDefault();
+        return setLenInput(e.key);
+      }
       // Esc é tratado pelo app (encerra o comando e volta a Selecionar).
       if (e.key === "Enter") (e.preventDefault(), toolRef.current?.finish());
     };
@@ -905,7 +924,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const toolSvg = planTool
     ? (() => {
         const px = metersPerPx();
-        let out = primsToSvg(transformPrims(planTool.preview(toolCursor?.p ?? null), T));
+        let out = primsToSvg(transformPrims(planTool.preview(typedPoint(lenInput) ?? toolCursor?.p ?? null), T));
         if (toolCursor?.snapped && toolCursor.kind) out += snapMarkerSvg(toolCursor.kind, T.to(toolCursor.p), toolCursor.ref && T.to(toolCursor.ref), px);
         if (toolCursor && planTool.snap) {
           const [x, y] = T.to(toolCursor.p);
@@ -1048,6 +1067,27 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
             />
           );
         })()}
+      {lenInput != null && planTool?.anchor && toolCursor && (
+        <label className="len-input" style={{ left: toScreen(toolCursor.p).left + 14, top: toScreen(toolCursor.p).top + 14 }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+          distância
+          <input
+            autoFocus
+            value={lenInput}
+            inputMode="decimal"
+            onChange={(e) => setLenInput(e.target.value.replace(/[^0-9.,]/g, ""))}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                const q = typedPoint(lenInput);
+                setLenInput(null);
+                if (q) planTool.click(q, { id: null, edge: null, seg: null, shift: false, ctrl: false });
+              } else if (e.key === "Escape") setLenInput(null);
+            }}
+            onBlur={() => setLenInput(null)}
+          />
+          m
+        </label>
+      )}
       {viewDef && (
         <div className={`view-badge ${viewDef.section}`}>
           {viewDef.section === "documentacao" ? "Documentação" : "Trabalho"} · {viewDef.name} · 1:{viewDef.scale}
