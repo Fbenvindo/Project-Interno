@@ -32,12 +32,14 @@ import {
   type PlacedPoint,
 } from "../../../core/points";
 import type { CoordinateSystem } from "../../../core/math";
+import type { StoreyLevel } from "../../../core/points";
 import type { ElementInfo } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { PreviewItem, Viewer } from "../viewer/Viewer";
 import type { PointsStore } from "./usePointsStore";
 import { useProjectFiles } from "./useProjectFiles";
 import { AmbientesSection } from "./AmbientesSection";
+import { MecTools } from "./MecTools";
 import { spaceAt, spaceLabel } from "../../../core/spaces";
 
 interface Props {
@@ -431,6 +433,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
           systems={systems}
           store={store}
           coordinates={model.coordinates}
+          storeyLevels={model.storeyLevels}
           onMove={(id) => {
             setComponentId(null);
             setMoveId(id);
@@ -614,12 +617,20 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
               <label key={p.name}>
                 {p.name}
                 {p.unit ? ` (${p.unit})` : ""}
-                <input
-                  type={typeof p.default === "number" ? "number" : "text"}
-                  value={params[p.name] ?? ""}
-                  placeholder={p.name === "Circuito" ? "ex.: C3" : undefined}
-                  onChange={(e) => setParams({ ...params, [p.name]: typeof p.default === "number" ? Number(e.target.value) : e.target.value })}
-                />
+                {p.options ? (
+                  <select value={String(params[p.name] ?? p.default)} onChange={(e) => setParams({ ...params, [p.name]: e.target.value })}>
+                    {p.options.map((o) => (
+                      <option key={o}>{o}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type={typeof p.default === "number" ? "number" : "text"}
+                    value={params[p.name] ?? ""}
+                    placeholder={p.name === "Circuito" ? "ex.: C3" : undefined}
+                    onChange={(e) => setParams({ ...params, [p.name]: typeof p.default === "number" ? Number(e.target.value) : e.target.value })}
+                  />
+                )}
               </label>
             ))}
             <label className="span-2" title="Texto livre desenhado na planta junto ao ponto (altura de 1,8 mm no papel)">
@@ -755,6 +766,7 @@ function PointEditor({
   systems,
   store,
   coordinates,
+  storeyLevels,
   onMove,
   onDelete,
 }: {
@@ -762,6 +774,7 @@ function PointEditor({
   systems: string[];
   store: PointsStore;
   coordinates: CoordinateSystem;
+  storeyLevels: StoreyLevel[];
   onMove: (id: number) => void;
   onDelete: (ids: number[]) => void;
 }) {
@@ -834,6 +847,7 @@ function PointEditor({
                 {p.unit ? ` (${p.unit})` : ""}
                 <input
                   type={typeof p.default === "number" ? "number" : "text"}
+                  list={p.options ? `opts-${p.name}` : undefined}
                   value={single.params[p.name] ?? ""}
                   onChange={(e) =>
                     store.update(
@@ -846,6 +860,16 @@ function PointEditor({
               </label>
             ))}
       </div>
+      {d?.params
+        .filter((p) => p.options)
+        .map((p) => (
+          <datalist key={p.name} id={`opts-${p.name}`}>
+            {p.options!.map((o) => (
+              <option key={o} value={o} />
+            ))}
+          </datalist>
+        ))}
+      {single && <MecTools point={single} store={store} storeyLevels={storeyLevels} />}
       <datalist id="systems-list-edit">
         {systems.map((s) => (
           <option key={s} value={s} />

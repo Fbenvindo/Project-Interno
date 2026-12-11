@@ -21,6 +21,8 @@ export interface ComponentParam {
   name: string;
   unit?: string;
   default: string | number;
+  /** Valores possíveis (lista de escolha no app). */
+  options?: string[];
 }
 
 export interface ComponentDef {
@@ -70,6 +72,43 @@ const P = {
   vazao: (v: number): ComponentParam => ({ name: "Vazão", unit: "m³/h", default: v }),
 };
 
+/** Caixas MEC (CT-71): largura × altura, centro na média da faixa de altura da base. */
+function mecDefs(): ComponentDef[] {
+  const rows: [string, number, number, number, number, number][] = [
+    // modelo, largura, altura, base (mm), medidores, disjuntor geral (A)
+    ["II", 500, 1000, 700, 2, 100],
+    ["IV", 500, 1400, 700, 4, 150],
+    ["VI", 500, 1620, 400, 6, 200],
+    ["IX", 750, 1620, 400, 9, 250],
+    ["XII", 1000, 1620, 400, 12, 350],
+  ];
+  return rows.map(([m, w, h, base, n, a]) => ({
+    id: `mec-${m.toLowerCase()}`,
+    group: "Entrada de energia",
+    label: `Caixa MEC ${m} — ${n} medidores (Enel)`,
+    discipline: "eletrica",
+    ifcType: "IFCELECTRICDISTRIBUTIONBOARD",
+    predefinedType: "DISTRIBUTIONBOARD",
+    mounting: "parede",
+    defaultHeight: base + h / 2,
+    size: [w, 250, h],
+    shape: "caixa",
+    system: "Entrada de energia",
+    systemType: "ELECTRICAL",
+    tagPrefix: "MEC",
+    funcao: "medicao-coletiva",
+    params: [
+      { name: "Medidores monofásicos", default: 0 },
+      { name: "Medidores bifásicos", default: n },
+      { name: "Medidores trifásicos", default: 0 },
+      { name: "Disjuntor geral", unit: "A", default: a },
+      { name: "Alimentação", default: "Plug-in no barramento", options: ["Plug-in no barramento", "Cofre de derivação"] },
+      { name: "Comunicação", default: "Direita", options: ["Direita", "Esquerda"] },
+      { name: "Portas", default: "Fechadas", options: ["Fechadas", "Abertas"] },
+    ],
+  }));
+}
+
 type Def = Omit<ComponentDef, "params"> & { params?: ComponentParam[] };
 const def = (d: Def): ComponentDef => ({ params: [], ...d });
 
@@ -103,6 +142,10 @@ export const COMPONENTS: ComponentDef[] = [
   // Caixa octogonal 4×4 embutida na laje (ponto de luz): em planta, o octógono em tamanho real.
   def({ id: "caixa-octogonal-laje", group: "Tomadas e comandos", label: "Caixa octogonal 4×4 (laje)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "cilindro", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CO", params: [P.circuito()], planLines: [OCTAGON_100] }),
   def({ id: "caixa-passagem-teto", group: "Tomadas e comandos", label: "Caixa de passagem (teto)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CP" }),
+
+  // ---- Entrada de energia (Enel, barramento blindado com medição eletrônica) ----------------
+  ...mecDefs(),
+  def({ id: "cofre-derivacao", group: "Entrada de energia", label: "Cofre de derivação (barramento blindado)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "SWITCHDISCONNECTOR", mounting: "parede", defaultHeight: 1090, size: [320, 230, 460], shape: "caixa", system: "Entrada de energia", systemType: "ELECTRICAL", tagPrefix: "CD", params: [{ name: "Corrente", unit: "A", default: 250 }, { name: "Proteção", default: "Disjuntor", options: ["Disjuntor", "Chave seccionadora com fusíveis"] }] }),
 
   // ---- Telecom e segurança -------------------------------------------------
   def({ id: "ponto-dados", group: "Telecom e segurança", label: "Ponto de dados RJ45", discipline: "telecom", ifcType: "IFCOUTLET", predefinedType: "DATAOUTLET", mounting: "parede", defaultHeight: 300, size: [60, 40, 105], shape: "caixa", system: "Telecom - Dados", systemType: "COMMUNICATION", tagPrefix: "D" }),

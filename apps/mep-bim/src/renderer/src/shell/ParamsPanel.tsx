@@ -449,6 +449,7 @@ function PointRows({
   const paramNames = def0.params.map((x) => x.name).filter((n) => defs.every((d) => d.params.some((x) => x.name === n)));
   const unitOf = new Map(def0.params.map((x) => [x.name, x.unit]));
   const isNumber = new Map(def0.params.map((x) => [x.name, typeof x.default === "number"]));
+  const optionsOf = new Map(def0.params.map((x) => [x.name, x.options]));
   const circuitUid = common(points, (p) => p.circuit ?? "");
   const panelTag = new Map(store.points.map((p) => [p.guid, p.tag]));
   const discLabel = !common(defs, (d) => d.discipline).varies ? DISCIPLINE_GROUP[def0.discipline] : "Parâmetros";
@@ -517,7 +518,14 @@ function PointRows({
             const unit = unitOf.get(name);
             return (
               <Row key={name} label={unit ? `${name} (${unit})` : name}>
-                {isNumber.get(name) ? (
+                {optionsOf.get(name) ? (
+                  <SelectCell
+                    value={c.varies ? "" : String(c.value ?? "")}
+                    varies={c.varies}
+                    options={optionsOf.get(name)!.map((o): [string, string] => [o, o])}
+                    onChange={(v) => setParam(name, v)}
+                  />
+                ) : isNumber.get(name) ? (
                   <NumberCell value={c.varies || c.value === "" ? null : Number(c.value)} varies={c.varies} onCommit={(v) => setParam(name, v)} />
                 ) : (
                   <TextCell value={c.varies ? "" : String(c.value ?? "")} varies={c.varies} onCommit={(v) => setParam(name, v)} />

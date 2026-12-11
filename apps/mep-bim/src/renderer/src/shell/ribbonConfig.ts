@@ -110,8 +110,8 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     label: "Elétrica",
     color: "#F59E0B",
     text: "#B45309",
-    groups: ["Iluminação", "Tomadas e comandos", "Telecom e segurança"],
-    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "eletroduto-dados"],
+    groups: ["Iluminação", "Tomadas e comandos", "Entrada de energia", "Telecom e segurança"],
+    runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "barramento-cobre", "barramento-aluminio", "eletroduto-dados"],
   },
   hidraulica: {
     label: "Hidráulica",
@@ -362,6 +362,17 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
+      label: "Entrada de energia",
+      buttons: [
+        loc("mec-ii", "MEC II", "mec", "mec-ii"),
+        loc("mec-iv", "MEC IV", "mec", "mec-iv"),
+        loc("mec-vi", "MEC VI", "mec", "mec-vi"),
+        loc("mec-ix", "MEC IX", "mec", "mec-ix"),
+        loc("mec-xii", "MEC XII", "mec", "mec-xii"),
+        loc("cofre-derivacao", "Cofre de derivação", "quadro", "cofre-derivacao"),
+      ],
+    },
+    {
       label: "Telecom",
       buttons: [
         loc("dados", "Dados / TV", "dados", "ponto-dados"),
@@ -376,6 +387,8 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         run("eletroduto-flex", "Eletroduto flexível", "eletrodutoFlex", "eletroduto-flexivel"),
         run("eletrocalha", "Eletrocalha", "eletrocalha", "eletrocalha"),
         run("perfilado", "Perfilado", "perfilado", "perfilado"),
+        run("barramento-cobre", "Barramento (cobre)", "barramento", "barramento-cobre"),
+        run("barramento-aluminio", "Barramento (alumínio)", "barramento", "barramento-aluminio"),
         { key: "instalacoes", label: "Instalações", icon: "gInstal", tool: { kind: "instalacoes" } },
       ],
     },

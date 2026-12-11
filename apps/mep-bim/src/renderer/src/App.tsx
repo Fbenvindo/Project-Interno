@@ -55,6 +55,8 @@ import { moveNetwork, type MoveSelection } from "../../core/runEdit";
 import { cachedBoxMesh, ceilingBoxMesh } from "../../core/boxModels";
 import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "../../core/conduit3d";
 import { isTrayRun, trayModels } from "../../core/tray3d";
+import { buswayModels, isBuswayRun } from "../../core/busway3d";
+import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
 import type { PointVisual } from "./viewer/Viewer";
 import { supportsAssembly } from "../../core/devices";
 import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
@@ -634,7 +636,11 @@ export function App() {
             ? cachedAssemblyMesh(p.assembly)
             : def.id === "tomada-industrial"
               ? cachedIndustrialMesh(industrialPins(p.params["Polos"] ?? "2P+T"), Number(p.params["Corrente"]) || 32)
-              : undefined);
+              : mecModelOf(def.id)
+                ? cachedMecMesh(mecModelOf(def.id)!, p.params)
+                : def.id === COFRE_ID
+                  ? cachedCofreMesh()
+                  : undefined);
         return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );
@@ -646,6 +652,8 @@ export function App() {
     const shown = realRuns(store.runs, boxes, store.points);
     // Eletrocalhas e perfilados: chapa, furação, emendas, curvas e tês; eletrodutos terminam na parede delas.
     const trays = trayModels(shown);
+    // Barramento blindado: invólucro, junções, janelas plug-in, suportes, cotovelos e tês.
+    const busways = buswayModels(shown);
     const visuals = shown.flatMap((r0) => {
       const r = trays.conduits.get(r0.id) ?? r0;
       const t = RUN_TYPE_BY_ID[r.typeId];
@@ -663,6 +671,7 @@ export function App() {
       });
       const extra = (trays.pieces.get(r.id) ?? []).map(piece);
       if (isTrayRun(r)) return extra;
+      if (isBuswayRun(r)) return (busways.pieces.get(r.id) ?? []).map(piece);
       // Eletrodutos: modelo próprio (curvas com raio, luvas, corrugado), no lugar de cilindros e esferas.
       if (hasConduitModel(r)) return [...conduitPieces(r).map(piece), ...extra];
       return [...extra, ...runSegments(r).map((sg): PointVisual => ({
@@ -679,7 +688,7 @@ export function App() {
     });
     const byRun = new Map(shown.map((r) => [r.id, r]));
     const fittings = runFittings(shown).flatMap((f): PointVisual[] => {
-      if (trays.handled.has(`${f.runId}:${f.index}`)) return [];
+      if (trays.handled.has(`${f.runId}:${f.index}`) || busways.handled.has(`${f.runId}:${f.index}`)) return [];
       if (f.kind === "curva" && hasConduitModel(byRun.get(f.runId)!)) return [];
       const t = RUN_TYPE_BY_ID[f.typeId];
       return [{

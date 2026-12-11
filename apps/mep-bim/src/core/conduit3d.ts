@@ -18,6 +18,8 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   "eletroduto-pead": "#1c1c1c",
   eletrocalha: "#b5bbc0",
   perfilado: "#c6cbcf",
+  "barramento-cobre": "#c9cdc8",
+  "barramento-aluminio": "#c9cdc8",
 };
 
 /** Raio de curvatura (em diâmetros): curva comercial do rígido e curvatura livre do flexível. */

@@ -50,6 +50,19 @@ const rect = (ds: [number, number][]): RunSize[] => ds.map(([w, h]) => ({ label:
 
 const CONDUIT = { segmentType: "IFCCABLECARRIERSEGMENT", segmentPredefined: "CONDUITSEGMENT", fittingType: "IFCCABLECARRIERFITTING", bendPredefined: "BEND", teePredefined: "TEE" };
 const TRAY = { ...CONDUIT, segmentPredefined: "CABLETRAYSEGMENT" };
+const BUSWAY = { segmentType: "IFCCABLESEGMENT", segmentPredefined: "BUSBARSEGMENT", fittingType: "IFCCABLEFITTING", bendPredefined: "TRANSITION", teePredefined: "JUNCTION" };
+/**
+ * Barramento blindado: corrente nominal → invólucro (largura × altura, mm). Valores típicos de
+ * mercado para referência do modelo; confira o catálogo do fabricante homologado. Acima de
+ * ~2000 A (cobre) ou ~1600 A (alumínio) o barramento tem dois ou três pacotes lado a lado.
+ */
+const busway = (rows: [number, number, number][]): RunSize[] => rows.map(([a, w, h]) => ({ label: `${a} A`, width: w, height: h }));
+export const BUSWAY_SIZES = {
+  cobre: busway([[250, 130, 70], [400, 130, 80], [630, 130, 90], [800, 130, 105], [1000, 130, 120], [1250, 130, 140], [1600, 130, 165], [2000, 130, 200], [2500, 280, 140], [3200, 280, 165], [4000, 280, 200], [5000, 430, 165]]),
+  aluminio: busway([[250, 130, 80], [400, 130, 95], [630, 130, 115], [800, 130, 135], [1000, 130, 155], [1250, 130, 185], [1600, 130, 225], [2000, 280, 155], [2500, 280, 185], [3200, 280, 225], [4000, 430, 185]]),
+};
+/** Corrente nominal (A) de um tamanho de barramento ("800 A"). */
+export const buswayCurrent = (s: Pick<RunSize, "label">) => Number.parseFloat(s.label) || 0;
 const PIPE = { segmentType: "IFCPIPESEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCPIPEFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
 const STEEL_INCH: [string, number][] = [
   ['3/4"', 26.7],
@@ -72,6 +85,8 @@ export const RUN_TYPES: RunType[] = [
   { id: "eletroduto-aco", group: "Elétrica", label: "Eletroduto rígido de aço galvanizado a fogo (áreas externas)", discipline: "eletrica", profile: "circular", sizes: circ(STEEL_INCH), defaultSize: '1"', system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado a fogo", tagPrefix: "ELD", circuit: true, conduitMaterial: "aco", ...CONDUIT },
   { id: "eletrocalha", group: "Elétrica", label: "Eletrocalha perfurada", discipline: "eletrica", profile: "retangular", sizes: rect([[50, 50], [100, 50], [100, 100], [150, 50], [150, 100], [200, 50], [200, 100], [300, 100], [400, 100], [500, 100]]), defaultSize: "200x100", system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "ELC", ...TRAY },
   { id: "perfilado", group: "Elétrica", label: "Perfilado perfurado (aço galvanizado)", discipline: "eletrica", profile: "retangular", sizes: rect([[38, 38], [38, 19]]), defaultSize: "38x38", system: "Iluminação", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "PFL", ...TRAY },
+  { id: "barramento-cobre", group: "Elétrica", label: "Barramento blindado — cobre", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.cobre, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Cobre (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
+  { id: "barramento-aluminio", group: "Elétrica", label: "Barramento blindado — alumínio", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.aluminio, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Alumínio (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
   { id: "eletroduto-dados", group: "Telecom", label: "Eletroduto de dados (PVC)", discipline: "telecom", profile: "circular", sizes: mm([20, 25, 32, 40, 50]), defaultSize: "Ø25", system: "Telecom - Dados", systemType: "COMMUNICATION", material: "PVC rígido", tagPrefix: "ELT", ...CONDUIT },
   // Hidráulica
   { id: "agua-fria", group: "Hidráulica", label: "Água fria — PVC soldável", discipline: "hidraulica", profile: "circular", sizes: mm([20, 25, 32, 40, 50, 60, 75, 85, 110]), defaultSize: "Ø25", system: "Água Fria", systemType: "DOMESTICCOLDWATER", material: "PVC soldável", tagPrefix: "AF", ...PIPE },

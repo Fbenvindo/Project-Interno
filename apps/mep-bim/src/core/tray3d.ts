@@ -105,7 +105,7 @@ function transport(n: Vec3, d1: Vec3, d2: Vec3): Vec3 {
  * Normal do fundo de cada trecho: para cima nos horizontais; nas subidas/descidas, a que vem do
  * trecho horizontal vizinho pela curva vertical.
  */
-function floorNormals(dirs: Vec3[]): Vec3[] {
+export function floorNormals(dirs: Vec3[]): Vec3[] {
   const out: Vec3[] = new Array(dirs.length);
   const horiz = (d: Vec3) => Math.abs(d[1]) < 0.9;
   const level = (d: Vec3) => norm(sub([0, 1, 0], mul(d, d[1])));
