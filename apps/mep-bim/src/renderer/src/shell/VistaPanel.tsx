@@ -393,7 +393,7 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
         )}
       </div>
 
-      {doc ? (
+      {
         <>
           <div className="field-label">Folhas</div>
           {onSheets.length ? <div className="small">Nesta(s) folha(s): {onSheets.map((s) => s.name).join(", ")}</div> : <div className="muted small">Ainda não está em nenhuma folha.</div>}
@@ -408,10 +408,9 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
               <option value="nova">+ Nova folha</option>
             </select>
           </div>
+          {!doc && <p className="muted small">Vista de Trabalho: entra na folha com tudo visível. Em Documentação, só as disciplinas do projeto.</p>}
         </>
-      ) : (
-        <p className="muted small">Vistas de trabalho não vão para as folhas. Mude a seção para Documentação para colocá-la numa folha.</p>
-      )}
+      }
     </div>
   );
 }

@@ -434,8 +434,9 @@ export function App() {
   /** Vistas de documentação que podem ir para as folhas. */
   const docViews = useMemo(
     () => [
-      ...floorEntries.flatMap((f) => [docPlanOf(store.views, f.storey, "piso", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "teto", f.sub, f.levelLabel ?? undefined)]),
-      ...store.views.filter((v) => v.section === "documentacao" && !isFloorPlanId(v.id)),
+      ...floorEntries.flatMap((f) => [docPlanOf(store.views, f.storey, "piso", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "teto", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "geral", f.sub, f.levelLabel ?? undefined)]),
+      // Qualquer vista pode ir para a folha: ampliações, cortes, isométricos, 3D e plantas à parte (de trabalho ou documentação).
+      ...store.views.filter((v) => !isFloorPlanId(v.id) && v.kind !== "fluxograma"),
     ],
     [floorEntries, store.views],
   );
@@ -483,7 +484,7 @@ export function App() {
     let sheetAngle: number | null = null;
     for (const vp of sheet.viewports) {
       const v = resolveView(vp.viewId);
-      if (!v || v.section !== "documentacao") continue;
+      if (!v) continue;
       if (v.kind === "3d") {
         const snap = snapshots.get(v.id);
         vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { ...snap, widthMm: vp.widthMm ?? 150 } : undefined, pos: vp.pos });
@@ -1562,6 +1563,31 @@ export function App() {
     },
     [model, store, openSheet, open3D, resolveView, openViewDef],
   );
+  /** Folha: vista 3D nova (geral ou do pavimento, recortada entre os níveis) enquadrando o modelo. */
+  const add3dToSheet = useCallback(
+    (st: string | null) => {
+      if (!model || !activeSheet) return;
+      const els = allElements.filter((e) => e.bbox && (!st || (e.storey != null && sameFloor(model.storeyLevels, e.storey, st))));
+      const lo: Vec3 = [Infinity, Infinity, Infinity];
+      const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+      for (const e of els) for (let k = 0; k < 3; k++) (lo[k] = Math.min(lo[k], e.bbox!.min[k])), (hi[k] = Math.max(hi[k], e.bbox!.max[k]));
+      const lvl = st ? model.storeyLevels.find((l) => l.name === st)?.level : undefined;
+      const next = lvl != null ? model.storeyLevels.map((l) => l.level).filter((y) => y > lvl + 0.5).sort((a, b) => a - b)[0] : undefined;
+      const clip: ViewDef["clip"] = lvl != null ? [{ normal: [0, 1, 0], point: [0, lvl - 0.05, 0] }, ...(next != null ? [{ normal: [0, -1, 0] as Vec3, point: [0, next - 0.05, 0] as Vec3 }] : [])] : undefined;
+      const v: ViewDef = {
+        id: newViewId("3d"),
+        name: `Vista 3D — ${st ? floorName(model.storeyLevels, st) : "Geral"}`,
+        kind: "3d",
+        section: "documentacao",
+        storey: st ?? undefined,
+        scale: 100,
+        frame: Number.isFinite(lo[0]) ? { min: lo, max: hi } : undefined,
+        clip,
+      };
+      store.mutate((cur) => ({ ...cur, views: [...cur.views, v], sheets: cur.sheets.map((sh) => (sh.id === activeSheet.id ? { ...sh, viewports: [...sh.viewports, { viewId: v.id }] } : sh)) }));
+    },
+    [model, activeSheet, allElements, store],
+  );
   const addToSheet = useCallback(
     (viewId: string, target: string | null) => {
       if (target == null) {
@@ -2307,6 +2333,8 @@ export function App() {
             onProjectStamp={store.setStamp}
             onChange={(sh) => store.setSheets((l) => l.map((x) => (x.id === sh.id ? sh : x)), sh.id)}
             docViews={docViews}
+            storeys3d={floors.map((f) => ({ storey: f.principal, name: f.name }))}
+            onAdd3d={add3dToSheet}
             rendered={sheetRender.result}
             drawings={sheetRender.drawings}
             fileName={fileName}

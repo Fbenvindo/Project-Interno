@@ -16,6 +16,9 @@ interface Props {
   onChange: (s: SheetDef) => void;
   /** Vistas de documentação disponíveis (plantas de todos os pavimentos, ampliações, cortes e 3D). */
   docViews: ViewDef[];
+  /** Pavimentos para as vistas 3D novas (geral ou do pavimento). */
+  storeys3d: { storey: string; name: string }[];
+  onAdd3d: (storey: string | null) => void;
   rendered: SheetResult;
   /** Desenho de cada vista da folha (DXF). */
   drawings: Map<string, PlanDrawing>;
@@ -40,7 +43,7 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .toLowerCase();
 
-export function FolhaPanel({ docName, projectStamp, onProjectStamp, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRefreshImage }: Props) {
+export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjectStamp, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRefreshImage }: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const set = <K extends keyof SheetDef>(k: K, v: SheetDef[K]) => onChange({ ...sheet, [k]: v });
   const setInfo = (k: Exclude<keyof SheetInfo, "extras" | "stamp">, v: string) => onChange({ ...sheet, info: { ...sheet.info, [k]: v } });
@@ -139,7 +142,7 @@ export function FolhaPanel({ docName, projectStamp, onProjectStamp, sheet, onCha
             <input type="checkbox" checked={moveMode} onChange={(e) => onMoveMode(e.target.checked)} /> Mover vistas
           </label>
         </div>
-        {!sheet.viewports.length && <p className="muted small">Nenhuma vista. Só vistas de Documentação podem ir para as folhas.</p>}
+        {!sheet.viewports.length && <p className="muted small">Nenhuma vista: adicione plantas, ampliações, cortes, isométricos ou vistas 3D abaixo.</p>}
         <ul className="sel-list">
           {sheet.viewports.map((vp) => {
             const v = byId.get(vp.viewId);
@@ -181,15 +184,52 @@ export function FolhaPanel({ docName, projectStamp, onProjectStamp, sheet, onCha
             );
           })}
         </ul>
-        <select value="" onChange={(e) => e.target.value && set("viewports", [...sheet.viewports, { viewId: e.target.value }])}>
-          <option value="">+ Adicionar vista de documentação…</option>
-          {free.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name} ({v.kind === "planta" ? "planta" : v.kind === "ampliacao" ? "ampliação" : v.kind === "corte" ? "corte" : v.kind === "isometrico" ? "isométrico" : "3D"})
-            </option>
-          ))}
+        <select
+          value=""
+          onChange={(e) => {
+            const val = e.target.value;
+            if (!val) return;
+            if (val.startsWith("novo3d:")) return onAdd3d(val === "novo3d:" ? null : val.slice(7));
+            set("viewports", [...sheet.viewports, { viewId: val }]);
+          }}
+        >
+          <option value="">+ Adicionar vista…</option>
+          {(
+            [
+              ["planta", "Plantas"],
+              ["ampliacao", "Ampliações"],
+              ["corte", "Cortes"],
+              ["isometrico", "Isométricos"],
+              ["3d", "Vistas 3D"],
+            ] as const
+          ).map(([kind, label]) => {
+            const list = free.filter((v) => v.kind === kind);
+            return (
+              <optgroup key={kind} label={label}>
+                {list.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                    {v.section === "trabalho" ? " (trabalho)" : ""}
+                  </option>
+                ))}
+                {kind === "3d" && (
+                  <>
+                    <option value="novo3d:">Nova vista 3D — Geral</option>
+                    {storeys3d.map((s) => (
+                      <option key={s.storey} value={`novo3d:${s.storey}`}>
+                        Nova vista 3D — {s.name}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </optgroup>
+            );
+          })}
         </select>
-        <p className="muted small">{SECTION_LABEL.documentacao}: só as disciplinas do projeto, com as de referência em meio-tom. A legenda junta os itens das vistas da folha.</p>
+        <p className="muted small">
+          Qualquer vista pode entrar na folha. As de {SECTION_LABEL.documentacao} mostram só as disciplinas do projeto (as de referência em meio-tom); as de
+          Trabalho entram como estão. As vistas 3D entram como imagem (a câmera é a salva na vista). A legenda junta os itens das vistas da folha.
+        </p>
       </section>
 
       <section className="card">
