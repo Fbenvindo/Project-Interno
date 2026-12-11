@@ -52,7 +52,9 @@ import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { cachedBoxMesh, RUN_MATERIAL_COLOR } from "../../core/boxModels";
+import { cachedBoxMesh, ceilingBoxMesh } from "../../core/boxModels";
+import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "../../core/conduit3d";
+import type { PointVisual } from "./viewer/Viewer";
 import { supportsAssembly } from "../../core/devices";
 import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
 import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
@@ -170,7 +172,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [selection, setSelection] = useState<number[]>([]);
-  const [colorMode, setColorMode] = useState<ColorMode>("disciplina");
+  const [colorMode, setColorMode] = useState<ColorMode>("ifc");
 
   // Casca: aba superior, ferramenta ativa, vista central, painéis e tema.
   const [top, setTop] = useState<TopTab>("arquivo");
@@ -626,6 +628,7 @@ export function App() {
         // Modelo 3D próprio: placa/condulete com os módulos, caixa do ponto de força, tomada industrial.
         const own =
           def.mesh ??
+          (ceil ? ceilingBoxMesh(ceil) : def.id === "caixa-octogonal-laje" ? ceilingBoxMesh("octogonal") : undefined) ??
           (p.assembly && supportsAssembly(def)
             ? cachedAssemblyMesh(p.assembly)
             : def.id === "tomada-industrial"
@@ -639,13 +642,26 @@ export function App() {
   // Trechos na cena: segmentos e conexões.
   useEffect(() => {
     // Dois eletrodutos pelo mesmo lado da caixa: lado a lado, como na planta (sem colidir).
-    const shown = realRuns(store.runs, boxes);
+    const shown = realRuns(store.runs, boxes, store.points);
     const visuals = shown.flatMap((r) => {
       const t = RUN_TYPE_BY_ID[r.typeId];
       const color = DISCIPLINE_BY_ID[t.discipline].color;
       const w = r.size.width / 1000;
       const h = r.size.height / 1000;
-      return runSegments(r).map((sg) => ({
+      // Eletrodutos: modelo próprio (curvas com raio, luvas, corrugado), no lugar de cilindros e esferas.
+      if (hasConduitModel(r))
+        return conduitPieces(r).map(
+          (pc): PointVisual => ({
+            id: pc.kind === "reta" ? segmentElementId(r.id, pc.index) : fittingElementId(r.id, pc.index),
+            shape: "caixa",
+            size: [w, w, w],
+            position: pc.position,
+            rotation: 0,
+            color,
+            mesh: pc.mesh,
+          }),
+        );
+      return runSegments(r).map((sg): PointVisual => ({
         id: segmentElementId(r.id, sg.index),
         kind: "segmento" as const,
         profile: t.profile,
@@ -657,9 +673,11 @@ export function App() {
         ifcColor: RUN_MATERIAL_COLOR[r.typeId],
       }));
     });
-    const fittings = runFittings(shown).map((f) => {
+    const byRun = new Map(shown.map((r) => [r.id, r]));
+    const fittings = runFittings(shown).flatMap((f): PointVisual[] => {
+      if (f.kind === "curva" && hasConduitModel(byRun.get(f.runId)!)) return [];
       const t = RUN_TYPE_BY_ID[f.typeId];
-      return {
+      return [{
         id: fittingElementId(f.runId, f.index),
         kind: "no" as const,
         profile: t.profile,
@@ -668,7 +686,7 @@ export function App() {
         position: f.position,
         color: DISCIPLINE_BY_ID[t.discipline].color,
         ifcColor: RUN_MATERIAL_COLOR[f.typeId],
-      };
+      }];
     });
     // Caixas de passagem dos eletrodutos, alinhadas ao eletroduto principal.
     // Modelo 3D próprio de cada tipo (cores reais no modo de cor original).
@@ -687,7 +705,7 @@ export function App() {
       };
     });
     viewerRef.current?.setExtras("runs", [...visuals, ...fittings, ...boxVisuals]);
-  }, [store.runs, model, boxes, store.installSettings]);
+  }, [store.runs, store.points, model, boxes, store.installSettings]);
 
   // Arquitetura e estrutura na cena: como malhas de modelo (blocos, seleção, cores, cortes).
   // Só o que mudou sai e entra de novo; abrir outro modelo limpa a cena (e a lista).

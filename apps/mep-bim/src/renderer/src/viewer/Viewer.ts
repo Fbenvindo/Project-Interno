@@ -106,7 +106,7 @@ export class Viewer {
   private modelColors = new Map<number, { ifc: RGBA; disc: RGBA }>();
   private previewOk = new THREE.MeshLambertMaterial({ color: 0x2fbf71, emissive: 0x0c3a20, transparent: true, opacity: 0.75 });
   private previewBad = new THREE.MeshLambertMaterial({ color: 0xef5350, emissive: 0x3a0c0c, transparent: true, opacity: 0.6 });
-  private colorMode: ColorMode = "disciplina";
+  private colorMode: ColorMode = "ifc";
   private selected = new Set<number>();
   private sectionPlanes: THREE.Plane[] = [];
   private extraPlanes: THREE.Plane[] = [];

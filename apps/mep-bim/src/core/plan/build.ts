@@ -21,7 +21,7 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
-import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, shiftRunsAtBoxes, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, type BoxKind, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
 
@@ -553,7 +553,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   };
 
   // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
-  const drawnRuns = input.disciplines.has("eletrica") && input.boxes?.length ? shiftRunsAtBoxes(input.runs, input.boxes, PORT_OFFSET_MM * m) : input.runs;
+  const drawnRuns = input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
   for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;

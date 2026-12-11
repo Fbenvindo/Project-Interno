@@ -842,7 +842,77 @@ export const maxPerSide = (entries: BoxEntry[]) => Math.max(0, ...[0, 1, 2, 3].m
 /** Modelo 3D e IFC: as duas entradas de um lado ficam a ¼ do lado da caixa do centro (4×4": 25 mm). */
 export const realPortOffset = (b: PullBox) => b.spec.dims[0] / 4000;
 /** Eletrodutos como ficam na obra: dois pelo mesmo lado da caixa entram lado a lado (sem se sobrepor). */
-export const realRuns = (runs: Run[], boxes: PullBox[]) => shiftRunsAtBoxes(runs, boxes, realPortOffset);
+export const realRuns = (runs: Run[], boxes: PullBox[], points: PlacedPoint[] = []) => layRuns(runs, boxes, points, realPortOffset);
+
+/** Distância máxima (m) de uma ponta à caixa locada para ela ser ligada ao centro da caixa. */
+export const BOX_SNAP = 0.15;
+
+/**
+ * Pontas que param ao lado de uma caixa locada (teto/forro) chegam ao centro dela: a ponta vai
+ * até o eixo da caixa ao longo do último trecho e, se o eixo passa de lado, entra pela face.
+ */
+export function snapRunsToPlacedBoxes(runs: Run[], points: PlacedPoint[]): Run[] {
+  const anchors = points.filter(isJunctionBox).map(pointAnchor);
+  if (!anchors.length) return runs;
+  return runs.map((run) => {
+    if (!isConduitRun(run) || run.vertices.length < 2) return run;
+    let v = run.vertices;
+    let changed = false;
+    for (const end of ["start", "end"] as const) {
+      const n = v.length;
+      const e = end === "start" ? v[0] : v[n - 1];
+      const prev = end === "start" ? v[1] : v[n - 2];
+      const a = anchors.find((q) => {
+        const dh = Math.hypot(q[0] - e[0], q[2] - e[2]);
+        return dh > 1e-3 && dh <= BOX_SNAP && Math.abs(q[1] - e[1]) <= 0.3;
+      });
+      if (!a) continue;
+      const seg: Vec3 = [e[0] - prev[0], e[1] - prev[1], e[2] - prev[2]];
+      const l = Math.hypot(seg[0], seg[1], seg[2]);
+      if (l < 1e-6) continue;
+      const d: Vec3 = [seg[0] / l, seg[1] / l, seg[2] / l];
+      // Ponto do último trecho (prolongado) mais próximo do eixo da caixa.
+      const k = (a[0] - prev[0]) * d[0] + (a[1] - prev[1]) * d[1] + (a[2] - prev[2]) * d[2];
+      const q: Vec3 = [prev[0] + d[0] * k, prev[1] + d[1] * k, prev[2] + d[2] * k];
+      const tail: Vec3[] = Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) > 1e-3 ? [q, a] : [a];
+      v = end === "start" ? [...[...tail].reverse(), ...v.slice(1)] : [...v.slice(0, -1), ...tail];
+      changed = true;
+    }
+    return changed ? { ...run, vertices: v } : run;
+  });
+}
+
+/** Caixas locadas como caixas de passagem para o desenho: entradas pela face, lado a lado. */
+export function placedBoxSites(runs: Run[], points: PlacedPoint[]): PullBox[] {
+  return points.filter(isJunctionBox).flatMap((p, i) => {
+    const at = pointAnchor(p);
+    const touching = runs.filter((r) => isConduitRun(r) && r.vertices.some((v) => distance(v, at) < 1e-3));
+    if (!touching.length) return [];
+    const dir: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+    const def = COMPONENT_BY_ID[p.componentId];
+    const [w, d, h] = def?.size ?? [100, 100, 50];
+    const install = touching[0].install ?? DEFAULT_INSTALL;
+    return [
+      {
+        index: -1 - i,
+        tag: p.tag,
+        position: at,
+        dir,
+        runIds: touching.map((r) => r.id),
+        install,
+        spec: { kind: "pvc-sobrepor" as BoxKind, label: p.tag, dims: [w, d, h] as [number, number, number], count: 1, required: [w, d] as [number, number] },
+        reasons: [],
+        entries: boxEntries(at, dir, touching),
+      },
+    ];
+  });
+}
+
+/** Eletrodutos desenhados (planta, 3D e IFC): ligados às caixas locadas e lado a lado nas entradas. */
+export function layRuns(runs: Run[], boxes: PullBox[], points: PlacedPoint[], h: number | ((b: PullBox) => number)): Run[] {
+  const snapped = snapRunsToPlacedBoxes(runs, points);
+  return shiftRunsAtBoxes(snapped, [...boxes, ...placedBoxSites(snapped, points)], h);
+}
 
 /**
  * Desenho: dois eletrodutos que chegam pelo mesmo lado da caixa entram lado a lado, afastados
@@ -1242,7 +1312,7 @@ export function routePoints(
       for (let k = 0; k < remaining.length; k++) {
         const i = remaining[k];
         if (!isWall(points[i])) continue;
-        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]);
+        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) ?? cornerWallLink(points[i], points[cur]);
         const d = distance(at[i], curPos);
         if (link && d < bestD) {
           bestD = d;
@@ -1255,13 +1325,54 @@ export function routePoints(
       for (let k = 1; k < remaining.length; k++) if (distance(at[remaining[k]], curPos) < distance(at[remaining[pick]], curPos)) pick = k;
     }
     const i = remaining.splice(pick, 1)[0];
-    const link = cur != null && isWall(points[i]) && isWall(points[cur]) ? sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) : null;
+    const link =
+      cur != null && isWall(points[i]) && isWall(points[cur])
+        ? (sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) ?? cornerWallLink(points[i], points[cur]))
+        : null;
     const nTo = cur != null ? nOf[cur] : targetPoint;
     out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: fitToBoxes(trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points), points) });
     cur = i;
     curPos = at[i];
   }
   return out;
+}
+
+/** Maior distância (m) de cada ponto ao canto para a ligação pela parede, sem subir ao teto. */
+export const CORNER_LINK_MAX = 4;
+
+/**
+ * Dois pontos de parede na mesma altura em paredes que se encontram num canto (ex.: tomadas baixas
+ * em paredes vizinhas): o eletroduto vai pela parede até o canto e segue pela outra, na mesma
+ * altura, em vez de subir ao teto e descer. Null se não for o caso.
+ */
+export function cornerWallLink(
+  a: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">,
+  b: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">,
+): { vertices: Vec3[]; mode: InstallMode } | null {
+  if (Math.abs(a.position[1] - b.position[1]) > 0.05) return null;
+  // Paredes perpendiculares entre si.
+  if (Math.abs(Math.cos(a.rotation - b.rotation)) > 0.1) return null;
+  const apparent = a.assembly?.install === "aparente" && b.assembly?.install === "aparente";
+  const ba = embeddedBox(a);
+  const bb = embeddedBox(b);
+  if (!apparent && (!ba || !bb)) return null;
+  const y = (a.position[1] + b.position[1]) / 2;
+  const tangent = (rot: number): Vec3 => [Math.cos(rot), 0, -Math.sin(rot)];
+  const ca: Vec3 = apparent ? [a.position[0], y, a.position[2]] : [ba!.center[0], y, ba!.center[2]];
+  const cb: Vec3 = apparent ? [b.position[0], y, b.position[2]] : [bb!.center[0], y, bb!.center[2]];
+  const ra = tangent(a.rotation);
+  const rb = tangent(b.rotation);
+  // ca + s·ra = cb + u·rb (no plano horizontal)
+  const det = ra[0] * -rb[2] - ra[2] * -rb[0];
+  if (Math.abs(det) < 1e-6) return null;
+  const dx = cb[0] - ca[0];
+  const dz = cb[2] - ca[2];
+  const s = (dx * -rb[2] - dz * -rb[0]) / det;
+  const u = (ra[0] * dz - ra[2] * dx) / det;
+  if (Math.abs(s) > CORNER_LINK_MAX || Math.abs(u) > CORNER_LINK_MAX || Math.abs(s) < 0.05 || Math.abs(u) < 0.05) return null;
+  const corner: Vec3 = [ca[0] + ra[0] * s, y, ca[2] + ra[2] * s];
+  if (apparent) return { vertices: [ca, corner, cb], mode: "alvenaria-aparente" };
+  return { vertices: [boxExit({ ...ba!, center: ca }, corner), corner, boxExit({ ...bb!, center: cb }, corner)], mode: "alvenaria" };
 }
 
 // ---- Ligação na mesma parede -------------------------------------------------------------
