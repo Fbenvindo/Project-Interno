@@ -161,6 +161,11 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
                   <option value="simbolica">Simbólica</option>
                   <option value="real">Real (dimensões reais)</option>
                 </select>
+                {view.mepStyle === "real" && (
+                  <label className="inline-check small" title="Mostrar também os símbolos de tomadas, interruptores e demais pontos">
+                    <input type="checkbox" checked={!!view.realSymbols} onChange={(e) => set({ realSymbols: e.target.checked })} /> com símbolos dos pontos
+                  </label>
+                )}
               </td>
             </tr>
           )}

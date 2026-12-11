@@ -72,6 +72,8 @@ export interface ViewDef {
   workNotes?: boolean;
   /** Instalações em símbolos (padrão) ou nas dimensões reais (faixa translúcida e linha de centro). */
   mepStyle?: "simbolica" | "real";
+  /** Real: mostrar também os símbolos de tomadas, interruptores e demais pontos. */
+  realSymbols?: boolean;
   /** Plantas: de piso (vigas da laje de baixo) ou de teto (vigas do pavimento de cima). */
   planType?: PlanType;
   /** Fluxograma: blocos, ligações, pavimentos e torres. */

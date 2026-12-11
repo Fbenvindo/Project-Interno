@@ -48,6 +48,7 @@ interface Props {
   hidden?: Set<number>;
   /** Instalações em símbolos ou nas dimensões reais. */
   mepStyle?: "simbolica" | "real";
+  realSymbols?: boolean;
   /** Elementos transparentes nesta vista. */
   ghost?: Set<number>;
   /** Ajustes das portas do projeto. */
@@ -179,7 +180,7 @@ function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () =
   }, deps);
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, ghost, doors, onMoveBy }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -256,6 +257,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         draftView,
         range,
         mepStyle,
+        realSymbols,
         roomLabels: showRooms,
         grids: showGrids && !isIso ? model.grids : undefined,
         clearance: showClearance,
@@ -268,7 +270,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);

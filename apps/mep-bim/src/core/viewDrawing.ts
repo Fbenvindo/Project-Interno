@@ -137,6 +137,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
       mepStyle: view.mepStyle,
+      realSymbols: view.realSymbols,
       roomLabels: show("ambientes"),
       grids: show("eixos") ? ctx.grids : undefined,
       clearance: show("area-livre"),

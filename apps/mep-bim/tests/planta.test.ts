@@ -160,6 +160,15 @@ describe("planta do pavimento", () => {
     expect(texts).toContain("ELD-1 Ø25 C2");
   });
 
+  it("real com símbolos: a tomada leva o símbolo além da peça em tamanho real", () => {
+    const t1 = point("tomada-baixa", [6.925, 4, 0.3], [-1, 0, 0], "T1");
+    const count = (extra: Partial<PlanInput>) => byLayer(buildPlan(input({ points: [t1], ...extra })).prims, "ELE-PONTOS").length;
+    const sim = count({});
+    const real = count({ mepStyle: "real" });
+    const both = count({ mepStyle: "real", realSymbols: true });
+    expect(both).toBe(real + sim);
+  });
+
   it("curva do eletroduto na planta igual à do 3D (recuo e raio de 1,5 × D), simbólica e real", () => {
     const r1 = run("eletroduto-pvc", [[1, 2, 2.8], [4, 2, 2.8], [4, 5, 2.8]], "ELD-9");
     const D = r1.size.width / 1000;

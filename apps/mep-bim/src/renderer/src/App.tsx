@@ -229,7 +229,7 @@ export function App() {
   /** Planta aberta: "trab" ou "doc" do pavimento atual, ou "view:<id>" (ampliação, corte, planta extra). */
   const [planKey, setPlanKey] = useState<string>("trab");
   /** Plantas de trabalho: tipo (piso/teto) e vigas — as de documentação guardam isso na própria vista. */
-  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
+  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle" | "realSymbols">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
   const [view3dId, setView3dId] = useState<string | null>(null);
   // ---- Fluxogramas (vistas do tipo "fluxograma") ----
   const [flowId, setFlowId] = useState<string | null>(null);
@@ -2712,6 +2712,16 @@ export function App() {
                     </button>
                   ))}
                 </div>
+                {((activeViewDef ?? workDisplay).mepStyle ?? "simbolica") === "real" && (
+                  <label className="inline-check small" title="Na visualização real, mostrar também os símbolos de tomadas, interruptores e demais pontos">
+                    <input
+                      type="checkbox"
+                      checked={!!(activeViewDef ?? workDisplay).realSymbols}
+                      onChange={(e) => (activeViewDef ? updateView({ ...activeViewDef, realSymbols: e.target.checked }) : setWorkDisplay((w) => ({ ...w, realSymbols: e.target.checked })))}
+                    />
+                    símbolos
+                  </label>
+                )}
                 <div className="segmented small" role="group" aria-label="Seção da planta">
                   {(["trabalho", "documentacao"] as const).map((sec) => (
                     <button
@@ -2871,6 +2881,7 @@ export function App() {
                 range={planRange}
                 hidden={planHidden}
                 mepStyle={(activeViewDef ?? workDisplay).mepStyle ?? "simbolica"}
+                realSymbols={!!(activeViewDef ?? workDisplay).realSymbols}
                 ghost={planGhost}
                 doors={store.doors}
                 onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}
