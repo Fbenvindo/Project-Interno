@@ -3,6 +3,8 @@
 // As alturas são valores usuais de projeto no Brasil, servindo apenas como
 // ponto de partida: todas são editáveis no app e devem seguir o padrão do
 // cliente, o memorial e as normas aplicáveis.
+import { FORMAS, PARAM as QP, QGBT_ID, qgbtSize, SISTEMAS } from "./qgbt";
+import { CONTAGEM, QD_ID, QD_LINHAS, QP as QDP, qdSize } from "./qdTerminal";
 import type { Discipline } from "./types";
 
 /** Onde o componente é fixado. */
@@ -21,6 +23,8 @@ export interface ComponentParam {
   name: string;
   unit?: string;
   default: string | number;
+  /** Valores possíveis (lista de escolha no app). */
+  options?: string[];
 }
 
 export interface ComponentDef {
@@ -70,6 +74,114 @@ const P = {
   vazao: (v: number): ComponentParam => ({ name: "Vazão", unit: "m³/h", default: v }),
 };
 
+/** Caixas MEC (CT-71): largura × altura, centro na média da faixa de altura da base. */
+function mecDefs(): ComponentDef[] {
+  const rows: [string, number, number, number, number, number][] = [
+    // modelo, largura, altura, base (mm), medidores, disjuntor geral (A)
+    ["II", 500, 1000, 700, 2, 100],
+    ["IV", 500, 1400, 700, 4, 150],
+    ["VI", 500, 1620, 400, 6, 200],
+    ["IX", 750, 1620, 400, 9, 250],
+    ["XII", 1000, 1620, 400, 12, 350],
+  ];
+  return rows.map(([m, w, h, base, n, a]) => ({
+    id: `mec-${m.toLowerCase()}`,
+    group: "Entrada de energia",
+    label: `Caixa MEC ${m} — ${n} medidores (Enel)`,
+    discipline: "eletrica",
+    ifcType: "IFCELECTRICDISTRIBUTIONBOARD",
+    predefinedType: "DISTRIBUTIONBOARD",
+    mounting: "parede",
+    defaultHeight: base + h / 2,
+    size: [w, 250, h],
+    shape: "caixa",
+    system: "Entrada de energia",
+    systemType: "ELECTRICAL",
+    tagPrefix: "MEC",
+    funcao: "medicao-coletiva",
+    params: [
+      { name: "Medidores monofásicos", default: 0 },
+      { name: "Medidores bifásicos", default: n },
+      { name: "Medidores trifásicos", default: 0 },
+      { name: "Disjuntor geral", unit: "A", default: a },
+      { name: "Alimentação", default: "Plug-in no barramento", options: ["Plug-in no barramento", "Cofre de derivação"] },
+      { name: "Comunicação", default: "Direita", options: ["Direita", "Esquerda"] },
+      { name: "Portas", default: "Fechadas", options: ["Fechadas", "Abertas"] },
+    ],
+  }));
+}
+
+/** Quadro geral de baixa tensão modular: o tamanho e a malha saem dos parâmetros (qgbt.ts). */
+function qgbtDef(): ComponentDef {
+  const params: ComponentParam[] = [
+    { name: "Sistema", default: "3F-127/220" },
+    { name: QP.linha, default: SISTEMAS[0].label, options: SISTEMAS.map((s) => s.label) },
+    { name: QP.forma, default: "4b", options: [...FORMAS] },
+    { name: QP.polos, default: "4P", options: ["4P", "3P"] },
+    { name: QP.entrada, unit: "A", default: 2000 },
+    { name: QP.gerador, unit: "A", default: 0 },
+    { name: QP.s160, default: 8 },
+    { name: QP.s250, default: 6 },
+    { name: QP.s400, default: 4 },
+    { name: QP.s630, default: 2 },
+    { name: QP.sGrande, default: 0 },
+    { name: QP.reserva, unit: "%", default: 25 },
+    { name: QP.definidos, default: "" },
+    { name: QP.portas, default: "Fechadas", options: ["Fechadas", "Abertas"] },
+  ];
+  return {
+    id: QGBT_ID,
+    group: "Entrada de energia",
+    label: "Quadro geral de baixa tensão (QGBT) modular",
+    discipline: "eletrica",
+    ifcType: "IFCELECTRICDISTRIBUTIONBOARD",
+    predefinedType: "SWITCHBOARD",
+    mounting: "piso",
+    defaultHeight: 0,
+    size: qgbtSize(Object.fromEntries(params.map((x) => [x.name, x.default]))),
+    shape: "caixa",
+    system: "Distribuição",
+    systemType: "ELECTRICAL",
+    tagPrefix: "QGBT",
+    funcao: "quadro-geral",
+    params,
+  };
+}
+
+/** Quadro terminal (disjuntores DIN): linha, instalação e contagem de módulos dão o tamanho. */
+function qdDef(): ComponentDef {
+  const params: ComponentParam[] = [
+    { name: "Sistema", default: "3F-127/220" },
+    { name: QDP.linha, default: QD_LINHAS[0].label, options: QD_LINHAS.map((l) => l.label) },
+    { name: QDP.instalacao, default: "Embutir", options: ["Embutir", "Sobrepor"] },
+    { name: QDP.geral, unit: "A", default: 63 },
+    { name: QDP.contagem, default: "Estimada", options: [...CONTAGEM] },
+    { name: QDP.c1, default: 12 },
+    { name: QDP.c2, default: 2 },
+    { name: QDP.c3, default: 0 },
+    { name: QDP.dr, default: 2 },
+    { name: QDP.dps, default: "Sim", options: ["Sim", "Não"] },
+    { name: QDP.reserva, unit: "%", default: 20 },
+    { name: QDP.portas, default: "Fechadas", options: ["Fechadas", "Abertas"] },
+  ];
+  return {
+    id: QD_ID,
+    group: "Tomadas e comandos",
+    label: "Quadro de distribuição (terminal)",
+    discipline: "eletrica",
+    ifcType: "IFCELECTRICDISTRIBUTIONBOARD",
+    predefinedType: "DISTRIBUTIONBOARD",
+    mounting: "parede",
+    defaultHeight: 1500,
+    size: qdSize(Object.fromEntries(params.map((x) => [x.name, x.default]))),
+    shape: "caixa",
+    system: "Distribuição",
+    systemType: "ELECTRICAL",
+    tagPrefix: "QD",
+    params,
+  };
+}
+
 type Def = Omit<ComponentDef, "params"> & { params?: ComponentParam[] };
 const def = (d: Def): ComponentDef => ({ params: [], ...d });
 
@@ -99,10 +211,15 @@ export const COMPONENTS: ComponentDef[] = [
   def({ id: "interruptor-paralelo", group: "Tomadas e comandos", label: "Interruptor paralelo (three-way)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "TOGGLESWITCH", mounting: "parede", defaultHeight: 1100, size: [60, 40, 105], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "S", params: [P.circuito()] }),
   def({ id: "interruptor-intermediario", group: "Tomadas e comandos", label: "Interruptor intermediário (four-way)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "TOGGLESWITCH", mounting: "parede", defaultHeight: 1100, size: [60, 40, 105], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "S", params: [P.circuito()] }),
   def({ id: "interruptor-bipolar", group: "Tomadas e comandos", label: "Interruptor bipolar", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "TOGGLESWITCH", mounting: "parede", defaultHeight: 1100, size: [60, 40, 105], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "S", params: [P.circuito()] }),
-  def({ id: "quadro-distribuicao", group: "Tomadas e comandos", label: "Quadro de distribuição", discipline: "eletrica", ifcType: "IFCELECTRICDISTRIBUTIONBOARD", predefinedType: "DISTRIBUTIONBOARD", mounting: "parede", defaultHeight: 1500, size: [500, 150, 700], shape: "caixa", system: "Distribuição", systemType: "ELECTRICAL", tagPrefix: "QD", params: [{ name: "Sistema", default: "3F-127/220" }] }),
+  qdDef(),
   // Caixa octogonal 4×4 embutida na laje (ponto de luz): em planta, o octógono em tamanho real.
   def({ id: "caixa-octogonal-laje", group: "Tomadas e comandos", label: "Caixa octogonal 4×4 (laje)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "cilindro", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CO", params: [P.circuito()], planLines: [OCTAGON_100] }),
   def({ id: "caixa-passagem-teto", group: "Tomadas e comandos", label: "Caixa de passagem (teto)", discipline: "eletrica", ifcType: "IFCJUNCTIONBOX", predefinedType: "POWER", mounting: "teto", defaultHeight: 0, size: [100, 100, 50], shape: "caixa", system: "Iluminação", systemType: "LIGHTING", tagPrefix: "CP" }),
+
+  // ---- Entrada de energia (Enel, barramento blindado com medição eletrônica) ----------------
+  ...mecDefs(),
+  qgbtDef(),
+  def({ id: "cofre-derivacao", group: "Entrada de energia", label: "Cofre de derivação (barramento blindado)", discipline: "eletrica", ifcType: "IFCSWITCHINGDEVICE", predefinedType: "SWITCHDISCONNECTOR", mounting: "parede", defaultHeight: 1090, size: [320, 230, 460], shape: "caixa", system: "Entrada de energia", systemType: "ELECTRICAL", tagPrefix: "CD", params: [{ name: "Corrente", unit: "A", default: 250 }, { name: "Proteção", default: "Disjuntor", options: ["Disjuntor", "Chave seccionadora com fusíveis"] }] }),
 
   // ---- Telecom e segurança -------------------------------------------------
   def({ id: "ponto-dados", group: "Telecom e segurança", label: "Ponto de dados RJ45", discipline: "telecom", ifcType: "IFCOUTLET", predefinedType: "DATAOUTLET", mounting: "parede", defaultHeight: 300, size: [60, 40, 105], shape: "caixa", system: "Telecom - Dados", systemType: "COMMUNICATION", tagPrefix: "D" }),

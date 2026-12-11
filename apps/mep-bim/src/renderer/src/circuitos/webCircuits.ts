@@ -43,7 +43,9 @@ export interface WebCircuitResult {
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 export function panelsForWeb(points: PlacedPoint[], circuits: Circuit[], runs: Run[]): WebPanelOut[] {
-  return points.filter(isPanel).map((panel) => {
+  // QGBT só vai quando tem circuitos próprios (os quadros terminais são o foco do SmartEasyWEB).
+  const panels = points.filter((p) => isPanel(p) && (p.componentId !== "qgbt" || circuits.some((c) => c.panel === p.guid)));
+  return panels.map((panel) => {
     const sys = panelSystem(panel.params.Sistema);
     return {
       guid: panel.guid,

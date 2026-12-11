@@ -88,7 +88,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     return { prims, bounds: boundsOf(prims), legend: [], scale: view.scale, storey: "", cutHeight: 0 };
   }
   const f = viewFilter(view, ctx.projectDisciplines);
-  const show = (k: "eixos" | "cortes" | "ambientes") => annotationShown(k, ctx.visibility, view.hidden);
+  const show = (k: "eixos" | "cortes" | "ambientes" | "area-livre") => annotationShown(k, ctx.visibility, view.hidden);
   if (view.kind === "corte" && view.cut) {
     const d = buildSection({
       elements: ctx.elements,
@@ -139,6 +139,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       mepStyle: view.mepStyle,
       roomLabels: show("ambientes"),
       grids: show("eixos") ? ctx.grids : undefined,
+      clearance: show("area-livre"),
     });
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];

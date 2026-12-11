@@ -231,6 +231,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showGrids = shows("eixos");
   const showCuts = shows("cortes");
   const showRooms = shows("ambientes");
+  const showClearance = shows("area-livre");
   const mepFull = useMemo(() => {
     if (isSection) {
       let prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -257,6 +258,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         mepStyle,
         roomLabels: showRooms,
         grids: showGrids && !isIso ? model.grids : undefined,
+        clearance: showClearance,
       });
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
@@ -266,7 +268,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays, showGrids, showCuts, showRooms, isSection ? baseFull : null]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);

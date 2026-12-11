@@ -336,4 +336,4 @@ export function suggestType(points: PlacedPoint[]): CircuitType {
 
 /** Pontos que podem pertencer a circuitos: os que têm o parâmetro "Circuito". */
 export const isCircuitable = (p: PlacedPoint) => COMPONENT_BY_ID[p.componentId].params.some((x) => x.name === "Circuito");
-export const isPanel = (p: PlacedPoint) => p.componentId === "quadro-distribuicao";
+export const isPanel = (p: PlacedPoint) => p.componentId === "quadro-distribuicao" || p.componentId === "qgbt";

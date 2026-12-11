@@ -4,6 +4,7 @@
 import type { ComponentMesh } from "./library";
 import { MeshBuilder } from "./boxModels";
 import { RUN_TYPE_BY_ID, type Run } from "./runs";
+import { BUSWAY_LINES } from "./buswayCatalog";
 import type { Vec3 } from "./types";
 
 type RGB = [number, number, number];
@@ -18,6 +19,10 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   "eletroduto-pead": "#1c1c1c",
   eletrocalha: "#b5bbc0",
   perfilado: "#c6cbcf",
+  "barramento-cobre": "#c9cdc8",
+  "barramento-aluminio": "#c9cdc8",
+  // Linhas de catálogo: cor do invólucro do fabricante.
+  ...Object.fromEntries(BUSWAY_LINES.filter((l) => l.runTypeId).map((l) => [l.runTypeId!, l.cor])),
 };
 
 /** Raio de curvatura (em diâmetros): curva comercial do rígido e curvatura livre do flexível. */

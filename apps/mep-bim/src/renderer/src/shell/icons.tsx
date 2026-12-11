@@ -178,6 +178,22 @@ const P: Record<string, ReactNode> = {
       <path d="M3 12 H6 M18 12 H21" />
     </>
   ),
+  barramento: (
+    <>
+      <rect x="3" y="8" width="18" height="8" rx="1" />
+      <path d="M9 8 V16 M15 8 V16" />
+      <path d="M6 11 H7 M11.5 11 H12.5 M17 11 H18" />
+    </>
+  ),
+  mec: (
+    <>
+      <rect x="6" y="3" width="12" height="18" rx="1" />
+      <path d="M6 8 H18" />
+      <rect x="8.5" y="10.5" width="3" height="4" />
+      <rect x="12.5" y="10.5" width="3" height="4" />
+      <path d="M9 5.5 H15" />
+    </>
+  ),
   circuito: (
     <>
       <circle cx="6" cy="6" r="2.5" />
