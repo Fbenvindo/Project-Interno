@@ -24,11 +24,12 @@ export interface HideRules {
 }
 
 /** Indicações das vistas que podem ser ocultadas. */
-export type AnnotationKind = "eixos" | "cortes" | "ambientes";
+export type AnnotationKind = "eixos" | "cortes" | "ambientes" | "area-livre";
 export const ANNOTATIONS: { key: AnnotationKind; label: string }[] = [
   { key: "eixos", label: "Eixos" },
   { key: "cortes", label: "Cortes e ampliações" },
   { key: "ambientes", label: "Nomes dos ambientes" },
+  { key: "area-livre", label: "Área livre dos quadros" },
 ];
 /** A indicação aparece (nenhuma das regras a oculta). */
 export const annotationShown = (k: AnnotationKind, ...rules: (HideRules | null | undefined)[]) => !rules.some((r) => r?.annotations?.includes(k));

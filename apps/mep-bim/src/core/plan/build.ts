@@ -77,6 +77,8 @@ export interface PlanInput {
    * equipamentos e caixas nas dimensões reais, preenchidos na cor da rede com transparência).
    */
   mepStyle?: MepStyle;
+  /** Área livre mínima em volta dos quadros (1,5 m na frente; 0,8 m nas laterais e no fundo). */
+  clearance?: boolean;
 }
 
 export type MepStyle = "simbolica" | "real";
@@ -94,6 +96,40 @@ export interface BeamOptions {
   mode: "piso" | "teto";
   show: boolean;
   text: boolean;
+}
+
+/** Quadros com área livre de operação e manutenção indicada na planta. */
+const CLEARANCE_PANELS = new Set(["qgbt", "quadro-distribuicao"]);
+/** Área livre mínima (m): frente, laterais e fundo. */
+export const CLEARANCE = { frente: 1.5, lateral: 0.8, fundo: 0.8 };
+const CLEARANCE_COLOR = "#2f8f5b";
+
+/**
+ * Área livre mínima em volta do quadro: contorno tracejado com fundo claro e as distâncias. Quadro
+ * de parede: o fundo é a parede, então só frente e laterais.
+ */
+function pushClearance(prims: Prim[], c: P2, r: P2, f: P2, size: [number, number, number], wall: boolean, m: number, id: number) {
+  const [w, d] = [size[0] / 1000, size[1] / 1000];
+  const { frente, lateral } = CLEARANCE;
+  const fundo = wall ? 0 : CLEARANCE.fundo;
+  const at = (u: number, v: number): P2 => [c[0] + r[0] * u + f[0] * v, c[1] + r[1] * u + f[1] * v];
+  const [u0, u1, v0, v1] = [-w / 2 - lateral, w / 2 + lateral, -d / 2 - fundo, d / 2 + frente];
+  const outer = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+  const base = { layer: "ELE-AREA-LIVRE", color: CLEARANCE_COLOR, id };
+  prims.push({ t: "poly", pts: outer, closed: true, weight: 0.01, fill: CLEARANCE_COLOR, opacity: 0.08, ...base });
+  prims.push({ t: "poly", pts: outer, closed: true, weight: PEN.fino, dashed: true, ...base });
+  // Linha da frente do quadro até o limite e as distâncias.
+  const h = 1.6 * m;
+  let ang = Math.atan2(r[1], r[0]);
+  if (ang > Math.PI / 2 + 1e-6) ang -= Math.PI;
+  if (ang <= -Math.PI / 2 + 1e-6) ang += Math.PI;
+  const txt = (p: P2, text: string, a = ang) => prims.push({ t: "text", p, text, height: h, anchor: "middle", angle: a, ...base });
+  const fmt = (v: number) => v.toFixed(2).replace(".", ",");
+  txt(at(0, d / 2 + frente / 2), `ÁREA LIVRE ${fmt(frente)} m`);
+  const side = ang + Math.PI / 2 > Math.PI / 2 + 1e-6 ? ang - Math.PI / 2 : ang + Math.PI / 2;
+  txt(at(-w / 2 - lateral / 2, 0), fmt(lateral), side);
+  txt(at(w / 2 + lateral / 2, 0), fmt(lateral), side);
+  if (fundo) txt(at(0, -d / 2 - fundo / 2), fmt(fundo));
 }
 
 /** Símbolo ampliado/reduzido em torno da origem. */
@@ -459,6 +495,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         }
       }
     }
+    if (input.clearance && CLEARANCE_PANELS.has(def.id)) pushClearance(prims, center, r, f, size, wall, m, p.id);
     if (own && !wall && !real) {
       // Símbolo próprio em tamanho real (mm): cada polilinha fechada é um contorno.
       const closed = own.filter((l) => l.length > 2 && Math.hypot(l[0][0] - l[l.length - 1][0], l[0][1] - l[l.length - 1][1]) < 1e-6);
