@@ -2,7 +2,7 @@
 // caixa 20×20×12 do ponto de força e tomadas industriais IEC 60309. Referencial local: x ao longo da
 // parede, y para cima, z para fora da parede; origem no centro do tamanho do ponto.
 import { MeshBuilder, BOX_COLORS } from "./boxModels";
-import { assemblySize, MODULES, type DeviceAssembly, type ModuleKind } from "./devices";
+import { assemblySize, DEFAULT_WALL_FINISH, embeddedBoxSize, MODULES, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { ComponentMesh } from "./library";
 
 type RGB = [number, number, number];
@@ -75,12 +75,33 @@ function layout(a: DeviceAssembly): { kind: ModuleKind; x: number; y: number; h:
   return out;
 }
 
+/**
+ * Caixa embutida na alvenaria (4×2, 4×4 ou 20×20 de PVC), atrás da placa: a face fica no osso da
+ * parede, recuada do acabamento (o mesmo recuo da planta e das ligações dos eletrodutos).
+ */
+function embeddedBoxMesh(b: MeshBuilder, a: DeviceAssembly, back: number) {
+  const [w, h, d] = embeddedBoxSize(a.box);
+  const face = back - (a.finish ?? DEFAULT_WALL_FINISH);
+  const t = 2; // parede da caixa
+  const zc = face - d / 2;
+  const col = BOX_COLORS.pvcAmarelo;
+  // Fundo e quatro paredes (caixa aberta para a frente).
+  b.cube([0, 0, face - d + t / 2], [w, h, t], col);
+  b.cube([-(w - t) / 2, 0, zc], [t, h, d], col);
+  b.cube([(w - t) / 2, 0, zc], [t, h, d], col);
+  b.cube([0, -(h - t) / 2, zc], [w - 2 * t, t, d], col);
+  b.cube([0, (h - t) / 2, zc], [w - 2 * t, t, d], col);
+  // Orelhas dos parafusos da placa.
+  for (const s of [-1, 1]) b.cube([0, s * (h / 2 - 6), face - 3], [10, 8, 6], col);
+}
+
 /** Ponto montado em caixa: placa e módulos (embutida) ou condulete com tampa e módulos (aparente). */
 export function assemblyMesh(a: DeviceAssembly): ComponentMesh {
   const b = new MeshBuilder();
   const [w, d, h] = assemblySize(a);
   const back = -d / 2;
   const front = d / 2;
+  if (a.install === "embutida") embeddedBoxMesh(b, a, back);
   if (a.box === "20x20") {
     // Ponto de força acima de 50 A: tampa 20×20 com saída de fio (embutida) ou caixa de aço aparente.
     if (a.install === "aparente") {
@@ -162,7 +183,7 @@ function cached(key: string, make: () => ComponentMesh): ComponentMesh {
   return m;
 }
 
-export const cachedAssemblyMesh = (a: DeviceAssembly) => cached(`asm|${a.install}|${a.box}|${a.modules.join(",")}`, () => assemblyMesh(a));
+export const cachedAssemblyMesh = (a: DeviceAssembly) => cached(`asm|${a.install}|${a.box}|${a.modules.join(",")}|${a.finish ?? DEFAULT_WALL_FINISH}`, () => assemblyMesh(a));
 export const cachedIndustrialMesh = (pins: 3 | 4 | 5, amp: number) => cached(`ind|${pins}|${industrialCurrent(amp)}`, () => industrialMesh(pins, amp));
 
 export type { V3 };
