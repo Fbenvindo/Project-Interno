@@ -11,6 +11,7 @@ import {
 import { trechoAguaFria, vazaoPorPesos, type MaterialTubo } from "../../../core/calc/hidraulica";
 import { areaRetangular, diametroEquivalente, razaoAspecto, velocidadeDuto } from "../../../core/calc/hvac";
 import { formatNumber } from "../../../core/format";
+import { BarramentoCard } from "./BarramentoCard";
 import type { ElementInfo } from "../../../core/types";
 
 interface Props {
@@ -283,6 +284,7 @@ export function CalcPanel({ selected, which }: Props) {
         Calculadoras de verificação rápida. Selecione um segmento no modelo para aproveitar comprimento e dimensão.
       </p>
       {(!which || which === "eletrica") && <QuedaTensaoCard selected={selected} />}
+      {(!which || which === "eletrica") && <BarramentoCard />}
       {(!which || which === "hidraulica") && <AguaFriaCard selected={selected} />}
       {(!which || which === "hvac") && <DutoCard selected={selected} />}
     </div>
