@@ -55,7 +55,17 @@ export interface DeviceAssembly {
    * face na alvenaria sem acabamento; a placa, na face acabada; o espaço entre elas fica vazio.
    */
   finish?: number;
+  /**
+   * À prova de tempo (tipo "aquatic"): placa com vedação e tampa articulada IP55, para áreas
+   * externas e molhadas expostas à chuva.
+   */
+  weatherproof?: boolean;
 }
+
+/** Grau de proteção da montagem à prova de tempo. */
+export const WEATHERPROOF_IP = "IP55";
+/** Saliência da tampa articulada à frente da placa/condulete (mm). */
+export const WEATHERPROOF_DEPTH = 32;
 
 /** Acabamento padrão da parede (mm) entre a alvenaria e a placa. */
 export const DEFAULT_WALL_FINISH = 25;
@@ -93,7 +103,11 @@ export function normalizeAssembly(a: DeviceAssembly): DeviceAssembly {
 }
 
 /** Dimensões (mm) do ponto montado: largura × profundidade (para fora da parede) × altura. */
-export function assemblySize(a: Pick<DeviceAssembly, "install" | "box">): [number, number, number] {
+export function assemblySize(a: Pick<DeviceAssembly, "install" | "box" | "weatherproof">): [number, number, number] {
+  if (a.weatherproof && a.box !== "20x20") {
+    const [w, d, h] = assemblySize({ ...a, weatherproof: false });
+    return [w + 16, (a.install === "embutida" ? 10 : d) + WEATHERPROOF_DEPTH, h + 16];
+  }
   if (a.box === "20x20") return a.install === "embutida" ? [220, 10, 220] : [206, 120, 206];
   if (a.install === "embutida") return a.box === "4x2" ? [75, 10, 120] : [120, 10, 120];
   return a.box === "4x2" ? [70, 55, 130] : [130, 55, 130];
@@ -129,7 +143,7 @@ export function modulesText(modules: ModuleKind[]): string {
   return [...counts.entries()].map(([m, n]) => `${n > 1 ? `${n}× ` : ""}${MODULES[m].label}`).join(" + ");
 }
 
-export const assemblyDescription = (a: DeviceAssembly) => `${modulesText(a.modules)} — ${boxLabel(a)}`;
+export const assemblyDescription = (a: DeviceAssembly) => `${modulesText(a.modules)} — ${boxLabel(a)}${a.weatherproof ? ` — à prova de tempo ${WEATHERPROOF_IP}` : ""}`;
 
 /** Altura do ponto na simbologia: baixa (até 0,60 m), média (até 1,50 m) ou alta. */
 export type HeightLevel = "baixa" | "media" | "alta";
@@ -167,7 +181,7 @@ export function switchCode(modules: ModuleKind[]): string {
 }
 
 /** Assinatura (para a legenda): instalação, caixa e módulos. */
-export const assemblyKey = (a: DeviceAssembly) => `${a.install}|${a.box}|${[...a.modules].sort().join(",")}`;
+export const assemblyKey = (a: DeviceAssembly) => `${a.install}|${a.box}|${a.weatherproof ? "ip" : ""}|${[...a.modules].sort().join(",")}`;
 
 /** Quantitativo de caixas e módulos de uma lista de montagens. */
 export function deviceMaterials(assemblies: DeviceAssembly[]): { description: string; quantity: number }[] {
@@ -175,7 +189,13 @@ export function deviceMaterials(assemblies: DeviceAssembly[]): { description: st
   const add = (k: string, n = 1) => rows.set(k, (rows.get(k) ?? 0) + n);
   for (const a of assemblies) {
     add(boxLabel(a));
-    add(a.box === "20x20" ? `Tampa 20×20 com saída de fio (${a.install})` : `Suporte e placa ${a.box === "4x2" ? "4×2" : "4×4"} (${a.install})`);
+    add(
+      a.box === "20x20"
+        ? `Tampa 20×20 com saída de fio (${a.install})`
+        : a.weatherproof
+          ? `Suporte e placa à prova de tempo ${WEATHERPROOF_IP} com tampa articulada ${a.box === "4x2" ? "4×2" : "4×4"} (${a.install})`
+          : `Suporte e placa ${a.box === "4x2" ? "4×2" : "4×4"} (${a.install})`,
+    );
     for (const m of a.modules) add(`Módulo: ${MODULES[m].label}`);
   }
   return [...rows.entries()].map(([description, quantity]) => ({ description, quantity })).sort((x, y) => x.description.localeCompare(y.description, "pt-BR"));

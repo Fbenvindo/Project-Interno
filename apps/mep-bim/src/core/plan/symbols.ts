@@ -324,6 +324,6 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     footprint: false,
     prims,
     labelOffset: out + (top + 1.8) * k,
-    description: `${modulesText(asm.modules)} (h = ${Math.round(heightMm)} mm) — ${boxLabel(asm)}`,
+    description: `${modulesText(asm.modules)} (h = ${Math.round(heightMm)} mm) — ${boxLabel(asm)}${asm.weatherproof ? " — à prova de tempo IP55" : ""}`,
   };
 }

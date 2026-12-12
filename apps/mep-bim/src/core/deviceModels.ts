@@ -2,7 +2,7 @@
 // caixa 20×20×12 do ponto de força e tomadas industriais IEC 60309. Referencial local: x ao longo da
 // parede, y para cima, z para fora da parede; origem no centro do tamanho do ponto.
 import { MeshBuilder, BOX_COLORS } from "./boxModels";
-import { assemblySize, DEFAULT_WALL_FINISH, embeddedBoxSize, MODULES, type DeviceAssembly, type ModuleKind } from "./devices";
+import { assemblySize, DEFAULT_WALL_FINISH, embeddedBoxSize, MODULES, WEATHERPROOF_DEPTH, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { ComponentMesh } from "./library";
 
 type RGB = [number, number, number];
@@ -95,12 +95,42 @@ function embeddedBoxMesh(b: MeshBuilder, a: DeviceAssembly, back: number) {
   for (const s of [-1, 1]) b.cube([0, s * (h / 2 - 6), face - 3], [10, 8, 6], col);
 }
 
+/**
+ * Tampa à prova de tempo (IP55): moldura com vedação sobre a placa e tampa articulada em cima,
+ * fechada, com o rebaixo de passagem do plugue embaixo.
+ */
+function weatherproofCover(b: MeshBuilder, w: number, h: number, z0: number, z1: number) {
+  const cor: [number, number, number] = [196, 202, 208];
+  const tampa: [number, number, number] = [150, 170, 186];
+  const veda: [number, number, number] = [60, 64, 70];
+  const t = 6;
+  // Moldura (base da tampa) e vedação.
+  b.cube([0, h / 2 - t / 2, z0 + 5], [w, t, 10], cor);
+  b.cube([0, -h / 2 + t / 2, z0 + 5], [w, t, 10], cor);
+  b.cube([-w / 2 + t / 2, 0, z0 + 5], [t, h - 2 * t, 10], cor);
+  b.cube([w / 2 - t / 2, 0, z0 + 5], [t, h - 2 * t, 10], cor);
+  b.cube([0, 0, z0 + 10.5], [w - 4, h - 4, 1], veda);
+  // Tampa articulada (fechada): casca com frente e laterais.
+  const dz = z1 - (z0 + 11);
+  const e = 2.5;
+  const zc = z0 + 11 + dz / 2;
+  b.cube([0, 0, z1 - e / 2], [w - 4, h - 4, e], tampa);
+  b.cube([-(w - 4) / 2 + e / 2, 0, zc], [e, h - 4, dz], tampa);
+  b.cube([(w - 4) / 2 - e / 2, 0, zc], [e, h - 4, dz], tampa);
+  b.cube([0, (h - 4) / 2 - e / 2, zc], [w - 4, e, dz], tampa);
+  // Dobradiça em cima e rebaixo para o cabo do plugue embaixo.
+  b.prism([0, h / 2 - 2, z0 + 12], 0, 4, w - 16, cor, 12);
+  b.cube([0, -(h - 4) / 2 + 3, zc - 4], [22, 6, dz - 8], veda);
+}
+
 /** Ponto montado em caixa: placa e módulos (embutida) ou condulete com tampa e módulos (aparente). */
 export function assemblyMesh(a: DeviceAssembly): ComponentMesh {
   const b = new MeshBuilder();
   const [w, d, h] = assemblySize(a);
   const back = -d / 2;
-  const front = d / 2;
+  // À prova de tempo: a tampa articulada ocupa a frente; placa/condulete atrás dela.
+  const wp = !!a.weatherproof && a.box !== "20x20";
+  const front = wp ? d / 2 - WEATHERPROOF_DEPTH : d / 2;
   if (a.install === "embutida") embeddedBoxMesh(b, a, back);
   if (a.box === "20x20") {
     // Ponto de força acima de 50 A: tampa 20×20 com saída de fio (embutida) ou caixa de aço aparente.
@@ -129,6 +159,7 @@ export function assemblyMesh(a: DeviceAssembly): ComponentMesh {
     z0 = back + 8;
   }
   for (const m of layout(a)) moduleAt(b, m.kind, m.x, m.y, z0, m.h);
+  if (wp) weatherproofCover(b, w, h, front, d / 2);
   return b.build();
 }
 
@@ -183,7 +214,8 @@ function cached(key: string, make: () => ComponentMesh): ComponentMesh {
   return m;
 }
 
-export const cachedAssemblyMesh = (a: DeviceAssembly) => cached(`asm|${a.install}|${a.box}|${a.modules.join(",")}|${a.finish ?? DEFAULT_WALL_FINISH}`, () => assemblyMesh(a));
+export const cachedAssemblyMesh = (a: DeviceAssembly) =>
+  cached(`asm|${a.install}|${a.box}|${a.modules.join(",")}|${a.finish ?? DEFAULT_WALL_FINISH}|${a.weatherproof ? "ip" : ""}`, () => assemblyMesh(a));
 export const cachedIndustrialMesh = (pins: 3 | 4 | 5, amp: number) => cached(`ind|${pins}|${industrialCurrent(amp)}`, () => industrialMesh(pins, amp));
 
 export type { V3 };

@@ -271,6 +271,7 @@ export function pointProperties(p: PlacedPoint): PropertyGroup[] {
         ...(p.assembly
           ? [
               { name: "Instalação", value: p.assembly.install === "embutida" ? "Embutida na parede" : "Aparente (sobre a parede)" },
+              ...(p.assembly.weatherproof ? [{ name: "Proteção", value: "À prova de tempo IP55 (tampa articulada)" }] : []),
               { name: "Caixa", value: boxLabel(p.assembly) },
               { name: "Módulos", value: `${modulesText(p.assembly.modules)} (${slotsUsed(p.assembly.modules)}/${capacity(p.assembly.box)})` },
             ]
@@ -312,7 +313,7 @@ interface StoredPoint {
   /** Itens de teto: referência e altura (mm acima do piso). */
   teto?: { referencia: CeilingRef; alturaMm: number };
   /** Tomadas e interruptores: instalação, caixa e módulos. */
-  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[] };
+  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean };
 }
 
 export interface LocacaoFile {
@@ -342,7 +343,14 @@ export function serializePoints(points: PlacedPoint[], cs: CoordinateSystem, mod
       parametros: p.params,
       ...(p.circuit ? { circuito: p.circuit } : {}),
       ...(p.ceiling ? { teto: { referencia: p.ceiling.ref, alturaMm: p.ceiling.level } } : {}),
-      ...(p.assembly ? { montagem: { instalacao: p.assembly.install, caixa: p.assembly.box, modulos: p.assembly.modules } } : {}),
+      ...(p.assembly ? { montagem: {
+              instalacao: p.assembly.install,
+              caixa: p.assembly.box,
+              modulos: p.assembly.modules,
+              ...(p.assembly.finish != null ? { acabamentoMm: p.assembly.finish } : {}),
+              ...(p.assembly.weatherproof ? { provaDeTempo: true } : {}),
+            },
+          } : {}),
     })),
   };
 }
@@ -378,8 +386,10 @@ export function deserializePoints(json: unknown, cs: CoordinateSystem): PlacedPo
         ? {
             assembly: {
               install: s.montagem.instalacao === "aparente" ? ("aparente" as const) : ("embutida" as const),
-              box: s.montagem.caixa === "4x4" ? ("4x4" as const) : ("4x2" as const),
+              box: s.montagem.caixa === "4x4" ? ("4x4" as const) : s.montagem.caixa === "20x20" ? ("20x20" as const) : ("4x2" as const),
               modules: (s.montagem.modulos ?? []).filter((m) => m in MODULES),
+              ...(Number.isFinite(Number(s.montagem.acabamentoMm)) && s.montagem.acabamentoMm != null ? { finish: Number(s.montagem.acabamentoMm) } : {}),
+              ...(s.montagem.provaDeTempo ? { weatherproof: true } : {}),
             },
           }
         : {}),

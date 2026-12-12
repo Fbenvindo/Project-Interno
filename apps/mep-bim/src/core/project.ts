@@ -2,6 +2,7 @@
 // coordenadas do IFC de origem. Versão 2 acrescenta "trechos"; a versão 1
 // (só pontos) continua sendo lida.
 import type { ProjectStamp } from "./plan/titleLayout";
+import type { SpaceZone } from "./autoCircuits";
 import { pruneGroups, readGroups, writeGroups, type GroupData, type StoredGroups } from "./groups";
 import type { CoordinateSystem } from "./math";
 import { deserializePoints, serializePoints, type LocacaoFile, type PlacedPoint } from "./points";
@@ -74,6 +75,8 @@ export interface ProjectData {
   floorMap?: Record<string, string>;
   /** Carimbo padronizado: campos globais (cliente, empreendimento, disciplina…) e logo do cliente. */
   stamp?: ProjectStamp;
+  /** Zona escolhida para os ambientes (circuitação automática), por GlobalId do IfcSpace. */
+  spaceZones?: Record<string, SpaceZone>;
 }
 
 interface StoredCircuit {
@@ -126,6 +129,7 @@ export interface ProjectFile extends LocacaoFile {
   fundos?: Underlay[];
   pavimentos?: Record<string, string>;
   carimbo?: Record<string, unknown>;
+  zonasAmbientes?: Record<string, unknown>;
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   grupos?: StoredGroups;
@@ -181,6 +185,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.underlays?.length ? { fundos: data.underlays } : {}),
     ...(data.floorMap && Object.keys(data.floorMap).length ? { pavimentos: data.floorMap } : {}),
     ...(data.stamp && Object.values(data.stamp).some((v) => v) ? { carimbo: data.stamp } : {}),
+    ...(data.spaceZones && Object.keys(data.spaceZones).length ? { zonasAmbientes: data.spaceZones } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
     ...(() => {
       const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
@@ -264,6 +269,10 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
         ? Object.fromEntries(Object.entries(file.pavimentos).filter(([, v]) => typeof v === "string"))
         : {},
     groups: readGroups(file.grupos, (v) => cs.ifcToWorld(v)),
+    spaceZones:
+      file.zonasAmbientes && typeof file.zonasAmbientes === "object"
+        ? (Object.fromEntries(Object.entries(file.zonasAmbientes).filter(([, v]) => v === "seca" || v === "molhada" || v === "externa")) as Record<string, SpaceZone>)
+        : {},
     stamp: file.carimbo && typeof file.carimbo === "object" ? Object.fromEntries(Object.entries(file.carimbo).filter(([, v]) => typeof v === "string")) : {},
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };
