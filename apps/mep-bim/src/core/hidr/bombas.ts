@@ -5,94 +5,733 @@
 // e recirculação (circulador Grundfos ALPHA2). Medidas das tabelas dos catálogos dos fabricantes.
 import {
   add,
+  arc,
   at,
+  cross,
   disc,
   flange,
+  GAV,
   hexCh,
   lathe,
+  manometro,
   mul,
+  norm,
+  sub,
   tube,
   type C,
   type MB,
   type V,
 } from "./geo";
-import { curva, tuboF } from "./redutoras";
+import { curva, gaveta, tuboF } from "./redutoras";
 
 // ---- Cores
 const AZUL_SCH: C = [24, 70, 150]; // Schneider
-const CINZA_GF: C = [150, 156, 162]; // Grundfos (inox/ferro)
-const VERM_GF: C = [196, 32, 40]; // motor Grundfos (topo)
-const MOTOR: C = [70, 76, 86];
-const MOTOR2: C = [52, 56, 64];
+const AZUL_SCH2: C = [18, 54, 120];
+const CINZA_GF: C = [150, 156, 162]; // Grundfos (ferro fundido pintado)
+const VERM_GF: C = [196, 32, 40]; // Grundfos ALPHA
+const MOTOR: C = [78, 84, 94];
+const MOTOR2: C = [56, 60, 68];
 const KSB: C = [26, 92, 160];
-const XFP: C = [78, 84, 92];
-const XFP2: C = [58, 62, 70];
+const KSB2: C = [20, 72, 130];
+const XFP: C = [84, 90, 98];
+const XFP2: C = [62, 66, 74];
 const INOX: C = [196, 200, 206];
+const INOX2: C = [168, 172, 178];
 const BASE: C = [60, 64, 70];
 const VERM: C = [176, 28, 30];
+const VERM2: C = [140, 22, 24];
 const PAINEL: C = [226, 228, 230];
+const PAINEL2: C = [206, 208, 212];
 const VASO: C = [36, 96, 190];
 const ESC: C = [36, 38, 42];
+const LATAO: C = [196, 156, 70];
+const ALAV: C = [200, 36, 30];
+const WILO: C = [0, 150, 120];
+const TELA: C = [70, 150, 190];
 
-/** Motor elétrico fechado com aletas e tampa do ventilador, ao longo de dir a partir de o. */
-function motorAletado(
+// ======================= Utilitários de forma =======================
+/** Tubo varrido ao longo de uma polilinha plana (b = normal do plano), com raio variável. */
+function sweep(
+  m: MB,
+  pts: V[],
+  rad: number[],
+  b: V,
+  col: C,
+  n = 32,
+  caps = true,
+) {
+  const N = pts.length;
+  const rings = pts.map((p, i) => {
+    const t = norm(sub(pts[Math.min(i + 1, N - 1)], pts[Math.max(i - 1, 0)]));
+    const u = norm(cross(t, b));
+    const w = cross(u, t);
+    return Array.from({ length: n }, (_, k): V => {
+      const q = (k / n) * Math.PI * 2;
+      return add(
+        p,
+        add(mul(u, rad[i] * Math.cos(q)), mul(w, rad[i] * Math.sin(q))),
+      );
+    });
+  });
+  for (let i = 0; i + 1 < N; i++)
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      m.quad(rings[i][k], rings[i + 1][k], rings[i + 1][j], rings[i][j], col);
+    }
+  if (caps)
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      m.tri(pts[0], rings[0][j], rings[0][k], col);
+      m.tri(pts[N - 1], rings[N - 1][k], rings[N - 1][j], col);
+    }
+}
+
+/** Prisma de seção retangular com cantos arredondados: seção w (ex) × h (ey), extrudado L ao longo de ex × ey a partir de o. */
+function prisma(
+  m: MB,
+  o: V,
+  ex: V,
+  ey: V,
+  w: number,
+  h: number,
+  L: number,
+  rr: number,
+  col: C,
+) {
+  const F = at(m, o, ex, ey, cross(ex, ey));
+  const r = Math.min(rr, w / 2 - 0.01, h / 2 - 0.01);
+  const sec: [number, number][] = [];
+  const cs: [number, number, number][] = [
+    [w / 2 - r, h / 2 - r, 0],
+    [-(w / 2 - r), h / 2 - r, Math.PI / 2],
+    [-(w / 2 - r), -(h / 2 - r), Math.PI],
+    [w / 2 - r, -(h / 2 - r), (3 * Math.PI) / 2],
+  ];
+  for (const [cx, cy, a0] of cs)
+    for (let s = 0; s <= 4; s++) {
+      const a = a0 + (s / 4) * (Math.PI / 2);
+      sec.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+    }
+  const n = sec.length;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [a, b] = [sec[i], sec[j]];
+    F.quad(
+      [a[0], a[1], 0],
+      [b[0], b[1], 0],
+      [b[0], b[1], L],
+      [a[0], a[1], L],
+      col,
+    );
+    F.tri([0, 0, 0], [b[0], b[1], 0], [a[0], a[1], 0], col);
+    F.tri([0, 0, L], [a[0], a[1], L], [b[0], b[1], L], col);
+  }
+}
+
+/** Referencial local: x = dir, y = up (ortogonalizado), z = x × y. */
+function quadroRef(m: MB, o: V, dir: V, up: V) {
+  const d = norm(dir);
+  const u = norm(sub(up, mul(d, d[0] * up[0] + d[1] * up[1] + d[2] * up[2])));
+  return at(m, o, d, u, cross(d, u));
+}
+
+/**
+ * Motor elétrico TEFC (IEC): tampa dianteira, carcaça com aletas radiais finas, tampa traseira,
+ * tampa defletora do ventilador com grade, caixa de ligação com prensa-cabo, olhal e pés.
+ * Eixo ao longo de dir a partir de o (lado do acoplamento); up = lado da caixa de ligação.
+ */
+function motorTEFC(
   m: MB,
   o: V,
   dir: V,
+  up: V,
   D: number,
   L: number,
-  col = MOTOR,
-  caixa = true,
+  col: C = MOTOR,
+  op: { pes?: number; olhal?: boolean; tampa?: C; caixa?: boolean } = {},
 ) {
+  const F = quadroRef(m, o, dir, up);
+  const X: V = [1, 0, 0];
   const r = D / 2;
+  const tampa = op.tampa ?? col;
+  // flange/tampa dianteira
   lathe(
-    m,
-    o,
-    dir,
+    F,
+    [0, 0, 0],
+    X,
     [
-      [0, r * 0.82],
-      [L * 0.04, r * 0.95],
-      [L * 0.75, r * 0.95],
-      [L * 0.78, r * 0.9],
-      [L, r * 0.88],
+      [0, r * 0.55],
+      [L * 0.02, r * 0.62],
+      [L * 0.03, r * 0.8],
+      [L * 0.09, r * 0.87],
+    ],
+    col,
+    48,
+    true,
+    false,
+  );
+  // carcaça (núcleo) e tampa traseira
+  lathe(
+    F,
+    [L * 0.09, 0, 0],
+    X,
+    [
+      [0, r * 0.84],
+      [L * 0.66, r * 0.84],
+      [L * 0.67, r * 0.88],
+      [L * 0.74, r * 0.86],
+      [L * 0.77, r * 0.78],
+    ],
+    col,
+    48,
+    false,
+    true,
+  );
+  // aletas radiais finas
+  const nA = 28;
+  const t = Math.max(1.2, D * 0.011);
+  const x0 = L * 0.1,
+    x1 = L * 0.74;
+  for (let k = 0; k < nA; k++) {
+    const a = (k / nA) * Math.PI * 2;
+    if (op.pes && Math.abs(a - Math.PI) < 0.55) continue; // sob o motor: pés
+    const e: V = [0, Math.cos(a), Math.sin(a)];
+    const g: V = [0, -Math.sin(a), Math.cos(a)];
+    const P = (x: number, rr: number, s: number): V =>
+      add([x, 0, 0], add(mul(e, rr), mul(g, s)));
+    const r0 = r * 0.83,
+      r1 = r * 0.99;
+    const xa = x0 + (x1 - x0) * 0.03;
+    F.quad(P(x0, r0, -t), P(x1, r0, -t), P(x1, r1, -t), P(xa, r1, -t), col);
+    F.quad(P(x0, r0, t), P(xa, r1, t), P(x1, r1, t), P(x1, r0, t), col);
+    F.quad(P(xa, r1, -t), P(x1, r1, -t), P(x1, r1, t), P(xa, r1, t), col);
+    F.quad(P(x0, r0, -t), P(xa, r1, -t), P(xa, r1, t), P(x0, r0, t), col);
+    F.quad(P(x1, r0, -t), P(x1, r0, t), P(x1, r1, t), P(x1, r1, -t), col);
+  }
+  // tampa defletora do ventilador + grade
+  const xt = L * 0.79;
+  lathe(
+    F,
+    [xt, 0, 0],
+    X,
+    [
+      [0, r * 0.9],
+      [L * 0.015, r * 0.95],
+      [L - xt - L * 0.035, r * 0.95],
+      [L - xt, r * 0.84],
+    ],
+    tampa,
+    48,
+    false,
+    false,
+  );
+  disc(F, [L - 0.5, 0, 0], X, r * 0.84, ESC, 48);
+  for (const [ro, ri] of [
+    [0.8, 0.74],
+    [0.62, 0.56],
+    [0.44, 0.38],
+    [0.26, 0.2],
+  ])
+    disc(F, [L, 0, 0], X, r * ro, tampa, 40, r * ri);
+  disc(F, [L + 0.3, 0, 0], X, r * 0.1, tampa, 24);
+  // caixa de ligação + prensa-cabo
+  if (op.caixa !== false) {
+    const s = Math.max(70, D * 0.36);
+    const xc = L * 0.18;
+    F.box(
+      [xc, r * 0.78, -s / 2],
+      [xc + s * 1.05, r * 0.92 + s * 0.42, s / 2],
+      col,
+    );
+    F.box(
+      [xc - 4, r * 0.92 + s * 0.42, -s / 2 - 4],
+      [xc + s * 1.05 + 4, r * 0.92 + s * 0.5, s / 2 + 4],
+      col,
+    );
+    lathe(
+      F,
+      [xc + s * 0.5, r * 0.92 + s * 0.2, s / 2],
+      [0, 0, 1],
+      [
+        [0, s * 0.11],
+        [s * 0.12, s * 0.11],
+        [s * 0.12, s * 0.08],
+        [s * 0.3, s * 0.07],
+      ],
+      ESC,
+      16,
+    );
+  }
+  // olhal de içamento
+  if (op.olhal !== false) {
+    const xo = L * 0.5,
+      ro = Math.max(10, D * 0.06);
+    tube(
+      F,
+      [xo, r * 0.84, 0],
+      [xo, r + ro * 0.4, 0],
+      ro * 0.35,
+      col,
+      ro * 0.35,
+      12,
+    );
+    arc(
+      F,
+      [xo, r + ro * 1.4, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+      ro,
+      0,
+      Math.PI * 2,
+      ro * 0.28,
+      col,
+      18,
+      10,
+    );
+  }
+  // pés (op.pes = distância do eixo ao piso)
+  if (op.pes) {
+    const h = op.pes;
+    for (const xa of [L * 0.16, L * 0.56]) {
+      F.box([xa, -h + 14, -r * 0.62], [xa + L * 0.16, -r * 0.7, r * 0.62], col);
+      F.box(
+        [xa - 10, -h, -r * 0.88],
+        [xa + L * 0.16 + 10, -h + 14, r * 0.88],
+        col,
+      );
+    }
+  }
+}
+
+/** Lanterna (suporte de acoplamento) entre corpo e motor: anéis, 4 nervuras e janelas com o acoplamento visível. */
+function lanterna(
+  m: MB,
+  o: V,
+  dir: V,
+  up: V,
+  L: number,
+  r1: number,
+  r2: number,
+  col: C,
+) {
+  const F = quadroRef(m, o, dir, up);
+  const X: V = [1, 0, 0];
+  lathe(
+    F,
+    [0, 0, 0],
+    X,
+    [
+      [0, r1],
+      [L * 0.16, r1],
+      [L * 0.2, r1 * 0.92],
     ],
     col,
     40,
   );
-  // aletas (8 faixas)
-  const n = 12;
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * Math.PI * 2;
-    const [u, v] =
-      Math.abs(dir[1]) > 0.9
-        ? [[1, 0, 0] as V, [0, 0, 1] as V]
-        : Math.abs(dir[0]) > 0.9
-          ? [[0, 1, 0] as V, [0, 0, 1] as V]
-          : [[1, 0, 0] as V, [0, 1, 0] as V];
-    const off = add(
-      mul(u, Math.cos(a) * r * 0.98),
-      mul(v, Math.sin(a) * r * 0.98),
+  lathe(
+    F,
+    [L * 0.78, 0, 0],
+    X,
+    [
+      [0, r2 * 0.9],
+      [L * 0.08, r2 * 0.95],
+      [L * 0.12, r2],
+      [L * 0.22, r2],
+    ],
+    col,
+    40,
+  );
+  // eixo + luva de acoplamento (visíveis pelas janelas)
+  const rc = Math.min(r1, r2) * 0.42;
+  lathe(
+    F,
+    [L * 0.2, 0, 0],
+    X,
+    [
+      [0, rc * 0.4],
+      [L * 0.6, rc * 0.4],
+    ],
+    INOX2,
+    20,
+    false,
+    false,
+  );
+  lathe(
+    F,
+    [L * 0.34, 0, 0],
+    X,
+    [
+      [0, rc],
+      [L * 0.32, rc],
+    ],
+    ESC,
+    28,
+  );
+  // nervuras a 45°
+  for (let k = 0; k < 4; k++) {
+    const a = Math.PI / 4 + (k * Math.PI) / 2;
+    const R = at(
+      F,
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, Math.cos(a), Math.sin(a)],
+      [0, -Math.sin(a), Math.cos(a)],
     );
-    tube(
+    const ra = Math.min(r1, r2) * 0.8;
+    const rb = Math.max(r1 * 0.92, r2 * 0.9);
+    R.box(
+      [L * 0.15, ra, -Math.max(6, rb * 0.13)],
+      [L * 0.82, rb, Math.max(6, rb * 0.13)],
+      col,
+    );
+  }
+}
+
+/**
+ * Voluta em espiral (caracol) no plano (e1, e2) com centro o, eixo e1 × e2. A seção cresce de r0 (lingueta)
+ * a r1; o bocal sai tangente (+e2) a partir de (Re, 0) e curva até o alvo (tx, ty) com raio rn.
+ */
+function voluta(
+  m: MB,
+  o: V,
+  e1: V,
+  e2: V,
+  R0: number,
+  r0: number,
+  r1: number,
+  alvo: [number, number],
+  rn: number,
+  col: C,
+) {
+  const F = at(m, o, e1, e2, cross(e1, e2));
+  const Z: V = [0, 0, 1];
+  const N = 44,
+    th0 = 0.35;
+  const pts: V[] = [],
+    rad: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const th = th0 + ((Math.PI * 2 - th0) * i) / N;
+    const r = r0 + ((r1 - r0) * i) / N;
+    const Rc = R0 + r * 0.72;
+    pts.push([Rc * Math.cos(th), Rc * Math.sin(th), 0]);
+    rad.push(r);
+  }
+  sweep(F, pts, rad, Z, col, 28, true);
+  // miolo (paredes laterais da carcaça)
+  const w = r1 * 0.72;
+  lathe(
+    F,
+    [0, 0, -w],
+    Z,
+    [
+      [0, R0 * 0.55],
+      [w * 0.25, R0 + r0 * 0.4],
+      [2 * w - w * 0.25, R0 + r0 * 0.4],
+      [2 * w, R0 * 0.55],
+    ],
+    col,
+    56,
+  );
+  // bocal: Bézier cúbica de (Re, 0) até o alvo, tangente +y nas duas pontas
+  const E = pts[N];
+  const [tx, ty] = alvo;
+  const P1: V = [E[0], ty * 0.45, 0],
+    P2: V = [tx, ty * 0.55, 0],
+    T: V = [tx, ty, 0];
+  const bp: V[] = [],
+    br: number[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const s = i / 14,
+      q = 1 - s;
+    const p = add(
+      add(mul(E, q * q * q), mul(P1, 3 * q * q * s)),
+      add(mul(P2, 3 * q * s * s), mul(T, s * s * s)),
+    );
+    bp.push(p);
+    br.push(r1 + (rn - r1) * s);
+  }
+  sweep(F, bp, br, Z, col, 28, false);
+}
+
+/** Bocal roscado (macho com sextavado) a partir de p ao longo de d. */
+function bocalRosca(m: MB, p: V, d: V, r: number, col: C) {
+  lathe(
+    m,
+    p,
+    d,
+    [
+      [0, r * 1.1],
+      [r * 0.5, r * 1.1],
+    ],
+    col,
+    28,
+    false,
+    false,
+  );
+  hexCh(m, add(p, mul(d, r * 0.5)), add(p, mul(d, r * 1.1)), r * 1.35, col);
+  lathe(
+    m,
+    add(p, mul(d, r * 1.1)),
+    d,
+    [
+      [0, r],
+      [r * 0.8, r],
+    ],
+    col,
+    28,
+    false,
+    true,
+  );
+  disc(m, add(p, mul(d, r * 1.9 + 0.3)), d, r * 0.78, ESC, 24);
+}
+
+/** Registro de esfera (latão) com alavanca vermelha, centrado em p ao longo de d; up = lado da haste. */
+function regEsfera(m: MB, p: V, d: V, r: number, up: V) {
+  hexCh(m, add(p, mul(d, -r * 2.7)), add(p, mul(d, -r * 1.9)), r * 1.3, LATAO);
+  hexCh(m, add(p, mul(d, r * 1.9)), add(p, mul(d, r * 2.7)), r * 1.3, LATAO);
+  lathe(
+    m,
+    add(p, mul(d, -r * 1.9)),
+    d,
+    [
+      [0, r * 1.15],
+      [r * 0.7, r * 1.5],
+      [r * 3.1, r * 1.5],
+      [r * 3.8, r * 1.15],
+    ],
+    LATAO,
+    28,
+    false,
+    false,
+  );
+  tube(
+    m,
+    add(p, mul(up, r * 1.4)),
+    add(p, mul(up, r * 2.2)),
+    r * 0.28,
+    LATAO,
+    r * 0.28,
+    10,
+  );
+  hexCh(
+    m,
+    add(p, mul(up, r * 2.2)),
+    add(p, mul(up, r * 2.45)),
+    r * 0.42,
+    INOX2,
+  );
+  const F = quadroRef(m, add(p, mul(up, r * 2.45)), d, up);
+  F.box([-r * 0.5, 0, -r * 0.32], [r * 4.6, r * 0.32, r * 0.32], ALAV);
+  F.box([r * 3.4, -r * 0.1, -r * 0.42], [r * 4.8, r * 0.36, r * 0.42], ALAV);
+}
+
+/** Válvula de retenção (portinhola) roscada, centrada em p ao longo de d. */
+function retencao(m: MB, p: V, d: V, r: number, up: V, col: C = LATAO) {
+  hexCh(m, add(p, mul(d, -r * 2.7)), add(p, mul(d, -r * 2.0)), r * 1.3, col);
+  hexCh(m, add(p, mul(d, r * 2.0)), add(p, mul(d, r * 2.7)), r * 1.3, col);
+  lathe(
+    m,
+    add(p, mul(d, -r * 2.0)),
+    d,
+    [
+      [0, r * 1.15],
+      [r * 0.6, r * 1.55],
+      [r * 3.4, r * 1.55],
+      [r * 4.0, r * 1.15],
+    ],
+    col,
+    28,
+    false,
+    false,
+  );
+  lathe(
+    m,
+    add(p, mul(up, r * 1.3)),
+    up,
+    [
+      [0, r * 1.1],
+      [r * 0.5, r * 1.1],
+    ],
+    col,
+    28,
+  );
+  hexCh(m, add(p, mul(up, r * 1.8)), add(p, mul(up, r * 2.2)), r * 0.9, col);
+}
+
+/** Retenção flangeada (ferro fundido) entre faces a e a + d·L. */
+function retencaoF(m: MB, a: V, d: V, dn: number, col: C) {
+  const Df = dn * 2.2 + 50,
+    L = dn * 2.4 + 60;
+  for (const [p, s] of [
+    [a, 1],
+    [add(a, mul(d, L)), -1],
+  ] as [V, number][])
+    lathe(
       m,
-      add(o, add(off, mul(dir, L * 0.08))),
-      add(o, add(off, mul(dir, L * 0.72))),
-      r * 0.05,
-      MOTOR2,
-      r * 0.05,
-      6,
+      p,
+      mul(d, s),
+      [
+        [0, Df / 2],
+        [Df * 0.1, Df / 2],
+        [Df * 0.16, dn * 0.7],
+      ],
+      col,
+      48,
       true,
+      false,
     );
+  lathe(
+    m,
+    add(a, mul(d, Df * 0.16)),
+    d,
+    [
+      [0, dn * 0.7],
+      [L * 0.2, dn * 0.95],
+      [L * 0.7, dn * 0.95],
+      [L - Df * 0.32, dn * 0.7],
+    ],
+    col,
+    48,
+    false,
+    false,
+  );
+  const up: V = Math.abs(d[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
+  const c = add(a, mul(d, L * 0.5));
+  lathe(
+    m,
+    add(c, mul(up, dn * 0.7)),
+    up,
+    [
+      [0, dn * 0.6],
+      [dn * 0.4, dn * 0.6],
+      [dn * 0.4, dn * 0.7],
+      [dn * 0.5, dn * 0.7],
+    ],
+    col,
+    32,
+  );
+  return L;
+}
+
+/** Transdutor de pressão (corpo inox + conector) saindo de p ao longo de d. */
+function transdutor(m: MB, p: V, d: V, r: number) {
+  hexCh(m, p, add(p, mul(d, r * 0.5)), r * 0.7, INOX2);
+  lathe(
+    m,
+    add(p, mul(d, r * 0.5)),
+    d,
+    [
+      [0, r * 0.55],
+      [r * 2.4, r * 0.55],
+    ],
+    INOX,
+    24,
+  );
+  lathe(
+    m,
+    add(p, mul(d, r * 2.9)),
+    d,
+    [
+      [0, r * 0.5],
+      [r * 1.0, r * 0.4],
+    ],
+    ESC,
+    16,
+  );
+}
+
+/** Vaso de pressão (membrana) apoiado no piso em p (centro da base). */
+function vaso(m: MB, p: V, rv: number, H: number) {
+  const pf: [number, number][] = [];
+  const hc = rv * 0.55;
+  for (let k = 0; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    pf.push([hc - hc * Math.cos(a), rv * Math.sin(a) + 0.01]);
   }
-  if (caixa) {
-    // caixa de ligação sobre o motor (perpendicular ao eixo)
-    const up: V = Math.abs(dir[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
-    const s = Math.max(60, D * 0.32);
-    const c = add(o, add(mul(dir, L * 0.35), mul(up, r * 0.9)));
-    const lo = c.map((x, k) => x - (up[k] ? 0 : s / 2)) as V;
-    const hi = c.map((x, k) => x + (up[k] ? s * 0.55 : s / 2)) as V;
-    m.box(lo, hi, col);
+  pf.push([H - hc, rv]);
+  for (let k = 1; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    pf.push([H - hc + hc * Math.sin(a), rv * Math.cos(a) + 0.01]);
   }
+  lathe(m, add(p, [0, rv * 0.5, 0]), [0, 1, 0], pf, VASO, 40, false, false);
+  lathe(
+    m,
+    p,
+    [0, 1, 0],
+    [
+      [0, rv * 0.8],
+      [rv * 0.5, rv * 0.8],
+    ],
+    ESC,
+    32,
+    false,
+    false,
+  );
+  hexCh(
+    m,
+    add(p, [0, rv * 0.5 + H, 0]),
+    add(p, [0, rv * 0.5 + H + 22, 0]),
+    18,
+    LATAO,
+  );
+}
+
+/**
+ * Quadro de comando: caixa w × h × p com a face frontal no plano z = 0 do referencial (o, ex, Y),
+ * porta com puxador, IHM, chave geral e sinaleiros.
+ */
+function quadro(
+  m: MB,
+  o: V,
+  ex: V,
+  w: number,
+  h: number,
+  p: number,
+  col: C,
+  col2: C,
+) {
+  const F = quadroRef(m, o, ex, [0, 1, 0]);
+  F.box([-w / 2, 0, -p], [w / 2, h, 0], col);
+  F.box([-w / 2 + 8, 8, 0], [w / 2 - 8, h - 8, 4], col2);
+  F.box([-w / 2 - 10, h, -p - 10], [w / 2 + 10, h + 8, 14], col);
+  F.box([w / 2 - 48, h * 0.42, 4], [w / 2 - 34, h * 0.58, 20], ESC);
+  F.box([-w * 0.36, h * 0.66, 4], [w * 0.08, h * 0.86, 8], ESC);
+  F.box([-w * 0.33, h * 0.69, 8], [w * 0.05, h * 0.83, 9], TELA);
+  const ch: V = [w * 0.24, h * 0.76, 4];
+  lathe(
+    F,
+    ch,
+    [0, 0, 1],
+    [
+      [0, w * 0.08],
+      [5, w * 0.08],
+    ],
+    [232, 196, 30],
+    28,
+  );
+  F.box(
+    [ch[0] - w * 0.015, ch[1] - w * 0.07, 9],
+    [ch[0] + w * 0.015, ch[1] + w * 0.07, 22],
+    ALAV,
+  );
+  const cores: C[] = [
+    [40, 180, 70],
+    [230, 170, 30],
+    [210, 40, 40],
+  ];
+  cores.forEach((c, i) =>
+    lathe(
+      F,
+      [-w * 0.3 + i * w * 0.14, h * 0.52, 4],
+      [0, 0, 1],
+      [
+        [0, w * 0.035],
+        [8, w * 0.03],
+      ],
+      c,
+      20,
+    ),
+  );
 }
 
 // ======================= Schneider BC-92 S (monobloco, bocais BSP) =======================
@@ -108,75 +747,70 @@ export const BC92: Record<string, { A: number; kg: number; kw: number }> = {
 export function bc92(m: MB, cv: string) {
   const { A } = BC92[cv] ?? BC92["1"];
   const hE = 100; // altura do eixo
-  const xv = 0; // face da sucção
-  // caracol (voluta) Ø ~ 2×(123−?) — corpo de Ø 170 com espessura 76
-  const vol = at(m, [xv + 50, hE, 0], [0, 0, 1], [0, 1, 0], [1, 0, 0]);
-  lathe(
-    vol,
-    [0, 0, 0],
+  const xv = 58; // plano da voluta
+  // voluta em caracol, bocal de recalque 1" na vertical de centro
+  voluta(
+    m,
+    [xv, hE, 0],
     [0, 0, 1],
-    [
-      [-38, 0],
-      [-38, 82],
-      [-30, 88],
-      [30, 88],
-      [38, 82],
-      [38, 0],
-    ],
-    AZUL_SCH,
-    48,
-    false,
-    false,
-  );
-  // bocal de sucção 1½"
-  lathe(
-    m,
-    [xv - 30, hE, 0],
-    [1, 0, 0],
-    [
-      [0, 26],
-      [22, 26],
-      [22, 32],
-      [40, 32],
-      [52, 30],
-    ],
-    AZUL_SCH,
-    32,
-  );
-  hexCh(m, [xv - 30, hE, 0], [xv - 12, hE, 0], 30, AZUL_SCH);
-  // bocal de recalque 1" (tangente, para cima)
-  lathe(
-    m,
-    [xv + 50, hE + 60, 40],
     [0, 1, 0],
+    46,
+    8,
+    22,
+    [0, 104],
+    17,
+    AZUL_SCH,
+  );
+  bocalRosca(m, [xv, hE + 104, 0], [0, 1, 0], 16.5, AZUL_SCH);
+  // bujões de escorva (topo) e dreno
+  hexCh(m, [xv - 14, hE + 70, 34], [xv - 14, hE + 82, 42], 8, INOX2);
+  hexCh(m, [xv, hE - 78, 0], [xv, hE - 90, 0], 8, INOX2);
+  // sucção 1½" axial
+  lathe(
+    m,
+    [xv - 16, hE, 0],
+    [-1, 0, 0],
     [
-      [0, 26],
-      [62, 22],
-      [70, 24],
-      [84, 24],
+      [0, 40],
+      [12, 30],
+      [26, 26],
     ],
     AZUL_SCH,
     32,
+    false,
+    false,
   );
-  hexCh(m, [xv + 50, hE + 130, 40], [xv + 50, hE + 148, 40], 24, AZUL_SCH);
-  // lanterna + motor
+  bocalRosca(m, [xv - 42, hE, 0], [-1, 0, 0], 24, AZUL_SCH);
+  // tampa traseira + adaptador do motor
   lathe(
     m,
-    [xv + 88, hE, 0],
+    [xv + 16, hE, 0],
     [1, 0, 0],
     [
-      [0, 70],
-      [20, 62],
-      [38, 62],
+      [0, 66],
+      [14, 70],
+      [26, 62],
+      [40, 60],
     ],
-    AZUL_SCH,
+    AZUL_SCH2,
     40,
   );
-  motorAletado(m, [xv + 126, hE, 0], [1, 0, 0], 132, A - 126, AZUL_SCH);
-  // pés (B = 76 entre furos na largura, base 124 × 100)
-  m.box([xv + 30, 0, -62], [xv + 70, hE - 70, 62], AZUL_SCH);
-  m.box([xv + 150, 0, -62], [xv + 200, hE - 60, 62], AZUL_SCH);
-  m.box([xv + 20, 0, -66], [xv + 210, 10, 66], AZUL_SCH);
+  motorTEFC(
+    m,
+    [xv + 56, hE, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    140,
+    A - xv - 56 + 42,
+    AZUL_SCH,
+    {
+      pes: hE,
+      olhal: false,
+    },
+  );
+  // pé sob a voluta
+  m.box([xv - 20, 0, -50], [xv + 30, hE - 60, 50], AZUL_SCH2);
+  m.box([xv - 30, 0, -56], [xv + 40, 10, 56], AZUL_SCH2);
 }
 
 // ======================= Grundfos CR (multiestágio vertical) =======================
@@ -230,114 +864,156 @@ export function crBomba(m: MB, modelo: string) {
   const s = CR_SERIE[md.s];
   const [bl, bw] = s.base;
   const rc = s.dc / 2;
-  // base
-  m.box([-bl / 2, 0, -bw / 2], [bl / 2, 18, bw / 2], CINZA_GF);
-  // câmara de bocais (corpo inferior)
+  // base fundida com 4 olhais de fixação
+  prisma(m, [0, 0, 0], [1, 0, 0], [0, 0, -1], bl, bw, 16, 24, CINZA_GF);
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1])
+      lathe(
+        m,
+        [(sx * bl) / 2 - sx * 22, 16, (sz * bw) / 2 - sz * 22],
+        [0, 1, 0],
+        [
+          [0, 16],
+          [6, 13],
+        ],
+        CINZA_GF,
+        20,
+      );
+  // câmara de bocais (pé da bomba)
+  const yc = s.hb * 1.75;
   lathe(
     m,
-    [0, 18, 0],
+    [0, 16, 0],
     [0, 1, 0],
     [
-      [0, rc * 1.25],
-      [s.hb * 1.7, rc * 1.25],
-      [s.hb * 1.9, rc * 1.05],
+      [0, rc * 1.15],
+      [s.hb - 16 - s.dn * 0.7, rc * 1.3],
+      [s.hb - 16 + s.dn * 0.7, rc * 1.3],
+      [yc - 16, rc * 1.12],
+      [yc - 10, rc * 1.12],
     ],
     CINZA_GF,
-    40,
+    48,
   );
   for (const sg of [-1, 1]) {
     const x0 = (sg * s.A) / 2;
     lathe(
       m,
-      [0, s.hb, 0],
+      [sg * rc * 1.1, s.hb, 0],
       [sg, 0, 0],
       [
-        [rc, s.dn * 0.62],
-        [Math.abs(x0) - 18, s.dn * 0.62],
+        [0, s.dn * 0.75],
+        [Math.abs(x0) - rc * 1.1 - 16, s.dn * 0.66],
       ],
       CINZA_GF,
       32,
       false,
       false,
     );
-    if (s.rosca && s.dn <= 50)
-      lathe(
+    if (s.rosca && s.dn <= 50) {
+      // flange oval com rosca interna (Rp) e 2 parafusos
+      const ex: V = sg > 0 ? [0, 0, 1] : [0, 0, -1];
+      prisma(
         m,
-        [x0 - sg * 30, s.hb, 0],
-        [sg, 0, 0],
-        [
-          [0, s.dn * 0.85],
-          [30, s.dn * 0.85],
-        ],
+        [x0, s.hb, 0],
+        ex,
+        [0, 1, 0],
+        s.dn * 3,
+        s.dn * 1.8,
+        16,
+        s.dn * 0.85,
         CINZA_GF,
-        6,
       );
-    else
+      disc(m, [x0 + sg * 0.4, s.hb, 0], [sg, 0, 0], s.dn * 0.5, ESC, 24);
+      for (const sz of [-1, 1])
+        hexCh(
+          m,
+          [x0 + sg * 0.5, s.hb, sz * s.dn * 1.15],
+          [x0 + sg * 9, s.hb, sz * s.dn * 1.15],
+          8,
+          INOX2,
+        );
+    } else
       flange(
-        m,
+        at(m, [0, s.hb, 0]),
         x0,
         sg,
-        s.dn * 2.6 + 30,
+        s.dn * 2.2 + 50,
         18,
         s.dn,
         s.dn >= 65 ? 8 : 4,
         CINZA_GF,
       );
   }
-  // camisa (estágios) com tirantes
-  const yTop = md.B1 - 60;
+  hexCh(
+    m,
+    [0, s.hb * 0.6, rc * 1.25],
+    [0, s.hb * 0.6, rc * 1.25 + 10],
+    9,
+    INOX2,
+  ); // dreno
+  // camisa (estágios) com tirantes e porcas
+  const yTop = md.B1 - 70;
   lathe(
     m,
-    [0, s.hb * 1.9 + 18, 0],
+    [0, yc, 0],
     [0, 1, 0],
     [
       [0, rc],
-      [yTop - s.hb * 1.9 - 18, rc],
+      [yTop - yc, rc],
     ],
     INOX,
-    40,
+    48,
     false,
     false,
   );
   for (let k = 0; k < 4; k++) {
     const a = Math.PI / 4 + (k * Math.PI) / 2;
-    tube(
-      m,
-      [Math.cos(a) * rc * 1.18, s.hb * 1.9, Math.sin(a) * rc * 1.18],
-      [Math.cos(a) * rc * 1.18, yTop + 30, Math.sin(a) * rc * 1.18],
-      6,
-      INOX,
-      6,
-      8,
-    );
+    const px = Math.cos(a) * rc * 1.22,
+      pz = Math.sin(a) * rc * 1.22;
+    tube(m, [px, yc - 6, pz], [px, yTop + 40, pz], 6, INOX, 6, 10);
+    hexCh(m, [px, yTop + 26, pz], [px, yTop + 38, pz], 10, INOX2);
+    hexCh(m, [px, yc - 4, pz], [px, yc - 16, pz], 10, INOX2);
   }
-  // cabeçote + lanterna do motor
+  // cabeçote fundido com respiro
   lathe(
     m,
     [0, yTop, 0],
     [0, 1, 0],
     [
-      [0, rc * 1.2],
-      [30, rc * 1.2],
-      [36, rc * 0.9],
-      [60, md.D1 * 0.42],
-      [60, md.D1 * 0.5],
+      [0, rc * 1.08],
+      [6, rc * 1.4],
+      [24, rc * 1.4],
+      [34, rc * 1.0],
+      [48, rc * 0.92],
     ],
     CINZA_GF,
-    40,
+    48,
   );
-  // motor
-  motorAletado(m, [0, md.B1, 0], [0, 1, 0], md.D1, md.H - md.B1 - 20, MOTOR);
-  lathe(
+  hexCh(m, [rc * 0.95, yTop + 40, 0], [rc * 1.15, yTop + 40, 0], 8, INOX2);
+  // lanterna com janelas do acoplamento + motor
+  lanterna(
     m,
-    [0, md.H - 22, 0],
+    [0, yTop + 48, 0],
     [0, 1, 0],
-    [
-      [0, md.D1 * 0.4],
-      [22, md.D1 * 0.3],
-    ],
-    VERM_GF,
-    32,
+    [0, 0, 1],
+    md.B1 - yTop - 48,
+    rc * 0.92,
+    md.D1 * 0.42,
+    CINZA_GF,
+  );
+  motorTEFC(
+    m,
+    [0, md.B1, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    md.D1,
+    md.H - md.B1,
+    MOTOR,
+    {
+      olhal: false,
+      tampa: MOTOR2,
+    },
   );
 }
 
@@ -365,85 +1041,111 @@ const IEC: [number, number, number, number][] = [
   [55, 250, 490, 920],
 ];
 const iec = (kw: number) => IEC.find((r) => r[0] >= kw) ?? IEC[IEC.length - 1];
+/** Altura do eixo do Megabloc acima do piso. */
+const hEixoMB = (tam: string, kw: number) => {
+  const t = MEGABLOC[tam] ?? MEGABLOC["50-200"];
+  return Math.max(t.h1, iec(kw)[1], t.Dv / 2 + 25);
+};
 /** Megabloc: sucção axial (−X), recalque radial para cima; motor IEC em +X; pés sob voluta e motor. */
 export function megabloc(m: MB, tam: string, kw: number, col: C = KSB) {
   const t = MEGABLOC[tam] ?? MEGABLOC["50-200"];
   const [, , Dm, Lm] = iec(kw);
-  const hE = Math.max(t.h1, Dm / 2 + 40); // eixo
+  const hE = hEixoMB(tam, kw);
   const xs = 0; // face do flange de sucção
-  const xv = t.a; // eixo do recalque
-  const R = t.Dv / 2;
-  // voluta (caracol): disco + espiral para o recalque
-  const vz = at(m, [xv, hE, 0], [0, 0, 1], [0, 1, 0], [1, 0, 0]);
-  lathe(
-    vz,
-    [0, 0, 0],
+  const xv = t.a; // eixo do recalque (plano da voluta)
+  const r1 = t.dnd * 0.8,
+    R0 = t.Dv / 2 - 1.72 * r1;
+  const col2: C = col === KSB ? KSB2 : VERM2;
+  voluta(
+    m,
+    [xv, hE, 0],
     [0, 0, 1],
-    [
-      [-48, 0],
-      [-48, R * 0.86],
-      [-36, R * 0.95],
-      [36, R * 0.95],
-      [48, R * 0.86],
-      [48, 0],
-    ],
-    col,
-    56,
-    false,
-    false,
-  );
-  // bocal de sucção axial
-  lathe(
-    m,
-    [xs, hE, 0],
-    [1, 0, 0],
-    [
-      [0, t.dns * 0.6],
-      [xv - 48 - xs, t.dns * 0.66],
-    ],
-    col,
-    40,
-    false,
-    false,
-  );
-  flange(m, xs, -1, t.dns * 2.2 + 50, 20, t.dns, t.dns >= 80 ? 8 : 4, col);
-  // bocal de recalque (tangente, sobe a h2)
-  lathe(
-    m,
-    [xv, hE + R * 0.5, 0],
     [0, 1, 0],
-    [
-      [0, t.dnd * 0.9],
-      [t.h2 - R * 0.5 - 20, t.dnd * 0.62],
-    ],
+    R0,
+    r1 * 0.3,
+    r1,
+    [0, t.h2 - 22],
+    t.dnd * 0.62,
     col,
-    40,
-    false,
-    false,
   );
   const fr = at(m, [xv, hE + t.h2, 0], [0, 1, 0], [1, 0, 0], [0, 0, -1]);
   flange(fr, 0, 1, t.dnd * 2.2 + 50, 20, t.dnd, t.dnd >= 65 ? 8 : 4, col);
-  // lanterna + motor
+  // bocal de sucção axial (cônico) + flange
+  const w = r1 * 0.72;
   lathe(
     m,
-    [xv + 48, hE, 0],
-    [1, 0, 0],
+    [xv - w, hE, 0],
+    [-1, 0, 0],
     [
-      [0, R * 0.6],
-      [40, Dm * 0.42],
-      [80, Dm * 0.42],
+      [0, R0 * 0.55],
+      [12, t.dns * 0.72],
+      [xv - w - xs - 30, t.dns * 0.62],
     ],
     col,
     40,
+    false,
+    false,
   );
-  motorAletado(m, [xv + 128, hE, 0], [1, 0, 0], Dm, Lm, MOTOR);
-  // pés
-  m.box([xv - 60, 0, -R * 0.55], [xv + 40, hE - R * 0.8, R * 0.55], col);
-  m.box(
-    [xv + 128 + Lm * 0.2, 0, -Dm * 0.45],
-    [xv + 128 + Lm * 0.55, hE - Dm * 0.4, Dm * 0.45],
-    MOTOR,
+  flange(
+    at(m, [0, hE, 0]),
+    xs,
+    -1,
+    t.dns * 2.2 + 50,
+    20,
+    t.dns,
+    t.dns >= 80 ? 8 : 4,
+    col,
   );
+  // bujões (escorva/dreno)
+  hexCh(
+    m,
+    [xv, hE - R0 - r1 * 1.2, 0],
+    [xv, hE - R0 - r1 * 1.2 - 12, 0],
+    10,
+    INOX2,
+  );
+  // tampa da carcaça + lanterna + motor
+  lathe(
+    m,
+    [xv + w, hE, 0],
+    [1, 0, 0],
+    [
+      [0, R0 * 0.95],
+      [10, R0 * 0.95],
+      [16, R0 * 0.7],
+    ],
+    col2,
+    48,
+  );
+  const xl = xv + w + 16,
+    xm = xv + 140;
+  lanterna(
+    m,
+    [xl, hE, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    xm - xl,
+    R0 * 0.62,
+    Dm * 0.42,
+    col,
+  );
+  motorTEFC(
+    m,
+    [xm, hE, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    Dm,
+    Lm,
+    col === KSB ? MOTOR : VERM,
+    {
+      pes: hE,
+      tampa: MOTOR2,
+    },
+  );
+  // pé da carcaça (fundido, nervurado)
+  m.box([xv - 30, 14, -12], [xv + 30, hE - R0 * 0.8, 12], col2);
+  m.box([xv - 12, 14, -R0 * 0.55], [xv + 12, hE - R0 * 0.8, R0 * 0.55], col2);
+  m.box([xv - 45, 0, -R0 * 0.7], [xv + 45, 14, R0 * 0.7], col2);
 }
 
 // ======================= Sulzer ABS XFP (submersível, pé de acoplamento) =======================
@@ -504,92 +1206,261 @@ export const XFP_WW: Record<
 export function xfpPoco(m: MB, modelo: string, hTrilho = 1800, hTubo = 1800) {
   const d = XFP_WW[modelo] ?? XFP_WW["XFP 80C"];
   const [pl, pw] = d.pe;
-  // pé de acoplamento (fixado no fundo): bloco + curva 90° até o flange superior
-  m.box([-pl / 2, 0, -pw / 2], [pl / 2, 22, pw / 2], XFP2);
-  lathe(
+  const Df = d.dn * 2.2 + 60;
+  const xf = d.trilho - 10; // face do flange de acoplamento (voltada para +X)
+  // pé de acoplamento: chapa de base, pedestal nervurado e curva fundida até o flange superior
+  m.box([-pl / 2, 0, -pw / 2], [pl / 2, 20, pw / 2], XFP2);
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1])
+      hexCh(
+        m,
+        [(sx * pl) / 2 - sx * 22, 20, (sz * pw) / 2 - sz * 22],
+        [(sx * pl) / 2 - sx * 22, 34, (sz * pw) / 2 - sz * 22],
+        11,
+        INOX2,
+      );
+  m.box([-d.dn * 0.5, 20, -10], [xf - 10, d.hPe - d.dn * 0.4, 10], XFP2);
+  m.box([-10, 20, -d.dn * 0.55], [10, d.hPe - d.dn * 0.4, d.dn * 0.55], XFP2);
+  const Rb = xf;
+  const pts: V[] = [];
+  for (let i = 0; i <= 12; i++) {
+    const a = -Math.PI / 2 - (i / 12) * (Math.PI / 2);
+    pts.push([Rb + Rb * Math.cos(a), d.hPe + Rb + Rb * Math.sin(a), 0]);
+  }
+  pts.push([0, d.topPe - 24, 0]);
+  sweep(
     m,
-    [0, 22, 0],
-    [0, 1, 0],
-    [
-      [0, d.dn * 0.75],
-      [d.hPe - 22 + d.dn * 0.4, d.dn * 0.72],
-    ],
+    pts,
+    pts.map(() => d.dn * 0.62),
+    [0, 0, 1],
     XFP,
-    40,
+    32,
+    false,
   );
-  curva(m, [0, d.hPe, 0], [0, 1, 0], [1, 0, 0], d.dn);
-  // flange vertical de acoplamento (face para +X)
-  flange(m, d.trilho - 10, 1, d.dn * 2.2 + 60, 22, d.dn, 8, XFP2);
+  flange(at(m, [0, d.hPe, 0]), xf, 1, Df, 20, d.dn, 8, XFP2);
+  flange(
+    at(m, [0, d.topPe, 0], [0, 1, 0], [1, 0, 0], [0, 0, -1]),
+    0,
+    1,
+    Df,
+    20,
+    d.dn,
+    8,
+    XFP2,
+  );
   // recalque para cima desde o topo do pé
-  tuboF(m, [0, d.topPe, 0], [0, hTubo, 0], d.dn, true, false);
-  // trilhos-guia 2" (Ø 60,3) dos dois lados do flange
-  for (const sg of [-1, 1])
+  tuboF(m, [0, d.topPe + 0.5, 0], [0, hTubo, 0], d.dn, true, false);
+  // trilhos-guia 2" (Ø 60,3) em ressaltos do pé, entre o recalque e a bomba
+  const xr = xf - 26,
+    zr = d.dn * 0.6 + 44;
+  for (const sg of [-1, 1]) {
+    lathe(
+      m,
+      [xr, d.hPe + d.dn * 0.5, sg * zr],
+      [0, 1, 0],
+      [
+        [0, 40],
+        [40, 36],
+      ],
+      XFP2,
+      24,
+    );
     tube(
       m,
-      [d.trilho - 30, d.topPe, (sg * 52) / 2 + sg * 30],
-      [d.trilho - 30, hTrilho, (sg * 52) / 2 + sg * 30],
+      [xr, d.hPe + d.dn * 0.5 + 40, sg * zr],
+      [xr, hTrilho, sg * zr],
       30.15,
       INOX,
       30.15,
-      16,
+      20,
     );
-  // suporte superior dos trilhos
+  }
+  // suporte superior dos trilhos (chumbado na laje/parede)
   m.box(
-    [d.trilho - 70, hTrilho - 10, -100],
-    [d.trilho + 10, hTrilho + 10, 100],
+    [xr - 45, hTrilho - 12, -zr - 45],
+    [xr + 45, hTrilho + 12, zr + 45],
     INOX,
   );
-  // bomba: garra deslizante + voluta + motor
+  m.box(
+    [xr - 45, hTrilho - 12, -zr - 45],
+    [xr - 33, hTrilho + 120, zr + 45],
+    INOX,
+  );
+  // garra deslizante (no flange da bomba) abraçando os trilhos
+  const xg = xf + 0.5;
+  m.box(
+    [xg, d.hPe - d.dn * 0.95, -zr + 10],
+    [xg + 34, d.hPe + d.dn * 0.95, zr - 10],
+    XFP2,
+  );
+  for (const sg of [-1, 1]) {
+    m.box(
+      [xr - 38, d.hPe + d.dn * 0.55, sg * zr - 38],
+      [xr - 30, d.hPe + d.dn * 0.95, sg * zr + 38],
+      XFP2,
+    );
+    m.box(
+      [xr - 30, d.hPe + d.dn * 0.55, sg * zr + sg * 32 - 6],
+      [xg + 34, d.hPe + d.dn * 0.95, sg * zr + sg * 32 + 6],
+      XFP2,
+    );
+  }
+  // bomba: voluta horizontal com bocal tangente até a garra
   const xb = d.trilho + d.bomba;
-  m.box([d.trilho, d.hPe - 60, -70], [d.trilho + 60, d.hPe + 80, 70], XFP2);
-  tube(
+  const r1 = d.dn * 0.62,
+    R0 = Math.max(d.R * 0.42, d.R - 1.72 * r1);
+  const xn = xg + 34.5; // flange da bomba
+  voluta(
     m,
-    [d.trilho + 40, d.hPe, 0],
-    [xb - d.R * 0.6, d.hPe, 0],
-    d.dn * 0.6,
+    [xb, d.hPe, 0],
+    [0, 0, 1],
+    [-1, 0, 0],
+    R0,
+    r1 * 0.32,
+    r1,
+    [0, xb - xn],
+    d.dn * 0.62,
     XFP,
   );
+  flange(at(m, [0, d.hPe, 0]), xn, -1, Df, 18, d.dn, 8, XFP);
+  // entrada (boca de sucção) com 3 pés de apoio
+  const w = r1 * 0.72;
   lathe(
     m,
-    [xb, d.hIn, 0],
-    [0, 1, 0],
+    [xb, d.hPe - w, 0],
+    [0, -1, 0],
     [
-      [-d.hIn + 8, d.R * 0.45],
-      [0, d.R * 0.7],
-      [d.R * 0.35, d.R],
-      [d.R * 0.9, d.R * 0.95],
-      [d.R * 1.1, d.R * 0.7],
-    ],
-    XFP,
-    48,
-  );
-  const y0 = d.hIn + d.R * 1.1;
-  lathe(
-    m,
-    [xb, y0, 0],
-    [0, 1, 0],
-    [
-      [0, d.R * 0.62],
-      [(d.H - y0) * 0.82, d.R * 0.62],
-      [(d.H - y0) * 0.92, d.R * 0.5],
-      [d.H - y0 - 40, d.R * 0.3],
+      [0, R0 * 0.6],
+      [(d.hPe - w - d.hIn) * 0.5, d.dn * 0.62],
+      [d.hPe - w - d.hIn, d.dn * 0.75],
     ],
     XFP,
     40,
+    false,
+    false,
   );
-  // alça de içamento + cabo
-  tube(m, [xb - 40, d.H - 40, 0], [xb - 40, d.H + 30, 0], 8, INOX, 8, 10);
-  tube(m, [xb + 40, d.H - 40, 0], [xb + 40, d.H + 30, 0], 8, INOX, 8, 10);
-  tube(m, [xb - 40, d.H + 30, 0], [xb + 40, d.H + 30, 0], 8, INOX, 8, 10);
-  tube(
+  disc(m, [xb, d.hIn, 0], [0, -1, 0], d.dn * 0.75, ESC, 40, d.dn * 0.5);
+  for (let k = 0; k < 3; k++) {
+    const a = Math.PI / 6 + (k * 2 * Math.PI) / 3;
+    const p: V = [xb + Math.cos(a) * d.R * 0.62, 0, Math.sin(a) * d.R * 0.62];
+    tube(m, p, [p[0], d.hPe - w, p[2]], 14, XFP2, 14, 12);
+    lathe(
+      m,
+      p,
+      [0, 1, 0],
+      [
+        [0, 26],
+        [12, 22],
+      ],
+      XFP2,
+      16,
+    );
+  }
+  // câmara de óleo/mancais, carcaça do motor, tampa superior, entrada de cabo e alça
+  const yv = d.hPe + w;
+  lathe(
     m,
-    [xb + d.R * 0.4, d.H - 60, 0],
-    [xb + d.R * 0.4, hTrilho, d.R * 0.4],
-    7,
-    ESC,
-    7,
-    8,
+    [xb, yv, 0],
+    [0, 1, 0],
+    [
+      [0, R0 * 0.85],
+      [14, d.R * 0.58],
+      [70, d.R * 0.58],
+      [78, d.R * 0.66],
+    ],
+    XFP2,
+    48,
+    false,
+    false,
   );
+  const ym = yv + 78,
+    yt = d.H - 70;
+  lathe(
+    m,
+    [xb, ym, 0],
+    [0, 1, 0],
+    [
+      [0, d.R * 0.66],
+      [(yt - ym) * 0.18, d.R * 0.66],
+      [(yt - ym) * 0.2, d.R * 0.69],
+      [(yt - ym) * 0.25, d.R * 0.69],
+      [(yt - ym) * 0.27, d.R * 0.66],
+      [(yt - ym) * 0.86, d.R * 0.66],
+      [(yt - ym) * 0.88, d.R * 0.69],
+      [yt - ym, d.R * 0.69],
+    ],
+    XFP,
+    48,
+    false,
+    false,
+  );
+  lathe(
+    m,
+    [xb, yt, 0],
+    [0, 1, 0],
+    [
+      [0, d.R * 0.69],
+      [22, d.R * 0.62],
+      [46, d.R * 0.42],
+      [56, d.R * 0.2],
+    ],
+    XFP2,
+    48,
+    false,
+    true,
+  );
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    hexCh(
+      m,
+      [xb + Math.cos(a) * d.R * 0.6, yt + 6, Math.sin(a) * d.R * 0.6],
+      [xb + Math.cos(a) * d.R * 0.6, yt + 16, Math.sin(a) * d.R * 0.6],
+      8,
+      INOX2,
+    );
+  }
+  const ce: V = [xb + d.R * 0.28, yt + 40, d.R * 0.18];
+  lathe(
+    m,
+    ce,
+    [0, 1, 0],
+    [
+      [0, 18],
+      [26, 18],
+      [26, 14],
+      [60, 12],
+    ],
+    ESC,
+    16,
+  );
+  arc(
+    m,
+    [xb, yt + 56, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    d.R * 0.32,
+    0,
+    Math.PI,
+    9,
+    INOX,
+    18,
+    12,
+  );
+  for (const sg of [-1, 1])
+    lathe(
+      m,
+      [xb + sg * d.R * 0.32, yt + 30, 0],
+      [0, 1, 0],
+      [
+        [0, 16],
+        [26, 12],
+      ],
+      XFP2,
+      16,
+    );
+  // cabo de força até o topo
+  tube(m, add(ce, [0, 60, 0]), [ce[0], hTrilho, ce[2] + 40], 8, ESC, 8, 10);
+  void d.kg;
 }
 
 // ======================= Conjunto booster =======================
@@ -626,164 +1497,276 @@ export const BOOSTER: Record<
     vaso: 8,
   },
 };
-/** Bomba horizontal compacta CM (corpo + motor) para o Hydro Multi-B. */
-function cm(m: MB, x: number, z: number, hE: number, L: number) {
+/** Bomba horizontal CM: sucção axial em +Z (frente, em zF), recalque no topo; motor para −Z. */
+function cm(m: MB, x: number, zF: number, hE: number) {
+  // bocal de sucção + corpo (câmara de estágios) em inox
+  bocalRosca(m, [x, hE, zF - 26], [0, 0, 1], 15, INOX);
   lathe(
     m,
-    [x, hE, z],
+    [x, hE, zF - 26],
     [0, 0, -1],
     [
-      [0, 55],
-      [L * 0.38, 58],
-      [L * 0.42, 70],
-      [L, 64],
-    ],
-    CINZA_GF,
-    32,
-  );
-  m.box([x - 50, 40, z - L], [x + 50, hE - 40, z], CINZA_GF);
-}
-/** Helix V compacta (bocais em linha, motor no topo). */
-function helix(m: MB, x: number, z: number, hb: number, H: number) {
-  lathe(
-    m,
-    [x, 40, z],
-    [0, 1, 0],
-    [
-      [0, 70],
-      [hb + 50, 70],
-      [hb + 70, 50],
-      [H * 0.58, 50],
-      [H * 0.62, 66],
+      [0, 30],
+      [12, 52],
+      [120, 52],
+      [126, 56],
+      [140, 56],
+      [146, 46],
     ],
     INOX,
-    32,
+    40,
   );
+  for (const z of [40, 64, 88])
+    lathe(
+      m,
+      [x, hE, zF - 26 - z],
+      [0, 0, -1],
+      [
+        [0, 53],
+        [3, 53],
+      ],
+      INOX2,
+      40,
+      false,
+      false,
+    );
+  // recalque no topo
   lathe(
     m,
-    [x, 40 + H * 0.62, z],
+    [x, hE + 40, zF - 26 - 30],
     [0, 1, 0],
     [
-      [0, 80],
-      [H * 0.36, 80],
-      [H * 0.38, 60],
+      [0, 22],
+      [26, 20],
     ],
-    [0, 150, 70],
-    32,
+    INOX,
+    24,
+    false,
+    false,
   );
+  bocalRosca(m, [x, hE + 66, zF - 56], [0, 1, 0], 15, INOX);
+  // pé do corpo
+  m.box([x - 50, 45, zF - 150], [x + 50, hE - 40, zF - 80], INOX2);
+  motorTEFC(m, [x, hE, zF - 172], [0, 0, -1], [0, 1, 0], 140, 210, MOTOR, {
+    pes: hE - 45,
+    olhal: false,
+    tampa: MOTOR2,
+  });
+}
+/** Helix V compacta: bocais em linha (±Z) a hb; camisa inox, lanterna, motor com módulo eletrônico (Wilo). */
+function helix(m: MB, x: number, z: number, hb: number, H: number, A: number) {
+  const y0 = 50;
+  prisma(m, [x, y0, z], [1, 0, 0], [0, 0, -1], 170, 150, 14, 20, CINZA_GF);
+  lathe(
+    m,
+    [x, y0 + 14, z],
+    [0, 1, 0],
+    [
+      [0, 62],
+      [hb - y0 - 14 + 40, 66],
+      [hb - y0 + 60, 56],
+    ],
+    CINZA_GF,
+    40,
+  );
+  for (const sg of [-1, 1]) {
+    const z0 = z + (sg * A) / 2;
+    lathe(
+      m,
+      [x, hb, z + sg * 60],
+      [0, 0, sg],
+      [
+        [0, 26],
+        [A / 2 - 76, 24],
+      ],
+      CINZA_GF,
+      28,
+      false,
+      false,
+    );
+    prisma(m, [x, hb, z0], [-sg, 0, 0], [0, 1, 0], 120, 74, 16, 36, CINZA_GF);
+    for (const sx of [-1, 1])
+      hexCh(
+        m,
+        [x + sx * 44, hb, z0 + sg * 0.5],
+        [x + sx * 44, hb, z0 + sg * 9],
+        7,
+        INOX2,
+      );
+  }
+  const yc = hb + 60;
+  const yt = y0 + H * 0.5;
+  lathe(
+    m,
+    [x, yc, 0 + z],
+    [0, 1, 0],
+    [
+      [0, 50],
+      [yt - yc, 50],
+    ],
+    INOX,
+    40,
+    false,
+    false,
+  );
+  for (let k = 0; k < 4; k++) {
+    const a = Math.PI / 4 + (k * Math.PI) / 2;
+    tube(
+      m,
+      [x + Math.cos(a) * 62, yc - 4, z + Math.sin(a) * 62],
+      [x + Math.cos(a) * 62, yt + 30, z + Math.sin(a) * 62],
+      5,
+      INOX,
+      5,
+      8,
+    );
+  }
+  lathe(
+    m,
+    [x, yt, z],
+    [0, 1, 0],
+    [
+      [0, 72],
+      [24, 72],
+      [34, 56],
+    ],
+    CINZA_GF,
+    40,
+  );
+  lanterna(m, [x, yt + 34, z], [0, 1, 0], [0, 0, 1], 90, 52, 58, CINZA_GF);
+  const ym = yt + 124,
+    Lm = y0 + H - ym - 70;
+  motorTEFC(m, [x, ym, z], [0, 1, 0], [0, 0, 1], 140, Lm, MOTOR, {
+    olhal: false,
+    caixa: false,
+    tampa: MOTOR2,
+  });
+  // módulo eletrônico (conversor) no topo
+  prisma(m, [x, y0 + H - 70, z], [1, 0, 0], [0, 0, -1], 150, 150, 70, 30, WILO);
+  m.box([x - 45, y0 + H - 50, z + 75], [x + 45, y0 + H - 10, z + 77], ESC);
 }
 export function booster(m: MB, tipo: BoosterTipo, n: 2 | 3 | 4) {
   const b = BOOSTER[tipo];
   const L = b.L[n];
-  const hS = b.coletor[0],
-    hD = b.coletor[1];
-  // base (perfis)
-  m.box([-L / 2, 0, -b.W / 2], [L / 2, 40, -b.W / 2 + 60], BASE);
-  m.box([-L / 2, 0, b.W / 2 - 60], [L / 2, 40, b.W / 2], BASE);
+  const hS = b.coletor[0];
+  const hel = tipo === "SiBoost Smart Helix V";
+  // base: perfis tubulares longitudinais + travessas sob as bombas + sapatas
+  for (const sz of [-1, 1]) {
+    const z = sz * (b.W / 2 - 40);
+    m.box([-L / 2, 8, z - 30], [L / 2, 50, z + 30], BASE);
+    for (const sx of [-1, 1])
+      m.box(
+        [sx * (L / 2 - 50) - 30, 0, z - 36],
+        [sx * (L / 2 - 50) + 30, 8, z + 36],
+        ESC,
+      );
+  }
+  const x0 = -((n - 1) * b.passo) / 2;
+  const xs = (i: number) => x0 + i * b.passo;
   for (let i = 0; i < n; i++)
     m.box(
-      [-L / 2 + 80 + i * b.passo - 20, 40, -b.W / 2],
-      [-L / 2 + 80 + i * b.passo + 20, 50, b.W / 2],
+      [xs(i) - 60, 50, -b.W / 2 + 10],
+      [xs(i) + 60, 60, b.W / 2 - 10],
       BASE,
     );
-  const zC = b.W / 2 - 110; // coletores à frente
-  const xs = (i: number) => -L / 2 + 100 + i * b.passo;
-  // coletores de sucção (baixo) e recalque (alto), com tampões e flanges de saída
-  for (const [h, sg] of [
-    [hS, -1],
-    [hD, 1],
-  ] as [number, number][]) {
-    tuboF(
-      m,
-      [-L / 2 - 60, h, zC],
-      [xs(n - 1) + 120, h, zC],
-      b.dn + 15,
-      true,
-      false,
-    );
-    disc(m, [xs(n - 1) + 120, h, zC], [1, 0, 0], (b.dn + 15) * 0.6, INOX);
-    void sg;
+  const zF = b.W / 2 - 70; // coletor de sucção (frente)
+  const dnC = b.dn + 15;
+  const rC = dnC * 0.57;
+  // coletor de sucção: flange de entrada em −X, flange cego em +X
+  const xa = -L / 2 - 80,
+    xz = xs(n - 1) + 140;
+  tuboF(m, [xa, hS, zF], [xz, hS, zF], dnC, true, true);
+  disc(m, [xz + 0.5, hS, zF], [1, 0, 0], dnC * 1.1, INOX2, 40);
+  manometro(m, [xa + 120, hS + rC, zF], [0, 1, 0], 30);
+  // coletor de recalque
+  let hD: number, zD: number;
+  if (hel) {
+    hD = Math.max(b.coletor[1], hS + 380);
+    zD = -b.W / 2 + 10;
+  } else {
+    hD = b.coletor[1];
+    zD = zF;
   }
+  tuboF(m, [xa, hD, zD], [xz, hD, zD], dnC, true, true);
+  disc(m, [xa - 0.5, hD, zD], [-1, 0, 0], dnC * 1.1, INOX2, 40);
+  manometro(m, [xz - 110, hD + rC, zD], [0, 1, 0], 34);
+  transdutor(m, [xz - 50, hD + rC, zD], [0, 1, 0], 18);
+  const rb = hel ? 22 : 18,
+    dnb = hel ? 40 : 32;
   for (let i = 0; i < n; i++) {
     const x = xs(i);
-    const zp = -40;
-    if (tipo === "SiBoost Smart Helix V") {
-      helix(m, x, zp, hS - 40, b.H - 40);
-      // sucção: gaveta + tubo até a bomba; recalque: retenção + gaveta
-      tube(m, [x, hS, zC], [x, hS, zp], b.dn * 0.45, INOX);
-      tube(m, [x, hD, zp], [x, hD, zC], b.dn * 0.45, INOX);
+    // reforços de solda no coletor
+    lathe(
+      m,
+      [x, hS, zF - rC * 0.8],
+      [0, 0, -1],
+      [
+        [0, rb * 1.35],
+        [rC * 0.4, rb * 1.2],
+      ],
+      INOX,
+      24,
+      false,
+      false,
+    );
+    if (hel) {
+      const A = 250,
+        zp = -40;
+      helix(m, x, zp, hS, b.H - 40, A);
+      // sucção: coletor → registro → bocal
+      const zs = zp + A / 2;
+      tube(m, [x, hS, zF - rC], [x, hS, zs], rb, INOX, rb, 24, false);
+      regEsfera(m, [x, hS, (zF - rC + zs) / 2 + 10], [0, 0, -1], rb, [0, 1, 0]);
+      // recalque: bocal → retenção → curva → registro → coletor (por baixo)
+      const zd = zp - A / 2;
+      const Rc = dnb * 1.5;
+      const zc = zD + 0; // vertical sob o coletor
+      tube(m, [x, hS, zd], [x, hS, zc + Rc], rb, INOX, rb, 24, false);
+      retencao(m, [x, hS, (zd + zc + Rc) / 2], [0, 0, -1], rb * 0.8, [0, 1, 0]);
+      curva(m, [x, hS, zc], [0, 0, -1], [0, 1, 0], dnb);
+      tube(m, [x, hS + Rc, zc], [x, hD - rC, zc], rb, INOX, rb, 24, false);
+      regEsfera(m, [x, (hS + Rc + hD) / 2, zc], [0, 1, 0], rb, [1, 0, 0]);
     } else {
-      cm(m, x, zC - 90, hS + 60, 260);
-      tube(m, [x, hS, zC], [x, hS + 60, zC - 90], b.dn * 0.42, INOX);
-      tube(m, [x, hS + 120, zC - 120], [x, hD, zC], b.dn * 0.42, INOX);
+      const zP = zF - rC - 150;
+      cm(m, x, zP + 26, hS);
+      tube(m, [x, hS, zF - rC], [x, hS, zP + 26], rb, INOX, rb, 24, false);
+      regEsfera(m, [x, hS, zP + 26 + 75], [0, 0, 1], rb * 0.85, [0, 1, 0]);
+      // recalque: topo da bomba → retenção → curva → registro → coletor (por trás)
+      const zr = zP - 30,
+        Rc = dnb * 1.5;
+      const yTopo = hS + 66 + 30;
+      tube(m, [x, yTopo, zr], [x, hD - Rc, zr], rb, INOX, rb, 24, false);
+      retencao(
+        m,
+        [x, (yTopo + hD - Rc) / 2, zr],
+        [0, 1, 0],
+        rb * 0.8,
+        [1, 0, 0],
+      );
+      curva(m, [x, hD, zr], [0, 1, 0], [0, 0, 1], dnb);
+      tube(m, [x, hD, zr + Rc], [x, hD, zD - rC], rb, INOX, rb, 24, false);
+      regEsfera(
+        m,
+        [x, hD, (zr + Rc + zD - rC) / 2],
+        [0, 0, 1],
+        rb * 0.85,
+        [0, 1, 0],
+      );
     }
-    // válvulas de gaveta (por bomba) nos ramais
-    const zg = (zC + zp) / 2 + 30;
-    lathe(
-      m,
-      [x, hD, zg - 35],
-      [0, 0, 1],
-      [
-        [0, 30],
-        [10, 34],
-        [60, 34],
-        [70, 30],
-      ],
-      [180, 140, 60],
-      24,
-    );
-    tube(m, [x, hD + 30, zg], [x, hD + 60, zg], 6, INOX, 6, 8);
-    m.box(
-      [x - 70, hD + 60, zg - 10],
-      [x + 10, hD + 68, zg + 10],
-      [200, 30, 30],
-    );
-    // retenção (cilindro curto)
-    lathe(
-      m,
-      [x, hD, (zC + zp) / 2 - 40],
-      [0, 0, 1],
-      [
-        [0, 36],
-        [40, 36],
-      ],
-      [180, 140, 60],
-      24,
-    );
   }
-  // vaso de pressão no coletor de recalque
-  const xv = -L / 2 - 60;
-  tube(m, [xv, hD, zC], [xv, hD + 120, zC], 14, INOX);
-  lathe(
-    m,
-    [xv, hD + 120, zC],
-    [0, 1, 0],
-    [
-      [0, 40],
-      [30, 110],
-      [260, 110],
-      [290, 40],
-    ],
-    VASO,
-    32,
-  );
-  // quadro de comando (em pé numa das extremidades)
-  const xq = L / 2 - 40;
-  m.box(
-    [xq - 10, 40, -b.W / 2 + 60],
-    [xq + 10, b.H * 0.65, -b.W / 2 + 80],
-    BASE,
-  );
-  m.box(
-    [xq - 140, b.H * 0.45, -b.W / 2 + 80],
-    [xq + 140, b.H * 0.45 + 380, -b.W / 2 + 280],
-    PAINEL,
-  );
-  m.box(
-    [xq - 90, b.H * 0.45 + 220, -b.W / 2 + 280],
-    [xq + 90, b.H * 0.45 + 340, -b.W / 2 + 282],
-    ESC,
-  );
+  // vaso de pressão no piso, ligado à extremidade do coletor de recalque
+  const xvv = xa - 150;
+  const rv = b.vaso > 10 ? 140 : 110,
+    Hv = b.vaso > 10 ? 380 : 280;
+  vaso(m, [xvv, 0, zD], rv, Hv);
+  const yv = rv * 0.5 + Hv + 22;
+  tube(m, [xvv, yv, zD], [xvv, hD, zD], 12, INOX, 12, 16);
+  tube(m, [xvv, hD, zD], [xa - 20, hD, zD], 12, INOX, 12, 16);
+  // quadro de comando em pedestal na extremidade +X (frente voltada para +X)
+  const xq = L / 2 - 30;
+  const yq = Math.max(320, b.H - 520);
+  m.box([xq - 30, 50, -40], [xq, yq, 40], BASE);
+  quadro(m, [L / 2 + 40, yq, 0], [0, 0, -1], 360, 460, 70, PAINEL, PAINEL2);
 }
 
 // ======================= Incêndio: principal (Megabloc vermelha) + jockey (CR) =======================
@@ -795,76 +1778,161 @@ export function conjuntoIncendio(
 ) {
   const t = MEGABLOC[tam] ?? MEGABLOC["65-200"];
   const [, , , Lm] = iec(kw);
-  const Lb = t.a + 128 + Lm + 120;
-  m.box([-120, 0, -300], [Lb, 60, 300], BASE);
+  const Lb = t.a + 140 + Lm + 120;
+  const gs = GAV[t.dns] ?? 0;
+  const xb0 = -(gs + 140);
+  m.box([xb0, 0, -300], [Lb, 60, 300], BASE);
   m.box([-120, 0, 360], [Lb, 60, 760], BASE);
   const g = at(m, [0, 60, 0]);
   megabloc(g, tam, kw, VERM);
   const j = at(m, [Lb * 0.45, 60, 560]);
   crBomba(j, jockey);
-  // barrilete de recalque comum: sobe da principal e da jockey e corre ao longo de Z
-  const hE = Math.max(t.h1, iec(kw)[2] / 2 + 40) + 60;
-  const yR = hE + t.h2 + 320;
-  tuboF(m, [t.a, hE + t.h2 + 20, 0], [t.a, yR, 0], t.dnd, true, false);
+  const hE = hEixoMB(tam, kw) + 60;
+  // sucção: registro de gaveta + trecho de tubo
+  if (gs) {
+    const gf = at(m, [-gs / 2, hE, 0], [1, 0, 0], [0, 0, -1], [0, 1, 0]);
+    gaveta(gf, t.dns);
+    tuboF(m, [-gs, hE, 0], [xb0 - 60, hE, 0], t.dns, true, false);
+  }
+  // recalque: retenção + gaveta + manômetro, barrilete ao longo de Z
+  const yF = hE + t.h2 + 0.5;
+  const Lr = retencaoF(m, [t.a, yF, 0], [0, 1, 0], t.dnd, VERM);
+  let y = yF + Lr;
+  const gd = GAV[t.dnd];
+  if (gd) {
+    const gf = at(m, [t.a, y + gd / 2, 0], [0, 1, 0], [0, 0, -1], [-1, 0, 0]);
+    gaveta(gf, t.dnd);
+    y += gd;
+  } else {
+    regEsfera(
+      m,
+      [t.a, y + t.dnd * 1.4, 0],
+      [0, 1, 0],
+      t.dnd * 0.57,
+      [-1, 0, 0],
+    );
+    y += t.dnd * 2.8;
+  }
+  const yR = y + 260;
+  tuboF(m, [t.a, y, 0], [t.a, yR, 0], t.dnd, true, false);
+  manometro(m, [t.a - t.dnd * 0.57, y + 120, 0], [-1, 0, 0], 40);
   curva(m, [t.a, yR, 0], [0, 1, 0], [0, 0, 1], t.dnd);
   const s = CR_SERIE[(CR_MODELOS[jockey] ?? CR_MODELOS["CR 3-23"]).s];
   const xj = Lb * 0.45 + s.A / 2;
   tuboF(m, [t.a, yR, t.dnd * 1.5], [t.a, yR, 900], t.dnd, false, true);
-  tube(m, [xj, 60 + s.hb, 560], [xj + 80, 60 + s.hb, 560], s.dn * 0.55, INOX);
-  tube(m, [xj + 80, 60 + s.hb, 560], [xj + 80, yR, 560], s.dn * 0.55, INOX);
-  tube(m, [xj + 80, yR, 560], [t.a, yR, 560], s.dn * 0.55, INOX);
-  // painel de comando de incêndio
-  m.box([-120, 0, -900], [480, 1600, -600], VERM);
-  m.box([-80, 900, -600], [440, 1450, -598], PAINEL);
+  manometro(m, [t.a, yR + t.dnd * 0.57, 760], [0, 1, 0], 40);
+  // jockey: retenção + registro, sobe e entra no barrilete
+  const rj = s.dn * 0.57,
+    yj = 60 + s.hb;
+  tube(
+    m,
+    [xj, yj, 560],
+    [xj + 260 - s.dn * 1.5, yj, 560],
+    rj,
+    INOX,
+    rj,
+    24,
+    false,
+  );
+  retencao(m, [xj + 70, yj, 560], [1, 0, 0], rj * 0.8, [0, 1, 0]);
+  regEsfera(m, [xj + 180, yj, 560], [1, 0, 0], rj * 0.85, [0, 1, 0]);
+  curva(m, [xj + 260, yj, 560], [1, 0, 0], [0, 1, 0], s.dn);
+  tube(
+    m,
+    [xj + 260, yj + s.dn * 1.5, 560],
+    [xj + 260, yR, 560],
+    rj,
+    INOX,
+    rj,
+    24,
+    false,
+  );
+  tube(m, [xj + 260, yR, 560], [t.a, yR, 560], rj, INOX, rj, 24, false);
+  // pressostatos no barrilete
+  for (const dz of [600, 660]) {
+    tube(
+      m,
+      [t.a, yR + t.dnd * 0.57, dz],
+      [t.a, yR + t.dnd * 0.57 + 40, dz],
+      5,
+      INOX,
+      5,
+      8,
+    );
+    m.box(
+      [t.a - 30, yR + t.dnd * 0.57 + 40, dz - 22],
+      [t.a + 30, yR + t.dnd * 0.57 + 100, dz + 22],
+      [210, 212, 216],
+    );
+  }
+  // painel de comando de incêndio (frente para +Z)
+  quadro(m, [180, 0, -600], [1, 0, 0], 600, 1600, 300, VERM, VERM2);
 }
 
 // ======================= Grundfos ALPHA2 (circulador) =======================
 /** Data sheet ALPHA2: L1 = 130 entre roscas G1 / G 1½, cabeçote 104 de altura. */
 export function alpha2(m: MB, rosca = "G 1 1/2") {
   const r = rosca === "G1" ? 16 : 24;
-  const G: C = [90, 94, 100];
-  // corpo em linha (L1 = 130), roscas nas pontas
+  const G: C = [88, 92, 98];
+  // corpo da bomba em linha (L1 = 130): roscas macho nas pontas, câmara central
+  for (const sg of [-1, 1]) {
+    lathe(
+      m,
+      [sg * 65, 0, 0],
+      [-sg, 0, 0],
+      [
+        [0, r],
+        [14, r],
+        [14, r * 1.15],
+        [26, r * 1.15],
+        [34, 28],
+      ],
+      G,
+      32,
+      true,
+      false,
+    );
+    hexCh(m, [sg * 51, 0, 0], [sg * 45, 0, 0], r * 1.25, G);
+  }
   lathe(
     m,
-    [-65, 0, 0],
-    [1, 0, 0],
-    [
-      [0, r],
-      [16, r],
-      [16, 30],
-      [114, 30],
-      [114, r],
-      [130, r],
-    ],
-    G,
-    32,
-  );
-  hexCh(m, [-65, 0, 0], [-52, 0, 0], r * 1.3, G);
-  hexCh(m, [52, 0, 0], [65, 0, 0], r * 1.3, G);
-  // carcaça da bomba (abaixo/centro: H1 = 36) e cabeçote do motor com eixo horizontal (B1 + B2 = 108)
-  lathe(
-    m,
-    [0, 20, -44],
+    [0, 0, -36],
     [0, 0, 1],
     [
-      [0, 52],
-      [40, 56],
+      [0, 34],
+      [10, 44],
+      [46, 46],
+      [52, 50],
     ],
     G,
     40,
   );
+  // carcaça do estator (eixo ao longo de Z) e caixa de controle quadrada arredondada
   lathe(
     m,
-    [0, 20, -4],
+    [0, 0, 16],
     [0, 0, 1],
     [
-      [0, 70],
-      [52, 70],
-      [58, 64],
+      [0, 46],
+      [26, 46],
+      [30, 50],
     ],
-    VERM_GF,
-    48,
+    G,
+    40,
+    false,
+    false,
   );
-  disc(m, [0, 20, 54.2], [0, 0, 1], 44, ESC, 40);
-  m.box([-18, 88, 0], [18, 104, 40], ESC);
+  prisma(m, [0, 0, 46], [1, 0, 0], [0, 1, 0], 108, 108, 40, 22, VERM_GF);
+  prisma(m, [0, 0, 86], [1, 0, 0], [0, 1, 0], 100, 100, 3, 19, ESC);
+  m.box([-24, 10, 89], [24, 30, 90], [40, 190, 80]);
+  m.box([-36, -32, 89], [-12, -22, 90], [210, 210, 214]);
+  for (let k = 0; k < 5; k++)
+    m.box(
+      [4 + k * 7, -30, 89],
+      [9 + k * 7, -24, 90],
+      k < 3 ? [240, 180, 40] : [90, 94, 100],
+    );
+  // plugue ALPHA (conector de alimentação) na lateral
+  prisma(m, [54, -10, 66], [0, 1, 0], [0, 0, 1], 30, 24, 26, 6, ESC);
+  tube(m, [80, -10, 66], [120, -30, 66], 4, ESC, 4, 8);
 }
