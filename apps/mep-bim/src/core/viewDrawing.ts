@@ -137,6 +137,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
       doors: ctx.doors,
       mepStyle: view.mepStyle,
+      realSymbols: view.realSymbols,
       roomLabels: show("ambientes"),
       grids: show("eixos") ? ctx.grids : undefined,
       clearance: show("area-livre"),
@@ -145,7 +146,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...ctx.drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
-    if (view.kind === "planta" && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
+    if ((view.kind === "planta" || view.kind === "ampliacao") && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
     return { ...d, prims, bounds, legend: filterLegend(d.legend, f) };
@@ -202,6 +203,8 @@ export interface SheetDef {
   viewports: SheetViewportDef[];
   /** Gestão da informação (ISO 19650): código, revisão, estado e histórico. */
   cde?: import("./cde").DocMeta;
+  /** Campos e revisões do carimbo padronizado desta folha. */
+  stamp?: import("./plan/titleLayout").SheetStamp;
 }
 
 let sheetSeq = 0;

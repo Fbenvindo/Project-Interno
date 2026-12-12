@@ -8,7 +8,7 @@ import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placeme
 import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
-import { QD_ID, qdSize } from "./qdTerminal";
+import { QD_ID, qdLayout, qdSaliencia, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 export interface PlacedPoint {
@@ -50,8 +50,21 @@ export function pointSize(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPo
  * `n`: normal da parede para o ambiente; `r`: ao longo da parede; `size`: largura, altura e
  * profundidade (m).
  */
-export function embeddedBox(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId">): { center: Vec3; n: Vec3; r: Vec3; size: [number, number, number] } | null {
+export function embeddedBox(
+  p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId"> & { params?: PlacedPoint["params"] },
+): { center: Vec3; n: Vec3; r: Vec3; size: [number, number, number] } | null {
   const def = COMPONENT_BY_ID[p.componentId];
+  if (def?.id === QD_ID && p.params) {
+    // Quadro de embutir: caixa na alvenaria atrás do espelho (o eletroduto chega nela).
+    const l = qdLayout(p.params);
+    const t = l.tamanho;
+    if (l.instalacao !== "Embutir" || !t.caixa) return null;
+    const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
+    const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+    const c = t.caixa / 1000;
+    const k = -(qdSaliencia(t) / 2000 + c / 2);
+    return { center: [p.position[0] + n[0] * k, p.position[1], p.position[2] + n[2] * k], n, r, size: [(t.w - 20) / 1000, (t.h - 20) / 1000, c] };
+  }
   if (!def || def.mounting !== "parede" || !p.assembly || p.assembly.install !== "embutida") return null;
   const n: Vec3 = [Math.sin(p.rotation), 0, Math.cos(p.rotation)];
   const r: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
@@ -258,6 +271,7 @@ export function pointProperties(p: PlacedPoint): PropertyGroup[] {
         ...(p.assembly
           ? [
               { name: "Instalação", value: p.assembly.install === "embutida" ? "Embutida na parede" : "Aparente (sobre a parede)" },
+              ...(p.assembly.weatherproof ? [{ name: "Proteção", value: "À prova de tempo IP55 (tampa articulada)" }] : []),
               { name: "Caixa", value: boxLabel(p.assembly) },
               { name: "Módulos", value: `${modulesText(p.assembly.modules)} (${slotsUsed(p.assembly.modules)}/${capacity(p.assembly.box)})` },
             ]
@@ -299,7 +313,7 @@ interface StoredPoint {
   /** Itens de teto: referência e altura (mm acima do piso). */
   teto?: { referencia: CeilingRef; alturaMm: number };
   /** Tomadas e interruptores: instalação, caixa e módulos. */
-  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[] };
+  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean };
 }
 
 export interface LocacaoFile {
@@ -329,7 +343,14 @@ export function serializePoints(points: PlacedPoint[], cs: CoordinateSystem, mod
       parametros: p.params,
       ...(p.circuit ? { circuito: p.circuit } : {}),
       ...(p.ceiling ? { teto: { referencia: p.ceiling.ref, alturaMm: p.ceiling.level } } : {}),
-      ...(p.assembly ? { montagem: { instalacao: p.assembly.install, caixa: p.assembly.box, modulos: p.assembly.modules } } : {}),
+      ...(p.assembly ? { montagem: {
+              instalacao: p.assembly.install,
+              caixa: p.assembly.box,
+              modulos: p.assembly.modules,
+              ...(p.assembly.finish != null ? { acabamentoMm: p.assembly.finish } : {}),
+              ...(p.assembly.weatherproof ? { provaDeTempo: true } : {}),
+            },
+          } : {}),
     })),
   };
 }
@@ -365,8 +386,10 @@ export function deserializePoints(json: unknown, cs: CoordinateSystem): PlacedPo
         ? {
             assembly: {
               install: s.montagem.instalacao === "aparente" ? ("aparente" as const) : ("embutida" as const),
-              box: s.montagem.caixa === "4x4" ? ("4x4" as const) : ("4x2" as const),
+              box: s.montagem.caixa === "4x4" ? ("4x4" as const) : s.montagem.caixa === "20x20" ? ("20x20" as const) : ("4x2" as const),
               modules: (s.montagem.modulos ?? []).filter((m) => m in MODULES),
+              ...(Number.isFinite(Number(s.montagem.acabamentoMm)) && s.montagem.acabamentoMm != null ? { finish: Number(s.montagem.acabamentoMm) } : {}),
+              ...(s.montagem.provaDeTempo ? { weatherproof: true } : {}),
             },
           }
         : {}),

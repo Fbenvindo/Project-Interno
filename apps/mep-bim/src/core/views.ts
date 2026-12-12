@@ -72,6 +72,8 @@ export interface ViewDef {
   workNotes?: boolean;
   /** Instalações em símbolos (padrão) ou nas dimensões reais (faixa translúcida e linha de centro). */
   mepStyle?: "simbolica" | "real";
+  /** Real: mostrar também os símbolos de tomadas, interruptores e demais pontos. */
+  realSymbols?: boolean;
   /** Plantas: de piso (vigas da laje de baixo) ou de teto (vigas do pavimento de cima). */
   planType?: PlanType;
   /** Fluxograma: blocos, ligações, pavimentos e torres. */
@@ -329,7 +331,8 @@ const MARK = "#111827";
 /**
  * Indicações das ampliações (retângulo tracejado com o nome) e dos cortes (linha traço-ponto com,
  * em cada ponta, o círculo com a letra e a seta cheia para o lado visto) na planta do pavimento.
- * Plantas de documentação mostram só as vistas de documentação; as de trabalho, todas.
+ * Os cortes aparecem em todas as plantas e ampliações (qualquer pavimento e seção); as ampliações e
+ * isométricos, no pavimento deles (nas plantas de documentação, só os de documentação).
  */
 export function viewMarkers(views: ViewDef[], storey: string, scale: number, opts: { all?: boolean; same?: (a: string, b: string) => boolean } = {}): Prim[] {
   const m = scale / 1000;
@@ -337,14 +340,15 @@ export function viewMarkers(views: ViewDef[], storey: string, scale: number, opt
   const base = { layer: "ANOT-VISTAS", color: MARK };
   const same = opts.same ?? ((x: string, y: string) => x === y);
   for (const v of views) {
-    if (!opts.all && v.section !== "documentacao") continue;
+    // Cortes: em qualquer vista (todos os pavimentos, trabalho e documentação), pois atravessam o edifício.
+    if (!opts.all && v.section !== "documentacao" && v.kind !== "corte") continue;
     const region = v.kind === "ampliacao" ? v.region : v.kind === "isometrico" ? v.iso?.region : undefined;
     if (region && v.storey && same(v.storey, storey)) {
       const { min, max } = region;
       out.push({ t: "poly", pts: [min, [max[0], min[1]], max, [min[0], max[1]]], closed: true, weight: 0.25, dashed: true, ...base });
       out.push({ t: "text", p: [min[0], max[1] + 2.5 * m], text: v.name, height: 2.5 * m, anchor: "start", ...base });
     }
-    if (v.kind === "corte" && v.cut && (!v.storey || same(v.storey, storey))) {
+    if (v.kind === "corte" && v.cut) {
       const { a, b, side } = v.cut;
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const u: P2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];

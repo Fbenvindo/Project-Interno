@@ -71,6 +71,12 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
           <span className="muted small">mm entre a alvenaria e a placa</span>
         </div>
       )}
+      {value.box !== "20x20" && (
+        <label className="assembly-row check-row" title="Placa com vedação e tampa articulada IP55 (tipo aquatic): áreas externas, varandas e locais expostos à chuva.">
+          <span className="assembly-label">Proteção</span>
+          <input type="checkbox" checked={!!value.weatherproof} onChange={(e) => set({ weatherproof: e.target.checked || undefined })} /> À prova de tempo IP55 (tampa articulada)
+        </label>
+      )}
       <div className="assembly-row modules">
         <span className="assembly-label">
           Módulos <span className={used > cap ? "warn-text" : "muted"}>{used}/{cap}</span>

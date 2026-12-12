@@ -2077,6 +2077,33 @@ h3 {
   color: #111827;
   z-index: 6;
 }
+.logo-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.logo-slot img {
+  display: block;
+  max-width: 100%;
+  max-height: 60px;
+  margin: 4px 0;
+  object-fit: contain;
+  background: #fff;
+}
+.rev-table {
+  width: 100%;
+}
+.rev-table input {
+  width: 100%;
+  min-width: 0;
+}
+.rev-table td:nth-child(1) {
+  width: 52px;
+}
+.rev-table td:nth-child(2) {
+  width: 88px;
+}
 .len-input {
   position: absolute;
   display: flex;
@@ -2088,6 +2115,18 @@ h3 {
   border-radius: 3px;
   background: #ffffff;
   color: #111827;
+  z-index: 6;
+}
+.track-tip {
+  position: absolute;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid #16a34a;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #111827;
+  pointer-events: none;
+  white-space: nowrap;
   z-index: 6;
 }
 .len-input input {

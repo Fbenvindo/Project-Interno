@@ -4,7 +4,9 @@
 export interface TitleBlock {
   id: string;
   name: string;
-  kind: "svg" | "image";
+  kind: "svg" | "image" | "layout";
+  /** Carimbo padronizado desenhado pelo app (kind "layout"). */
+  layout?: import("./titleLayout").TitleLayout;
   /** SVG interno (sem a tag <svg>) ou data URL da imagem. */
   content: string;
   /** Sistema de coordenadas do conteúdo (SVG): x, y, largura, altura. */
@@ -190,6 +192,32 @@ export function parseDxfTemplate(text: string): Pick<TitleBlock, "content" | "vi
   let unit = 1;
   const ins = pairs.findIndex((p) => p[0] === 9 && p[1].trim() === "$INSUNITS");
   if (ins >= 0) unit = ({ 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 } as Record<number, number>)[Number(pairs[ins + 1]?.[1])] ?? 1;
+  const r = parseDxfWith(pairs, unit);
+  // Carimbo pequeno demais para as unidades declaradas (ex.: desenhado em polegadas num arquivo em mm):
+  // a escala que leva o maior lado a um tamanho de carimbo (40 a 1200 mm).
+  const big = Math.max(r.width, r.height);
+  if (big < 40) {
+    const k = [25.4, 10, 100, 1000].find((f) => big * f >= 40 && big * f <= 1200);
+    if (k) return parseDxfWith(pairs, unit * k);
+  }
+  return r;
+}
+
+function parseDxfWith(pairs: [number, string][], unit: number): Pick<TitleBlock, "content" | "viewBox" | "width" | "height"> {
+  // Espessura das camadas (370, centésimos de mm) para as linhas "por camada".
+  const layerLw = new Map<string, number>();
+  {
+    const tbl = pairs.findIndex((p, k) => p[0] === 2 && p[1].trim() === "LAYER" && pairs[k - 1]?.[1].trim() === "TABLE");
+    if (tbl >= 0) {
+      let name: string | null = null;
+      for (let k = tbl + 1; k < pairs.length && !(pairs[k][0] === 0 && pairs[k][1].trim() === "ENDTAB"); k++) {
+        const [c, v] = pairs[k];
+        if (c === 0) name = null;
+        else if (c === 2) name = v.trim();
+        else if (c === 370 && name != null) layerLw.set(name, Number(v));
+      }
+    }
+  }
 
   // Blocos
   const blocks = new Map<string, { base: [number, number]; ents: Ent[] }>();
@@ -228,7 +256,8 @@ export function parseDxfTemplate(text: string): Pick<TitleBlock, "content" | "vi
   const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
   const scaleOf = (m: M) => Math.hypot(m[0], m[1]);
   const width = (e: Ent, m: M) => {
-    const lw = get(e, 370, -1);
+    let lw = get(e, 370, -1);
+    if (lw === -1) lw = layerLw.get((getS(e, 8) ?? "").trim()) ?? -1;
     return f(Math.max(0.13, lw > 0 ? lw / 100 : 0.25 * Math.min(1, scaleOf(m))));
   };
   // SVG com Y para baixo: o Y do DXF é invertido na saída.

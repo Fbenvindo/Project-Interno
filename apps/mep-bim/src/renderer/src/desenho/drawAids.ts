@@ -9,15 +9,37 @@ export interface DrawAids {
   /** Encaixe a objetos ligado. */
   snapOn: boolean;
   snaps: Record<SnapMode, boolean>;
+  /** Passo (SNAP do CAD, F9): deslocamentos a partir do ponto anterior em múltiplos de `step`. */
+  stepOn: boolean;
+  /** Passo em milímetros. */
+  step: number;
+  /** Rastreamento polar (F10): guias do ponto anterior a cada `polarAngle` graus. */
+  polar: boolean;
+  polarAngle: number;
+  /** Rastreamento de objeto (F11): guias a partir de pontos de encaixe adquiridos (parar o cursor sobre eles). */
+  track: boolean;
 }
+
+export const STEP_PRESETS = [1, 5, 10, 25, 50, 100, 500];
+export const POLAR_PRESETS = [90, 45, 30, 22.5, 15, 10, 5];
 
 const KEY = "smarteasybim.drawAids";
 
 function load(): DrawAids {
-  const base: DrawAids = { ortho: false, snapOn: true, snaps: { ...DEFAULT_SNAPS } };
+  const base: DrawAids = { ortho: false, snapOn: true, snaps: { ...DEFAULT_SNAPS }, stepOn: false, step: 10, polar: false, polarAngle: 45, track: false };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (s && typeof s === "object") return { ortho: !!s.ortho, snapOn: s.snapOn !== false, snaps: { ...base.snaps, ...(s.snaps ?? {}) } };
+    if (s && typeof s === "object")
+      return {
+        ortho: !!s.ortho,
+        snapOn: s.snapOn !== false,
+        snaps: { ...base.snaps, ...(s.snaps ?? {}) },
+        stepOn: !!s.stepOn,
+        step: Number(s.step) > 0 ? Number(s.step) : base.step,
+        polar: !!s.polar,
+        polarAngle: Number(s.polarAngle) > 0 ? Number(s.polarAngle) : base.polarAngle,
+        track: !!s.track,
+      };
   } catch {
     /* sem armazenamento: usa o padrão */
   }

@@ -78,6 +78,8 @@ export interface PlanInput {
    * equipamentos e caixas nas dimensões reais, preenchidos na cor da rede com transparência).
    */
   mepStyle?: MepStyle;
+  /** Real: também os símbolos dos pontos (tomadas, interruptores…) junto da peça em tamanho real. */
+  realSymbols?: boolean;
   /** Área livre mínima em volta dos quadros (1,5 m na frente; 0,8 m nas laterais e no fundo). */
   clearance?: boolean;
 }
@@ -488,7 +490,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (shape === "cilindro") {
         prims.push({ t: "circle", c: center, r: w / 2, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
       } else {
-        const corner = (su: number, sv: number): P2 => [center[0] + (r[0] * su * w + f[0] * sv * d) / 2, center[1] + (r[1] * su * w + f[1] * sv * d) / 2];
+        // Quadro de embutir: o símbolo cobre a caixa na alvenaria e o espelho.
+        const qbox = wall && (def.id === "quadro-distribuicao" || def.id === "qgbt") ? embeddedBox(p) : null;
+        const dd = qbox ? d + qbox.size[2] : d;
+        const cc: P2 = qbox ? [center[0] - (f[0] * qbox.size[2]) / 2, center[1] - (f[1] * qbox.size[2]) / 2] : center;
+        const corner = (su: number, sv: number): P2 => [cc[0] + (r[0] * su * w + f[0] * sv * dd) / 2, cc[1] + (r[1] * su * w + f[1] * sv * dd) / 2];
         const pts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
         prims.push({ t: "poly", pts, closed: true, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
         if (def.id === "quadro-distribuicao" || def.id === "qgbt") {
@@ -509,7 +515,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         stops.push({ c: center, prims: [outline], r, f, k: 1 });
       } else stops.push({ c: center, prims: symPrims, r, f, k: m });
     }
-    if (!own && !real) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
+    // Real com símbolos: tomadas, interruptores e demais pontos sem contorno próprio levam também o símbolo.
+    const symToo = real && !!input.realSymbols && !own && !sym.footprint;
+    if ((!own && !real) || symToo) pushSymbol(symPrims, sym.footprint ? center : origin, r, f, `${prefix}-PONTOS`, color, p.id);
 
     const parts: string[] = [];
     if (labels.tags) parts.push(p.tag);
@@ -547,7 +555,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
 
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : def.id;
-    if (real && !own) {
+    if (real && !own && !symToo) {
       if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
     } else if (!legend.has(legendKey) && own) {
       legend.set(legendKey, { key: legendKey, label: def.label, color, prims: fitLegendLines(own) });

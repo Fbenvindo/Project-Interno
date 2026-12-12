@@ -67,7 +67,8 @@ import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../
 import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
-import { defaultTitleBlockId, titleBlockById, useTitleBlocks } from "./planta/titleBlocks";
+import { defaultTitleBlockId, titleBlockById, useOfficeLogo, useTitleBlocks } from "./planta/titleBlocks";
+import { stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
@@ -228,7 +229,7 @@ export function App() {
   /** Planta aberta: "trab" ou "doc" do pavimento atual, ou "view:<id>" (ampliação, corte, planta extra). */
   const [planKey, setPlanKey] = useState<string>("trab");
   /** Plantas de trabalho: tipo (piso/teto) e vigas — as de documentação guardam isso na própria vista. */
-  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
+  const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle" | "realSymbols">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
   const [view3dId, setView3dId] = useState<string | null>(null);
   // ---- Fluxogramas (vistas do tipo "fluxograma") ----
   const [flowId, setFlowId] = useState<string | null>(null);
@@ -389,6 +390,7 @@ export function App() {
   }, [model, storey, store.points]);
 
   const titleBlocks = useTitleBlocks();
+  const officeLogo = useOfficeLogo();
   const activeSheet = store.sheets.find((x) => x.id === sheetId) ?? null;
   /** Andares do modelo: os níveis do mesmo andar (osso, acabado, forro) viram um só pavimento. */
   // Pavimentos pelo conteúdo do modelo (paredes e lajes de piso de cada nível) e pelos ajustes do
@@ -432,8 +434,9 @@ export function App() {
   /** Vistas de documentação que podem ir para as folhas. */
   const docViews = useMemo(
     () => [
-      ...floorEntries.flatMap((f) => [docPlanOf(store.views, f.storey, "piso", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "teto", f.sub, f.levelLabel ?? undefined)]),
-      ...store.views.filter((v) => v.section === "documentacao" && !isFloorPlanId(v.id)),
+      ...floorEntries.flatMap((f) => [docPlanOf(store.views, f.storey, "piso", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "teto", f.sub, f.levelLabel ?? undefined), docPlanOf(store.views, f.storey, "geral", f.sub, f.levelLabel ?? undefined)]),
+      // Qualquer vista pode ir para a folha: ampliações, cortes, isométricos, 3D e plantas à parte (de trabalho ou documentação).
+      ...store.views.filter((v) => !isFloorPlanId(v.id) && v.kind !== "fluxograma"),
     ],
     [floorEntries, store.views],
   );
@@ -481,7 +484,7 @@ export function App() {
     let sheetAngle: number | null = null;
     for (const vp of sheet.viewports) {
       const v = resolveView(vp.viewId);
-      if (!v || v.section !== "documentacao") continue;
+      if (!v) continue;
       if (v.kind === "3d") {
         const snap = snapshots.get(v.id);
         vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { ...snap, widthMm: vp.widthMm ?? 150 } : undefined, pos: vp.pos });
@@ -508,9 +511,16 @@ export function App() {
       conteudo: sheet.info.conteudo || sheet.name,
       ...(meta ? { codigo: docCode(store.cde.coding, meta), revisao: meta.revisao, estado: STATE_LABEL[meta.estado], finalidade: meta.finalidade } : {}),
     };
-    const result = renderSheetViews(vps, sheet.format, info, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
+    // Carimbo padronizado: globais do projeto + folha; escala pelas vistas (na montagem da folha).
+    const revs = sheet.stamp?.revisoes ?? [];
+    const stamp = {
+      values: stampValues(store.stamp, sheet.stamp ?? {}, { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined }),
+      revisions: revs,
+      logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
+    };
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
@@ -1094,7 +1104,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -1553,6 +1563,31 @@ export function App() {
     },
     [model, store, openSheet, open3D, resolveView, openViewDef],
   );
+  /** Folha: vista 3D nova (geral ou do pavimento, recortada entre os níveis) enquadrando o modelo. */
+  const add3dToSheet = useCallback(
+    (st: string | null) => {
+      if (!model || !activeSheet) return;
+      const els = allElements.filter((e) => e.bbox && (!st || (e.storey != null && sameFloor(model.storeyLevels, e.storey, st))));
+      const lo: Vec3 = [Infinity, Infinity, Infinity];
+      const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+      for (const e of els) for (let k = 0; k < 3; k++) (lo[k] = Math.min(lo[k], e.bbox!.min[k])), (hi[k] = Math.max(hi[k], e.bbox!.max[k]));
+      const lvl = st ? model.storeyLevels.find((l) => l.name === st)?.level : undefined;
+      const next = lvl != null ? model.storeyLevels.map((l) => l.level).filter((y) => y > lvl + 0.5).sort((a, b) => a - b)[0] : undefined;
+      const clip: ViewDef["clip"] = lvl != null ? [{ normal: [0, 1, 0], point: [0, lvl - 0.05, 0] }, ...(next != null ? [{ normal: [0, -1, 0] as Vec3, point: [0, next - 0.05, 0] as Vec3 }] : [])] : undefined;
+      const v: ViewDef = {
+        id: newViewId("3d"),
+        name: `Vista 3D — ${st ? floorName(model.storeyLevels, st) : "Geral"}`,
+        kind: "3d",
+        section: "documentacao",
+        storey: st ?? undefined,
+        scale: 100,
+        frame: Number.isFinite(lo[0]) ? { min: lo, max: hi } : undefined,
+        clip,
+      };
+      store.mutate((cur) => ({ ...cur, views: [...cur.views, v], sheets: cur.sheets.map((sh) => (sh.id === activeSheet.id ? { ...sh, viewports: [...sh.viewports, { viewId: v.id }] } : sh)) }));
+    },
+    [model, activeSheet, allElements, store],
+  );
   const addToSheet = useCallback(
     (viewId: string, target: string | null) => {
       if (target == null) {
@@ -1857,8 +1892,11 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => {
-    if (viewerRef.current) viewerRef.current.ortho = drawAids.ortho;
-  }, [drawAids.ortho]);
+    if (viewerRef.current) {
+      viewerRef.current.ortho = drawAids.ortho;
+      viewerRef.current.moveStep = drawAids.stepOn ? drawAids.step / 1000 : 0;
+    }
+  }, [drawAids.ortho, drawAids.stepOn, drawAids.step]);
   // 3D: arrastar com o botão direito sobre um ponto ou trecho (em Selecionar) move a seleção.
   const move3dAllowed = useRef(false);
   move3dAllowed.current = tool.kind === "propriedades" && view === "3d";
@@ -2294,8 +2332,12 @@ export function App() {
               return `${docCode(store.cde.coding, m)}_${m.revisao}`;
             })()}
             sheet={activeSheet}
+            projectStamp={store.stamp}
+            onProjectStamp={store.setStamp}
             onChange={(sh) => store.setSheets((l) => l.map((x) => (x.id === sh.id ? sh : x)), sh.id)}
             docViews={docViews}
+            storeys3d={floors.map((f) => ({ storey: f.principal, name: f.name }))}
+            onAdd3d={add3dToSheet}
             rendered={sheetRender.result}
             drawings={sheetRender.drawings}
             fileName={fileName}
@@ -2673,6 +2715,16 @@ export function App() {
                     </button>
                   ))}
                 </div>
+                {((activeViewDef ?? workDisplay).mepStyle ?? "simbolica") === "real" && (
+                  <label className="inline-check small" title="Na visualização real, mostrar também os símbolos de tomadas, interruptores e demais pontos">
+                    <input
+                      type="checkbox"
+                      checked={!!(activeViewDef ?? workDisplay).realSymbols}
+                      onChange={(e) => (activeViewDef ? updateView({ ...activeViewDef, realSymbols: e.target.checked }) : setWorkDisplay((w) => ({ ...w, realSymbols: e.target.checked })))}
+                    />
+                    símbolos
+                  </label>
+                )}
                 <div className="segmented small" role="group" aria-label="Seção da planta">
                   {(["trabalho", "documentacao"] as const).map((sec) => (
                     <button
@@ -2832,6 +2884,7 @@ export function App() {
                 range={planRange}
                 hidden={planHidden}
                 mepStyle={(activeViewDef ?? workDisplay).mepStyle ?? "simbolica"}
+                realSymbols={!!(activeViewDef ?? workDisplay).realSymbols}
                 ghost={planGhost}
                 doors={store.doors}
                 onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}

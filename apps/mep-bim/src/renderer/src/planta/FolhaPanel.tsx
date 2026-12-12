@@ -8,13 +8,17 @@ import type { SheetDef } from "../../../core/viewDrawing";
 import { SECTION_LABEL, type ViewDef } from "../../../core/views";
 import { saveFile, savePdf } from "../platform";
 import { extraFields, STANDARD_FIELDS } from "../../../core/plan/titleBlock";
-import { defaultTitleBlockId, importTitleBlock, removeTitleBlock, setDefaultTitleBlockId, upsertTitleBlock, useTitleBlocks } from "./titleBlocks";
+import { defaultTitleBlockId, importTitleBlock, readImage, removeTitleBlock, setDefaultTitleBlockId, setOfficeLogo, upsertTitleBlock, useOfficeLogo, useTitleBlocks } from "./titleBlocks";
+import { nextRevision, PHASES, PROJECT_FIELDS, SHEET_FIELDS, type ProjectStamp, type SheetStamp, type StampRevision } from "../../../core/plan/titleLayout";
 
 interface Props {
   sheet: SheetDef;
   onChange: (s: SheetDef) => void;
   /** Vistas de documentação disponíveis (plantas de todos os pavimentos, ampliações, cortes e 3D). */
   docViews: ViewDef[];
+  /** Pavimentos para as vistas 3D novas (geral ou do pavimento). */
+  storeys3d: { storey: string; name: string }[];
+  onAdd3d: (storey: string | null) => void;
   rendered: SheetResult;
   /** Desenho de cada vista da folha (DXF). */
   drawings: Map<string, PlanDrawing>;
@@ -26,6 +30,9 @@ interface Props {
   onRefreshImage: (viewId: string) => void;
   /** Nome padronizado (ISO 19650: código_revisão) para os arquivos exportados, se o projeto tiver codificação. */
   docName?: string | null;
+  /** Carimbo padronizado: campos globais do projeto (uma disciplina por modelo). */
+  projectStamp: ProjectStamp;
+  onProjectStamp: (fn: (s: ProjectStamp) => ProjectStamp, key?: string | null) => void;
 }
 
 const slug = (s: string) =>
@@ -36,12 +43,27 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .toLowerCase();
 
-export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRefreshImage }: Props) {
+export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjectStamp, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRefreshImage }: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const set = <K extends keyof SheetDef>(k: K, v: SheetDef[K]) => onChange({ ...sheet, [k]: v });
-  const setInfo = (k: Exclude<keyof SheetInfo, "extras">, v: string) => onChange({ ...sheet, info: { ...sheet.info, [k]: v } });
+  const setInfo = (k: Exclude<keyof SheetInfo, "extras" | "stamp">, v: string) => onChange({ ...sheet, info: { ...sheet.info, [k]: v } });
   const setExtra = (k: string, v: string) => onChange({ ...sheet, info: { ...sheet.info, extras: { ...sheet.info.extras, [k]: v } } });
   const blocks = useTitleBlocks();
+  const officeLogo = useOfficeLogo();
+  const stamp: SheetStamp = sheet.stamp ?? {};
+  const setStamp = (patch: Partial<SheetStamp>) => onChange({ ...sheet, stamp: { ...stamp, ...patch } });
+  const revs = stamp.revisoes ?? [];
+  const setRev = (i: number, patch: Partial<StampRevision>) => setStamp({ revisoes: revs.map((r, k) => (k === i ? { ...r, ...patch } : r)) });
+  const pickImage = (apply: (url: string) => void) => {
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = ".png,.jpg,.jpeg,.svg";
+    inp.onchange = async () => {
+      const f = inp.files?.[0];
+      if (f) apply(await readImage(f));
+    };
+    inp.click();
+  };
   const current = blocks.find((b) => b.id === sheet.titleBlockId) ?? null;
   const extras = extraFields(current);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -120,7 +142,7 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
             <input type="checkbox" checked={moveMode} onChange={(e) => onMoveMode(e.target.checked)} /> Mover vistas
           </label>
         </div>
-        {!sheet.viewports.length && <p className="muted small">Nenhuma vista. Só vistas de Documentação podem ir para as folhas.</p>}
+        {!sheet.viewports.length && <p className="muted small">Nenhuma vista: adicione plantas, ampliações, cortes, isométricos ou vistas 3D abaixo.</p>}
         <ul className="sel-list">
           {sheet.viewports.map((vp) => {
             const v = byId.get(vp.viewId);
@@ -162,15 +184,52 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
             );
           })}
         </ul>
-        <select value="" onChange={(e) => e.target.value && set("viewports", [...sheet.viewports, { viewId: e.target.value }])}>
-          <option value="">+ Adicionar vista de documentação…</option>
-          {free.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name} ({v.kind === "planta" ? "planta" : v.kind === "ampliacao" ? "ampliação" : v.kind === "corte" ? "corte" : v.kind === "isometrico" ? "isométrico" : "3D"})
-            </option>
-          ))}
+        <select
+          value=""
+          onChange={(e) => {
+            const val = e.target.value;
+            if (!val) return;
+            if (val.startsWith("novo3d:")) return onAdd3d(val === "novo3d:" ? null : val.slice(7));
+            set("viewports", [...sheet.viewports, { viewId: val }]);
+          }}
+        >
+          <option value="">+ Adicionar vista…</option>
+          {(
+            [
+              ["planta", "Plantas"],
+              ["ampliacao", "Ampliações"],
+              ["corte", "Cortes"],
+              ["isometrico", "Isométricos"],
+              ["3d", "Vistas 3D"],
+            ] as const
+          ).map(([kind, label]) => {
+            const list = free.filter((v) => v.kind === kind);
+            return (
+              <optgroup key={kind} label={label}>
+                {list.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                    {v.section === "trabalho" ? " (trabalho)" : ""}
+                  </option>
+                ))}
+                {kind === "3d" && (
+                  <>
+                    <option value="novo3d:">Nova vista 3D — Geral</option>
+                    {storeys3d.map((s) => (
+                      <option key={s.storey} value={`novo3d:${s.storey}`}>
+                        Nova vista 3D — {s.name}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </optgroup>
+            );
+          })}
         </select>
-        <p className="muted small">{SECTION_LABEL.documentacao}: só as disciplinas do projeto, com as de referência em meio-tom. A legenda junta os itens das vistas da folha.</p>
+        <p className="muted small">
+          Qualquer vista pode entrar na folha. As de {SECTION_LABEL.documentacao} mostram só as disciplinas do projeto (as de referência em meio-tom); as de
+          Trabalho entram como estão. As vistas 3D entram como imagem (a câmera é a salva na vista). A legenda junta os itens das vistas da folha.
+        </p>
       </section>
 
       <section className="card">
@@ -239,7 +298,7 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
         <input
           ref={fileInput}
           type="file"
-          accept=".svg,.dxf,.png,.jpg,.jpeg"
+          accept=".json,.svg,.dxf,.png,.jpg,.jpeg"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -247,6 +306,120 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
             e.target.value = "";
           }}
         />
+        {current?.kind === "layout" && (
+          <>
+            <h3>Dados do projeto (todas as folhas)</h3>
+            <div className="form-grid">
+              {PROJECT_FIELDS.map((f) => (
+                <label key={f.key}>
+                  {f.label}
+                  <input
+                    value={projectStamp[f.key] ?? ""}
+                    list={f.key === "fase" ? "carimbo-fases" : undefined}
+                    onChange={(e) => onProjectStamp((s) => ({ ...s, [f.key]: e.target.value }), f.key)}
+                  />
+                </label>
+              ))}
+              {(["responsavel", "coordenador", "desenhista"] as const).map((k) => (
+                <label key={k} title="Padrão das folhas (cada folha pode trocar)">
+                  {k === "responsavel" ? "Responsável" : k === "coordenador" ? "Coordenador" : "Desenhista"} (padrão)
+                  <input value={projectStamp[k] ?? ""} onChange={(e) => onProjectStamp((s) => ({ ...s, [k]: e.target.value }), k)} />
+                </label>
+              ))}
+            </div>
+            <datalist id="carimbo-fases">
+              {PHASES.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            <div className="logo-row">
+              {(
+                [
+                  ["Logo do cliente (deste projeto)", projectStamp.logoCliente, (u: string | null) => onProjectStamp((s) => ({ ...s, logoCliente: u ?? undefined }))],
+                  ["Logo da Interativa (todos os projetos, neste computador)", officeLogo, (u: string | null) => setMessage(setOfficeLogo(u))],
+                ] as [string, string | null | undefined, (u: string | null) => void][]
+              ).map(([label, url, apply]) => (
+                <div key={label} className="logo-slot">
+                  <div className="field-label">{label}</div>
+                  {url ? <img src={url} alt={label} /> : <div className="muted small">sem imagem</div>}
+                  <div className="inline-row">
+                    <button className="btn small" onClick={() => pickImage(apply)}>
+                      {url ? "Trocar" : "Inserir imagem"}
+                    </button>
+                    {url && (
+                      <button className="link danger-link" onClick={() => apply(null)}>
+                        remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <h3>Esta folha</h3>
+            <div className="form-grid">
+              {SHEET_FIELDS.map((f) => (
+                <label key={f.key}>
+                  {f.label}
+                  <input
+                    value={stamp[f.key] ?? ""}
+                    placeholder={
+                      f.key === "arquivo"
+                        ? (docName ? docName.replace(/_/g, "-") : "")
+                        : f.key === "responsavel" || f.key === "coordenador" || f.key === "desenhista"
+                          ? (projectStamp[f.key] ?? "")
+                          : ""
+                    }
+                    onChange={(e) => setStamp({ [f.key]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="panel-head">
+              <h3>Revisões</h3>
+              <button
+                className="btn small"
+                onClick={() => setStamp({ revisoes: [...revs, { rev: nextRevision(revs), data: new Date().toLocaleDateString("pt-BR"), descricao: revs.length ? "" : "EMISSÃO INICIAL" }] })}
+              >
+                + Nova revisão
+              </button>
+            </div>
+            {revs.length ? (
+              <table className="small rev-table">
+                <thead>
+                  <tr>
+                    <th>Nº</th>
+                    <th>Data</th>
+                    <th>Descrição da modificação</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...revs.keys()].reverse().map((i) => (
+                    <tr key={i}>
+                      <td>
+                        <input value={revs[i].rev} onChange={(e) => setRev(i, { rev: e.target.value })} />
+                      </td>
+                      <td>
+                        <input value={revs[i].data} onChange={(e) => setRev(i, { data: e.target.value })} />
+                      </td>
+                      <td>
+                        <input value={revs[i].descricao} onChange={(e) => setRev(i, { descricao: e.target.value })} />
+                      </td>
+                      <td>
+                        <button className="link danger-link" title="Excluir revisão" onClick={() => setStamp({ revisoes: revs.filter((_, k) => k !== i) })}>
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="muted small">Nenhuma revisão: crie a R00 (emissão inicial). A revisão do carimbo é sempre a última da lista.</div>
+            )}
+          </>
+        )}
+        {current?.kind !== "layout" && (
         <div className="form-grid">
           {(
             [
@@ -256,7 +429,7 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
               ["data", "Data"],
               ["revisao", "Revisão"],
               ["folha", "Folha"],
-            ] as [Exclude<keyof SheetInfo, "extras">, string][]
+            ] as [Exclude<keyof SheetInfo, "extras" | "stamp">, string][]
           ).map(([k, label]) => (
             <label key={k}>
               {label}
@@ -270,10 +443,16 @@ export function FolhaPanel({ docName, sheet, onChange, docViews, rendered, drawi
             </label>
           ))}
         </div>
+        )}
         <details className="small">
           <summary>Como preparar o carimbo do empreendimento</summary>
           <p className="muted">
-            Importe o carimbo padrão em <b>DXF</b> (no AutoCAD: Salvar como › DXF, desenhado em mm, 1:1), <b>SVG</b> ou imagem <b>PNG/JPG</b>. Ele
+            <b>Carimbo padronizado (.json)</b>: o modelo é montado a partir da imagem ou do DXF do escritório e o app desenha o carimbo. Os dados
+            do projeto (cliente, empreendimento, endereço, código, disciplina, fase e logos) valem para todas as folhas; título, folha, arquivo,
+            pessoas e revisões são de cada folha.
+          </p>
+          <p className="muted">
+            Também é possível importar o carimbo pronto em <b>DXF</b> (no AutoCAD: Salvar como › DXF, desenhado em mm, 1:1), <b>SVG</b> ou imagem <b>PNG/JPG</b>. Ele
             é posicionado no canto inferior direito da folha e fica guardado neste computador para as próximas folhas.
           </p>
           <p className="muted">

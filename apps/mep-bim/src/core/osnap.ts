@@ -289,3 +289,88 @@ export function snapGeometry(prims: Prim[], drafts: DraftEntity[], extraPoints: 
   }
   return g;
 }
+
+// ---- Passo (SNAP do CAD), rastreamento polar e rastreamento de objeto -------------------------
+
+/** Linha guia de rastreamento: parte de `o` na direção unitária `u`. */
+export interface TrackLine {
+  o: P2;
+  u: P2;
+}
+
+export interface TrackResult {
+  p: P2;
+  /** Guias usadas (para desenhar tracejado da origem até o ponto). */
+  lines: TrackLine[];
+  /** Ângulo polar (graus) quando a guia sai do ponto anterior. */
+  angle?: number;
+}
+
+const roundTo = (v: number, step: number) => Math.round(v / step) * step;
+
+/**
+ * Passo de deslocamento a partir do ponto anterior: sem direção, arredonda dx e dy ao passo;
+ * com uma direção (polar/ortogonal), arredonda a distância ao longo dela.
+ */
+export function stepSnap(p: P2, anchor: P2, step: number, along?: P2): P2 {
+  if (!(step > 0)) return p;
+  if (along) {
+    const t = roundTo((p[0] - anchor[0]) * along[0] + (p[1] - anchor[1]) * along[1], step);
+    return [anchor[0] + along[0] * t, anchor[1] + along[1] * t];
+  }
+  return [anchor[0] + roundTo(p[0] - anchor[0], step), anchor[1] + roundTo(p[1] - anchor[1], step)];
+}
+
+/** Direções de rastreamento: múltiplos do incremento polar (graus), sempre com 0/90/180/270. */
+export function trackDirections(incDeg?: number): number[] {
+  const set = new Set<number>([0, 90, 180, 270]);
+  if (incDeg && incDeg > 0 && incDeg < 360) for (let a = 0; a < 360 - 1e-9; a += incDeg) set.add(Math.round(a * 1e6) / 1e6);
+  return [...set].sort((a, b) => a - b);
+}
+
+const projectOn = (p: P2, l: TrackLine) => {
+  const t = (p[0] - l.o[0]) * l.u[0] + (p[1] - l.o[1]) * l.u[1];
+  const q: P2 = [l.o[0] + l.u[0] * t, l.o[1] + l.u[1] * t];
+  return { t, q, d: dist(p, q) };
+};
+
+function lineLine(a: TrackLine, b: TrackLine): P2 | null {
+  const den = a.u[0] * b.u[1] - a.u[1] * b.u[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((b.o[0] - a.o[0]) * b.u[1] - (b.o[1] - a.o[1]) * b.u[0]) / den;
+  return [a.o[0] + a.u[0] * t, a.o[1] + a.u[1] * t];
+}
+
+/**
+ * Rastreamento polar (raios do ponto anterior nos ângulos do incremento) e de objeto (horizontais,
+ * verticais e ângulos polares dos pontos adquiridos). Só raios para frente (t > 0). Duas guias
+ * perto do cursor: vale a interseção; uma: a projeção nela (com o passo, se houver).
+ */
+export function trackSnap(
+  p: P2,
+  opts: { anchor?: P2 | null; polarDeg?: number | null; points?: P2[]; tol: number; step?: number },
+): TrackResult | null {
+  const dirs = trackDirections(opts.polarDeg ?? undefined);
+  const cands: { l: TrackLine; d: number; t: number; q: P2; angle?: number }[] = [];
+  const add = (o: P2, angles: number[], polar: boolean) => {
+    for (const a of angles) {
+      const r = (a * Math.PI) / 180;
+      const l: TrackLine = { o, u: [Math.cos(r), Math.sin(r)] };
+      const pr = projectOn(p, l);
+      if (pr.t > 1e-9 && pr.d <= opts.tol) cands.push({ l, ...pr, angle: polar ? a : undefined });
+    }
+  };
+  if (opts.anchor && opts.polarDeg) add(opts.anchor, dirs, true);
+  for (const o of opts.points ?? []) if (!opts.anchor || dist(o, opts.anchor) > 1e-9) add(o, opts.polarDeg ? dirs : [0, 90, 180, 270], false);
+  if (!cands.length) return null;
+  cands.sort((a, b) => a.d - b.d);
+  // Interseção de duas guias perto do cursor (a melhor de cada par não paralelo).
+  for (let i = 0; i < cands.length; i++)
+    for (let j = i + 1; j < cands.length; j++) {
+      const x = lineLine(cands[i].l, cands[j].l);
+      if (x && dist(x, p) <= opts.tol * 1.5) return { p: x, lines: [cands[i].l, cands[j].l], angle: cands[i].angle ?? cands[j].angle };
+    }
+  const c = cands[0];
+  const q = opts.step && opts.step > 0 ? stepSnap(c.q, c.l.o, opts.step, c.l.u) : c.q;
+  return { p: q, lines: [c.l], angle: c.angle };
+}

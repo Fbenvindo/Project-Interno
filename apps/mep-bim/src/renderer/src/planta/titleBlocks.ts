@@ -1,6 +1,7 @@
 // Biblioteca de carimbos do usuário, guardada neste computador (localStorage).
 import { useSyncExternalStore } from "react";
 import { parseDxfTemplate, parseSvgTemplate, type TitleBlock } from "../../../core/plan/titleBlock";
+import { parseTitleLayout } from "../../../core/plan/titleLayout";
 
 const KEY = "smarteasybim.carimbos";
 const DEFAULT_KEY = "smarteasybim.carimbo.padrao";
@@ -90,6 +91,10 @@ export async function importTitleBlock(file: File): Promise<TitleBlock> {
   const name = file.name.replace(/\.[^.]+$/, "");
   const id = `tb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const ext = file.name.toLowerCase().split(".").pop();
+  if (ext === "json") {
+    const { name: n, layout } = parseTitleLayout(await readAs(file, "text"));
+    return { id, name: n || name, kind: "layout", layout, content: "", viewBox: [0, 0, layout.width, layout.height], width: layout.width, height: layout.height };
+  }
   if (ext === "svg") return { id, name, kind: "svg", ...parseSvgTemplate(await readAs(file, "text")) };
   if (ext === "dxf") return { id, name, kind: "svg", ...parseDxfTemplate(await readAs(file, "text")) };
   if (ext === "dwg") throw new Error("DWG não é suportado: no AutoCAD, salve o carimbo como DXF (Salvar como › DXF).");
@@ -99,5 +104,40 @@ export async function importTitleBlock(file: File): Promise<TitleBlock> {
     const width = 175;
     return { id, name, kind: "image", content: url, viewBox: [0, 0, w, h], width, height: Math.round(((width * h) / w) * 10) / 10 };
   }
-  throw new Error("Formato não suportado. Use SVG, DXF, PNG ou JPG.");
+  throw new Error("Formato não suportado. Use o modelo de carimbo (.json), SVG, DXF, PNG ou JPG.");
 }
+
+// ---- Logo do escritório (Interativa): o mesmo em todos os projetos, guardado neste computador ----
+const OFFICE_LOGO_KEY = "smarteasybim.carimbo.logoEscritorio";
+let officeLogo: string | null | undefined;
+const logoListeners = new Set<() => void>();
+const readOfficeLogo = (): string | null => {
+  if (officeLogo !== undefined) return officeLogo;
+  try {
+    officeLogo = localStorage.getItem(OFFICE_LOGO_KEY);
+  } catch {
+    officeLogo = null;
+  }
+  return officeLogo;
+};
+export function useOfficeLogo(): string | null {
+  return useSyncExternalStore(
+    (cb) => (logoListeners.add(cb), () => logoListeners.delete(cb)),
+    readOfficeLogo,
+    readOfficeLogo,
+  );
+}
+/** Grava (ou apaga, com null) o logo do escritório; devolve uma mensagem se não couber no armazenamento. */
+export function setOfficeLogo(url: string | null): string | null {
+  officeLogo = url;
+  logoListeners.forEach((l) => l());
+  try {
+    if (url) localStorage.setItem(OFFICE_LOGO_KEY, url);
+    else localStorage.removeItem(OFFICE_LOGO_KEY);
+    return null;
+  } catch {
+    return "O logo é grande demais para ficar salvo neste computador: use uma imagem menor (PNG até ~1 MB).";
+  }
+}
+/** Lê uma imagem (PNG/JPG/SVG) como data URL. */
+export const readImage = (file: File) => readAs(file, "dataUrl");

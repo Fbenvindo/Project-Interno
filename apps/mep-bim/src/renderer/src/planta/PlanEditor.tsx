@@ -2,7 +2,7 @@
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
 import { sameFloor } from "../../../core/floors";
-import { findSnap, orthoSnap, snapGeometry, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
+import { findSnap, orthoSnap, snapGeometry, stepSnap, trackSnap, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
 import { activeSnaps, useDrawAids } from "../desenho/drawAids";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import { pullBoxes } from "../../../core/conduits";
@@ -48,6 +48,7 @@ interface Props {
   hidden?: Set<number>;
   /** Instalações em símbolos ou nas dimensões reais. */
   mepStyle?: "simbolica" | "real";
+  realSymbols?: boolean;
   /** Elementos transparentes nesta vista. */
   ghost?: Set<number>;
   /** Ajustes das portas do projeto. */
@@ -179,7 +180,7 @@ function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () =
   }, deps);
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, ghost, doors, onMoveBy }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -256,19 +257,20 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         draftView,
         range,
         mepStyle,
+        realSymbols,
         roomLabels: showRooms,
         grids: showGrids && !isIso ? model.grids : undefined,
         clearance: showClearance,
       });
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
-    if (showCuts && (!viewDef || viewDef.kind === "planta"))
+    if (showCuts && (!viewDef || viewDef.kind === "planta" || viewDef.kind === "ampliacao"))
       prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);
@@ -490,7 +492,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return m;
   }, [baseShown, mepShown]);
 
-  type Resolved = { p: P2; snapped: boolean; kind?: SnapMode; ref?: P2 };
+  /** `guides`: guias de rastreamento (na tela: origem → ponto); `tip`: distância e ângulo. */
+  type Resolved = { p: P2; snapped: boolean; kind?: SnapMode; ref?: P2; guides?: [P2, P2][]; tip?: string };
   const [toolCursor, setToolCursor] = useState<Resolved | null>(null);
   /** Distância digitada (m) a partir do ponto anterior do comando; a direção vem do cursor. */
   const [lenInput, setLenInput] = useState<string | null>(null);
@@ -524,7 +527,34 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     [base, mep, storeyDrafts, store.points, storey, toPlan, isSection],
   );
   const snapShown = useMemo(() => transformSnapGeometry(snapGeom, T), [snapGeom, T]);
-  /** Ponto com encaixe e ortogonal; `anchor` é o ponto anterior do comando (base do ortogonal). */
+  // Rastreamento de objeto: pontos adquiridos parando o cursor sobre um encaixe (coordenadas do projeto).
+  const [tracked, setTracked] = useState<P2[]>([]);
+  const trackedRef = useRef(tracked);
+  trackedRef.current = tracked;
+  const hoverSnap = useRef<{ p: P2; timer: number } | null>(null);
+  const watchAcquire = (r: Resolved) => {
+    const h = hoverSnap.current;
+    const same = h && r.snapped && r.kind !== "proximo" && Math.hypot(h.p[0] - r.p[0], h.p[1] - r.p[1]) < 1e-9;
+    if (same) return;
+    if (h) window.clearTimeout(h.timer);
+    hoverSnap.current = null;
+    if (!aidsRef.current.track || !r.snapped || r.kind === "proximo") return;
+    const p = r.p;
+    hoverSnap.current = {
+      p,
+      timer: window.setTimeout(() => {
+        // Parar ~0,5 s sobre o ponto adquire (ou solta, se já estava adquirido); no máximo 7.
+        setTracked((ts) => {
+          const i = ts.findIndex((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-9);
+          return i >= 0 ? ts.filter((_, k) => k !== i) : [...ts, p].slice(-7);
+        });
+      }, 500),
+    };
+  };
+  useEffect(() => {
+    if (!planTool) setTracked([]);
+  }, [planTool]);
+  /** Ponto com encaixe, ortogonal, rastreamento e passo; `anchor` é o ponto anterior do comando. */
   const resolveWith = (clientX: number, clientY: number, anchorModel: P2 | null | undefined, shift: boolean): Resolved => {
     // Encaixe e ortogonal nos eixos da tela (a planta pode estar girada); o resultado volta ao projeto.
     const p = toDisplay(clientX, clientY);
@@ -532,18 +562,46 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const a = aidsRef.current;
     const modes = activeSnaps(a);
     const tol = SNAP_PX * 0.6 * metersPerPx();
+    const step = a.stepOn ? a.step / 1000 : 0;
+    const tipOf = (q: P2) => {
+      if (!anchor) return undefined;
+      const d = Math.hypot(q[0] - anchor[0], q[1] - anchor[1]);
+      if (d < 1e-9) return undefined;
+      const ang = ((Math.atan2(q[1] - anchor[1], q[0] - anchor[0]) * 180) / Math.PI + 360) % 360;
+      return `${(d * 1000).toFixed(d * 1000 < 100 ? 1 : 0).replace(".", ",")} mm < ${(Math.round(ang * 10) / 10).toString().replace(".", ",")}°`;
+    };
     // Shift inverte o ortogonal enquanto está pressionado.
     if (anchor && a.ortho !== shift) {
       const r = orthoSnap(p, anchor, snapShown, modes, tol);
-      return { p: T.from(r.p), snapped: !!r.snap, kind: r.snap?.kind, ref: r.snap && (r.snap.p[0] !== r.p[0] || r.snap.p[1] !== r.p[1]) ? T.from(r.snap.p) : undefined };
+      if (!r.snap && step) {
+        const v: P2 = [r.p[0] - anchor[0], r.p[1] - anchor[1]];
+        const n = Math.hypot(v[0], v[1]);
+        const q = n > 1e-12 ? stepSnap(r.p, anchor, step, [v[0] / n, v[1] / n]) : r.p;
+        return { p: T.from(q), snapped: false, tip: tipOf(q) };
+      }
+      return { p: T.from(r.p), snapped: !!r.snap, kind: r.snap?.kind, ref: r.snap && (r.snap.p[0] !== r.p[0] || r.snap.p[1] !== r.p[1]) ? T.from(r.snap.p) : undefined, tip: tipOf(r.p) };
     }
+    // O encaixe a objetos tem prioridade (menos o "ao longo", que fica atrás das guias).
     const sn = findSnap(p, snapShown, modes, tol, anchor ?? undefined);
-    return sn ? { p: T.from(sn.p), snapped: true, kind: sn.kind } : { p: T.from(p), snapped: false };
+    if (sn && sn.kind !== "proximo") return { p: T.from(sn.p), snapped: true, kind: sn.kind, tip: tipOf(sn.p) };
+    const pts = a.track ? trackedRef.current.map((q) => T.to(q)) : [];
+    if ((a.polar && anchor) || pts.length) {
+      const tr = trackSnap(p, { anchor, polarDeg: a.polar ? a.polarAngle : null, points: pts, tol, step });
+      if (tr) return { p: T.from(tr.p), snapped: false, guides: tr.lines.map((l) => [l.o, tr.p] as [P2, P2]), tip: tipOf(tr.p) };
+    }
+    if (sn) return { p: T.from(sn.p), snapped: true, kind: sn.kind, tip: tipOf(sn.p) };
+    if (anchor && step) {
+      const q = stepSnap(p, anchor, step);
+      return { p: T.from(q), snapped: false, tip: tipOf(q) };
+    }
+    return { p: T.from(p), snapped: false, tip: a.stepOn || a.polar ? tipOf(p) : undefined };
   };
   const resolvePoint = (clientX: number, clientY: number, shift: boolean): Resolved => {
     const t = toolRef.current;
     if (!t?.snap) return { p: toModel(clientX, clientY), snapped: false };
-    return resolveWith(clientX, clientY, t.anchor, shift);
+    const r = resolveWith(clientX, clientY, t.anchor, shift);
+    watchAcquire(r);
+    return r;
   };
 
   /** Ponto do cursor com encaixe (para o arraste de mover, fora dos comandos). */
@@ -648,8 +706,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   // Botão direito sobre um elemento (em Selecionar): arrasta a seleção para movê-la.
   const [moveDrag, setMoveDrag] = useState<{ a: P2; b: P2 } | null>(null);
   const moveDragRef = useRef<{ a: P2 } | null>(null);
-  // O ortogonal (botão ORTO, Shift inverte) já vem do encaixe; aqui só arredonda a 10 mm.
-  const moveDelta = (a: P2, b: P2): P2 => [Math.round((b[0] - a[0]) * 100) / 100, Math.round((b[1] - a[1]) * 100) / 100];
+  // O ortogonal, o passo (PASSO/F9) e o polar já vêm do encaixe; aqui só arredonda a 0,1 mm.
+  const moveDelta = (a: P2, b: P2): P2 => [Math.round((b[0] - a[0]) * 1e4) / 1e4, Math.round((b[1] - a[1]) * 1e4) / 1e4];
   // ---- Alças de cotas e linhas selecionadas (arrastar a ponta ou a linha de cota) ------------------
   type GripKey = "a" | "b" | "at";
   const gripDraft = useMemo(() => {
@@ -801,7 +859,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       moveDragRef.current = null;
       setMoveDrag(null);
       const dd = moveDelta(a, resolvePointSelect(e.clientX, e.clientY, a, e.shiftKey));
-      if (Math.hypot(dd[0], dd[1]) >= 0.005) onMoveBy?.(dd);
+      if (Math.hypot(dd[0], dd[1]) >= 1e-4) onMoveBy?.(dd);
       return;
     }
     const d = drag.current;
@@ -925,6 +983,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     ? (() => {
         const px = metersPerPx();
         let out = primsToSvg(transformPrims(planTool.preview(typedPoint(lenInput) ?? toolCursor?.p ?? null), T));
+        for (const [o, q] of toolCursor?.guides ?? [])
+          out += `<line x1="${f3(o[0])}" y1="${f3(-o[1])}" x2="${f3(q[0])}" y2="${f3(-q[1])}" stroke="#16a34a" stroke-width="1" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
+        if (aids.track)
+          for (const t of tracked) {
+            const [x, y] = T.to(t);
+            const k = 5 * px;
+            out += `<path d="M${f3(x - k)} ${f3(-y)}H${f3(x + k)}M${f3(x)} ${f3(-y - k)}V${f3(-y + k)}" stroke="#16a34a" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+          }
         if (toolCursor?.snapped && toolCursor.kind) out += snapMarkerSvg(toolCursor.kind, T.to(toolCursor.p), toolCursor.ref && T.to(toolCursor.ref), px);
         if (toolCursor && planTool.snap) {
           const [x, y] = T.to(toolCursor.p);
@@ -1067,6 +1133,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
             />
           );
         })()}
+      {lenInput == null && planTool?.snap && toolCursor?.tip && (aids.stepOn || aids.polar || toolCursor.guides) && (
+        <div className="track-tip" style={{ left: toScreen(toolCursor.p).left + 16, top: toScreen(toolCursor.p).top + 16 }}>
+          {toolCursor.tip}
+        </div>
+      )}
       {lenInput != null && planTool?.anchor && toolCursor && (
         <label className="len-input" style={{ left: toScreen(toolCursor.p).left + 14, top: toScreen(toolCursor.p).top + 14 }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
           distância

@@ -53,14 +53,18 @@ describe("vistas: trabalho e documentação", () => {
     expect(poly.pts.every(([x, y]) => x >= 0 && x <= 2 && y >= 0 && y <= 2)).toBe(true);
   });
 
-  it("marca ampliações e cortes de documentação na planta e numera os cortes", () => {
+  it("marca ampliações na planta delas e cortes em todas as plantas, e numera os cortes", () => {
     const views: ViewDef[] = [
       { id: "a", name: "Ampliação 1 — Térreo", kind: "ampliacao", section: "documentacao", storey: "Térreo", scale: 25, region: { min: [0, 0], max: [2, 2] } },
       { id: "c", name: "Corte A", kind: "corte", section: "documentacao", storey: "Térreo", scale: 50, cut: { a: [0, 0], b: [5, 0], side: 1, depth: 4 } },
       { id: "w", name: "Corte B", kind: "corte", section: "trabalho", storey: "Térreo", scale: 50, cut: { a: [0, 0], b: [5, 0], side: 1, depth: 4 } },
     ];
     const marks = viewMarkers(views, "Térreo", 50);
-    expect(marks.filter((p) => p.t === "text").map((p) => (p as { text: string }).text)).toEqual(["Ampliação 1 — Térreo", "A", "A"]);
+    const texts = (l: Prim[]) => l.filter((p) => p.t === "text").map((p) => (p as { text: string }).text);
+    // Cortes em qualquer planta: também os de trabalho na de documentação.
+    expect(texts(marks)).toEqual(["Ampliação 1 — Térreo", "A", "A", "B", "B"]);
+    // E em outro pavimento (o corte atravessa o edifício); a ampliação fica só no dela.
+    expect(texts(viewMarkers(views, "1º Pavimento", 50, { all: true }))).toEqual(["A", "A", "B", "B"]);
     expect(nextViewName(views, "corte")).toBe("Corte C");
   });
 

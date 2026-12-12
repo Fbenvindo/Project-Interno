@@ -26,6 +26,7 @@ import { saveFile } from "../platform";
 import { WebSyncBar } from "../gestao/WebSyncBar";
 import { web } from "../gestao/webData";
 import { conduitSizeLabel, panelsForWeb, webResultFor } from "./webCircuits";
+import { AutoCircuitos } from "./AutoCircuitos";
 
 interface Props {
   model: LoadedModel;
@@ -223,6 +224,8 @@ export function CircuitosPanel({ model, fileName, store, selection, onSelect }: 
           </button>
         </div>
       </section>
+
+      <AutoCircuitos model={model} store={store} panel={panel} onSelect={onSelect} onMessage={setMessage} />
 
       {circuits.length > 0 && (
         <>

@@ -3,6 +3,7 @@
 import type { LegendItem, PlanDrawing, Prim, SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 import { fillTemplate, type TitleBlock } from "./titleBlock";
+import { renderTitleLayout } from "./titleLayout";
 
 export type SheetFormat = "A0" | "A1" | "A2" | "A3" | "A4";
 
@@ -30,6 +31,8 @@ export interface SheetInfo {
   codigo?: string;
   estado?: string;
   finalidade?: string;
+  /** Carimbo padronizado: valores, revisões e logos. */
+  stamp?: import("./titleLayout").StampData;
 }
 
 export interface SheetResult {
@@ -301,6 +304,8 @@ function customTitleBlock(tbDef: TitleBlock, box: { x: number; y: number; w: num
   };
   const [vx, vy, vw, vh] = tbDef.viewBox;
   const pos = `x="${f2(box.x)}" y="${f2(box.y)}" width="${f2(box.w)}" height="${f2(box.h)}"`;
+  if (tbDef.kind === "layout" && tbDef.layout)
+    return `<svg ${pos} viewBox="0 0 ${tbDef.layout.width} ${tbDef.layout.height}" preserveAspectRatio="xMidYMid meet">${renderTitleLayout(tbDef.layout, { revisions: [], logos: {}, ...info.stamp, values: { ...info.stamp?.values, escala: info.stamp?.values.escala || info.scale } })}</svg>`;
   if (tbDef.kind === "image") return `<image ${pos} href="${esc(tbDef.content)}" preserveAspectRatio="xMidYMid meet"/>`;
   return `<svg ${pos} viewBox="${vx} ${vy} ${vw} ${vh}" preserveAspectRatio="xMidYMid meet" overflow="hidden">${fillTemplate(tbDef.content, values)}</svg>`;
 }

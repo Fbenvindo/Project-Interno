@@ -69,3 +69,24 @@ describe("quadro terminal", () => {
     expect(syncQdCounts(same, cs)).toBe(same);
   });
 });
+
+describe("quadro de embutir: caixa na alvenaria", () => {
+  it("caixa atrás do espelho no 3D, na ligação do eletroduto e no tamanho", async () => {
+    const { qdMesh } = await import("../src/core/qdTerminal3d");
+    const { embeddedBox } = await import("../src/core/points");
+    const { pointAnchor } = await import("../src/core/conduits");
+    const { qdLayout, qdSaliencia, QD_ID, QD_PADRAO } = await import("../src/core/qdTerminal");
+    const t = qdLayout(QD_PADRAO).tamanho;
+    expect(t.caixa).toBeGreaterThan(60);
+    const m = qdMesh(QD_PADRAO);
+    let zmin = Infinity;
+    for (let i = 2; i < m.positions.length; i += 3) zmin = Math.min(zmin, m.positions[i]);
+    expect(zmin).toBeCloseTo(-qdSaliencia(t) / 2 - t.caixa!, 3);
+    const p = { position: [0, 1.5, 0] as [number, number, number], rotation: 0, componentId: QD_ID, params: QD_PADRAO as Record<string, string | number> };
+    const b = embeddedBox(p)!;
+    expect(b.size[2]).toBeCloseTo(t.caixa! / 1000, 6);
+    expect(b.center[2]).toBeCloseTo(-(qdSaliencia(t) / 2 + t.caixa! / 2) / 1000, 6);
+    expect(pointAnchor(p)).toEqual(b.center);
+    expect(embeddedBox({ ...p, params: { ...QD_PADRAO, Instalação: "Sobrepor" } })).toBeNull();
+  });
+});
