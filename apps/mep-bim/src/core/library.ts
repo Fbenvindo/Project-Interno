@@ -5,6 +5,7 @@
 // cliente, o memorial e as normas aplicáveis.
 import { FORMAS, PARAM as QP, QGBT_ID, qgbtSize, SISTEMAS } from "./qgbt";
 import { hvacDefs } from "./hvac";
+import { hidrDefs } from "./hidr/catalogo";
 import { CONTAGEM, QD_ID, QD_LINHAS, QP as QDP, qdSize } from "./qdTerminal";
 import type { Discipline } from "./types";
 
@@ -248,6 +249,8 @@ export const COMPONENTS: ComponentDef[] = [
   def({ id: "saida-esgoto-parede", group: "Hidráulica", label: "Saída de esgoto na parede", discipline: "hidraulica", ifcType: "IFCWASTETERMINAL", predefinedType: "NOTDEFINED", mounting: "parede", defaultHeight: 500, size: [60, 60, 60], shape: "cilindro", system: "Esgoto", systemType: "SEWAGE", tagPrefix: "ES", params: [{ name: "Diâmetro", unit: "mm", default: 40 }] }),
   def({ id: "ponto-gas", group: "Hidráulica", label: "Ponto de gás", discipline: "gas", ifcType: "IFCVALVE", predefinedType: "GASCOCK", mounting: "parede", defaultHeight: 300, size: [60, 60, 60], shape: "cilindro", system: "Gás", systemType: "GAS", tagPrefix: "PG", params: [{ name: "Diâmetro", unit: "mm", default: 15 }] }),
   def({ id: "ralo-sifonado", group: "Hidráulica", label: "Ralo sifonado", discipline: "hidraulica", ifcType: "IFCWASTETERMINAL", predefinedType: "FLOORTRAP", mounting: "piso", defaultHeight: 0, size: [100, 100, 30], shape: "cilindro", system: "Esgoto", systemType: "SEWAGE", tagPrefix: "RS" }),
+  // Registros, válvulas, redutoras, conjuntos Bermad, ralos Tigre e peças com pontos: desenho do catálogo (hidr/).
+  ...hidrDefs(),
 
   // ---- Climatização -----------------------------------------------------------
   def({ id: "difusor-6060", group: "Climatização", label: "Difusor de teto 600×600", discipline: "hvac", ifcType: "IFCAIRTERMINAL", predefinedType: "DIFFUSER", mounting: "teto", defaultHeight: 0, size: [600, 600, 50], shape: "caixa", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", tagPrefix: "DI", params: [P.vazao(500)] }),

@@ -1,5 +1,6 @@
 import type { ProjectStamp } from "../../../core/plan/titleLayout";
 import type { SpaceZone } from "../../../core/autoCircuits";
+import { PECAS_ARQ_VAZIO, type PecasArquitetura } from "../../../core/hidr/substituicao";
 import { useCallback, useMemo, useState } from "react";
 import { dimProjector, syncDims } from "../../../core/draft";
 import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
@@ -61,6 +62,8 @@ interface ProjectState {
   stamp?: ProjectStamp;
   /** Zona do ambiente escolhida pelo usuário (seca, molhada, externa), por GlobalId do IfcSpace. */
   spaceZones?: Record<string, SpaceZone>;
+  /** Peças hidráulicas da arquitetura substituídas (correspondência e vínculos). */
+  archFixtures?: PecasArquitetura;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -219,6 +222,10 @@ export function usePointsStore() {
   const setChoices = useCallback((fn: (c: ProjectChoices) => ProjectChoices) => commit((cur) => ({ ...cur, choices: fn(cur.choices) })), [commit]);
 
   /** Substitui todo o projeto e zera o histórico (abrir arquivo ou novo modelo). */
+  const setArchFixtures = useCallback(
+    (fn: (s: PecasArquitetura) => PecasArquitetura) => commit((cur) => ({ ...cur, archFixtures: fn(cur.archFixtures ?? PECAS_ARQ_VAZIO) })),
+    [commit],
+  );
   const reset = useCallback((data: Partial<ProjectState> = {}) => {
     const defined = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined && v !== null)) as Partial<ProjectState>;
     const state: ProjectState = { ...EMPTY, ...defined, georef: data.georef ?? null };
@@ -270,6 +277,7 @@ export function usePointsStore() {
       floorMap: h.present.floorMap ?? NO_MAP,
       stamp: h.present.stamp ?? NO_STAMP,
       spaceZones: h.present.spaceZones ?? NO_ZONES,
+      archFixtures: h.present.archFixtures ?? PECAS_ARQ_VAZIO,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,
@@ -305,12 +313,13 @@ export function usePointsStore() {
       setFloorMap,
       setStamp,
       setSpaceZones,
+      setArchFixtures,
       reset,
       markSaved,
       undo,
       redo,
     }),
-    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, setSpaceZones, reset, markSaved, undo, redo],
+    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
   );
 }
 
