@@ -478,7 +478,12 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       buttons: [
         loc("hiwall", "Hi-wall", "evaporadora", "evaporadora-hiwall"),
         loc("cassete", "Cassete", "equipamento", "evaporadora-cassete"),
+        loc("dutada", "Dutada", "evaporadora", "evaporadora-dutada"),
+        loc("piso-teto", "Piso-teto", "evaporadora", "evaporadora-piso-teto"),
         loc("condensadora", "Condensadora", "condensadora", "condensadora"),
+        loc("vrf", "VRF", "condensadora", "condensadora-vrf"),
+        loc("chiller", "Chiller", "condensadora", "chiller-ar"),
+        loc("torre", "Torre", "exaustor", "torre-resfriamento"),
         loc("exaustor", "Exaustor", "exaustor", "exaustor"),
       ],
     },

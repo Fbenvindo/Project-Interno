@@ -32,7 +32,7 @@ import {
   type PlacedPoint,
 } from "../../../core/points";
 import type { CoordinateSystem } from "../../../core/math";
-import type { StoreyLevel } from "../../../core/points";
+import { sizedDef, type StoreyLevel } from "../../../core/points";
 import type { ElementInfo } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { PreviewItem, Viewer } from "../viewer/Viewer";
@@ -835,7 +835,7 @@ function PointEditor({
               value={single.height}
               onChange={(e) => {
                 const h = Number(e.target.value);
-                store.update(ids, (p) => ({ height: h, position: [p.position[0], elevationFor(d, p.refLevel, h), p.position[2]] }), "height");
+                store.update(ids, (p) => ({ height: h, position: [p.position[0], elevationFor(sizedDef(p, d), p.refLevel, h), p.position[2]] }), "height");
               }}
             />
           </label>

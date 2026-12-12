@@ -1,6 +1,7 @@
 // Exporta os pontos locados como um modelo IFC4 próprio da disciplina, para
 // federar com o modelo original (Revit, Navisworks, Solibri, BIMcollab…).
 // As coordenadas são as do IFC de origem, então os modelos se sobrepõem.
+import { cachedHvacMesh } from "./hvac3d";
 import { COMPONENT_BY_ID } from "./library";
 import type { CoordinateSystem } from "./math";
 import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
@@ -175,14 +176,16 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
         ? w.add(`IFCCIRCLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(sw / 2)})`)
         : w.add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(sw)},${num(sd)})`);
     let rep: number;
-    if (def.mesh && def.mesh.indices.length) {
-      // Família importada: malha triangulada. Eixos locais do IFC a partir do app (X, Y acima, Z para fora):
+    // Família importada ou equipamento de climatização (modelo do catálogo): malha triangulada.
+    const own = def.mesh ?? cachedHvacMesh(def.id, p.params);
+    if (own && own.indices.length) {
+      // Malha triangulada. Eixos locais do IFC a partir do app (X, Y acima, Z para fora):
       // X = X, Y = −Z, Z = Y + metade da altura (origem na base).
-      const pos = def.mesh.positions;
+      const pos = own.positions;
       const coords: string[] = [];
       for (let i = 0; i < pos.length; i += 3) coords.push(`(${num(pos[i])},${num(-pos[i + 2])},${num(pos[i + 1] + sh / 2)})`);
       const tris: string[] = [];
-      const idx = def.mesh.indices;
+      const idx = own.indices;
       for (let i = 0; i < idx.length; i += 3) tris.push(`(${idx[i] + 1},${idx[i + 1] + 1},${idx[i + 2] + 1})`);
       const pl = w.add(`IFCCARTESIANPOINTLIST3D((${coords.join(",")}))`);
       const fs = w.add(`IFCTRIANGULATEDFACESET(${ref(pl)},$,$,(${tris.join(",")}),$)`);

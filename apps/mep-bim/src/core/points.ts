@@ -8,6 +8,7 @@ import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placeme
 import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
+import { hvacSize } from "./hvac";
 import { QD_ID, qdLayout, qdSaliencia, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -41,7 +42,28 @@ export interface PlacedPoint {
 export function pointSize(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPoint["params"] }, def: ComponentDef): [number, number, number] {
   if (def.id === QGBT_ID && p.params) return qgbtSize(p.params);
   if (def.id === QD_ID && p.params) return qdSize(p.params);
+  const hv = hvacSize(def.id, p.params);
+  if (hv) return hv;
   return p.assembly ? assemblySize(p.assembly) : def.size;
+}
+
+/** Definição com o tamanho real do ponto (para cálculos de cota que leem `def.size`). */
+export function sizedDef(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPoint["params"] }, def: ComponentDef): ComponentDef {
+  const size = pointSize(p, def);
+  return size === def.size ? def : { ...def, size };
+}
+
+/**
+ * Nova posição quando o tamanho do ponto muda (ex.: outro modelo de equipamento): o item continua
+ * apoiado na mesma face (parede, teto ou piso).
+ */
+export function resizedPosition(p: Pick<PlacedPoint, "position" | "rotation">, def: ComponentDef, before: [number, number, number], after: [number, number, number]): Vec3 {
+  if (def.mounting === "parede") {
+    const s = (after[1] - before[1]) / 2000;
+    return [p.position[0] + Math.sin(p.rotation) * s, p.position[1], p.position[2] + Math.cos(p.rotation) * s];
+  }
+  const dy = (after[2] - before[2]) / 2000;
+  return [p.position[0], p.position[1] + (def.mounting === "teto" ? -dy : dy), p.position[2]];
 }
 
 /**

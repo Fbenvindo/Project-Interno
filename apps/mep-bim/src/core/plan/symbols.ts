@@ -104,7 +104,18 @@ const SYMBOLS: Record<string, Omit<SymbolDef, "description">> = {
   "grelha-retorno": { footprint: true, prims: [{ t: "line", a: [-1.5, -0.6], b: [1.5, -0.6] }, { t: "line", a: [-1.5, 0], b: [1.5, 0] }, { t: "line", a: [-1.5, 0.6], b: [1.5, 0.6] }], labelOffset: 3 },
   "evaporadora-hiwall": { footprint: true, prims: [text("EV", [0, 0], 1.4)], labelOffset: 4 },
   "evaporadora-cassete": { footprint: true, prims: [...x(2), text("EV", [0, 0], 1.2)], labelOffset: 4 },
+  "evaporadora-cassete-2vias": { footprint: true, prims: [{ t: "line", a: [-2, -1.2], b: [2, -1.2] }, { t: "line", a: [-2, 1.2], b: [2, 1.2] }, text("EV", [0, 0], 1.2)], labelOffset: 4 },
+  "evaporadora-cassete-1via": { footprint: true, prims: [{ t: "line", a: [-2, 1.2], b: [2, 1.2] }, text("EV", [0, 0], 1.2)], labelOffset: 4 },
+  "evaporadora-dutada": { footprint: true, prims: [text("EV", [0, 0], 1.4)], labelOffset: 4 },
+  "evaporadora-teto-4vias": { footprint: true, prims: [...x(2), text("EV", [0, 0], 1.2)], labelOffset: 4 },
+  "evaporadora-piso-teto": { footprint: true, prims: [text("EV", [0, 0], 1.4)], labelOffset: 4 },
+  "evaporadora-piso": { footprint: true, prims: [text("EV", [0, 0], 1.4)], labelOffset: 4 },
+  "evaporadora-piso-duto": { footprint: true, prims: [text("EV", [0, 0], 1.4)], labelOffset: 4 },
   condensadora: { footprint: true, prims: [circle(1.6), text("CD", [0, 0], 1.0)], labelOffset: 4 },
+  "condensadora-vrf": { footprint: true, prims: [circle(1.6), text("CD", [0, 0], 1.0)], labelOffset: 4 },
+  "chiller-ar": { footprint: true, prims: [text("CH", [0, 0], 1.6)], labelOffset: 4 },
+  "chiller-agua": { footprint: true, prims: [text("CH", [0, 0], 1.6)], labelOffset: 4 },
+  "torre-resfriamento": { footprint: true, prims: [circle(2), text("TR", [0, 0], 1.2)], labelOffset: 4 },
   exaustor: { footprint: true, prims: [circle(1.4), ...x(1)], labelOffset: 4 },
 };
 

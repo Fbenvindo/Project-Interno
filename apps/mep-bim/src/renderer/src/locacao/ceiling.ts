@@ -1,7 +1,7 @@
 // Busca no modelo do forro (IfcCovering) e da laje acima de um ponto, para itens de teto.
 import { ceilingPlane, elevationFor, type CeilingMount } from "../../../core/placement";
 import type { ComponentDef } from "../../../core/library";
-import { storeyAt, storeyForMounting, type PlacedPoint, type StoreyLevel } from "../../../core/points";
+import { sizedDef, storeyAt, storeyForMounting, type PlacedPoint, type StoreyLevel } from "../../../core/points";
 import type { ElementInfo, Vec3 } from "../../../core/types";
 import type { Viewer } from "../viewer/Viewer";
 
@@ -37,12 +37,13 @@ export function makeCeilingResolver(viewer: Viewer, elementById: Map<number, Ele
 /** Reposiciona um ponto de teto para uma nova referência (forro, entreforro ou laje). */
 export function reseatCeiling(
   p: PlacedPoint,
-  def: ComponentDef,
+  def0: ComponentDef,
   mount: CeilingMount,
   resolve: CeilingResolver,
   levels: StoreyLevel[],
   height = p.height,
 ): Partial<PlacedPoint> {
+  const def = sizedDef(p, def0);
   const floorY = levels.find((s) => s.name === p.storey)?.level ?? floorLevelAt(p.refLevel, levels);
   const refLevel = resolve(def, mount, p.position[0], p.position[2], floorY);
   const h = mount.ref === "entreforro" ? 0 : height;

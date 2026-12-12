@@ -15,7 +15,7 @@ import { reseatCeiling, type CeilingResolver } from "../locacao/ceiling";
 import { applyPowerBox, assemblyKey, assemblySize, defaultAssembly, pointCurrent, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "../locacao/AssemblyEditor";
 import { fmtCoord, toMap, type Georef } from "../../../core/georef";
-import { pointSize } from "../../../core/points";
+import { pointSize, resizedPosition, sizedDef } from "../../../core/points";
 import type { PointsStore } from "../locacao/usePointsStore";
 import { changeRunsHeight, networkAtLevel, runLevel } from "../../../core/runHeight";
 import { storeyScheme } from "../../../core/plan/levels";
@@ -292,7 +292,12 @@ function PointTypeSelector({ points, store }: { points: PlacedPoint[]; store: Po
         if (!ids.has(p.id) || p.componentId === id) return p;
         const od = COMPONENT_BY_ID[p.componentId];
         // Mantém os valores de parâmetros que existem nos dois tipos.
-        const params = { ...defaultParams(nd), ...Object.fromEntries(Object.entries(p.params).filter(([k]) => nd.params.some((x) => x.name === k) || !od.params.some((x) => x.name === k))) };
+        // (Valores de lista que não existem no novo tipo, como o modelo do catálogo, voltam ao padrão.)
+        const valid = (k: string, v: string | number) => {
+          const o = nd.params.find((x) => x.name === k)?.options;
+          return !o || o.includes(String(v));
+        };
+        const params = { ...defaultParams(nd), ...Object.fromEntries(Object.entries(p.params).filter(([k, v]) => (nd.params.some((x) => x.name === k) && valid(k, v)) || !od.params.some((x) => x.name === k))) };
         let position = p.position;
         // Montagem (tomadas/interruptores): mantém caixa e instalação; troca os módulos se eram os de fábrica.
         let assembly: DeviceAssembly | undefined;
@@ -412,7 +417,7 @@ function PointRows({
     });
   const setHeight = (h: number) => {
     if (teto) return reseat(null, h);
-    store.update(ids, (p) => ({ height: h, position: [p.position[0], elevationFor(COMPONENT_BY_ID[p.componentId], p.refLevel, h), p.position[2]] }), "height");
+    store.update(ids, (p) => ({ height: h, position: [p.position[0], elevationFor(sizedDef(p, COMPONENT_BY_ID[p.componentId]), p.refLevel, h), p.position[2]] }), "height");
   };
   /** Ponto de força: a caixa segue a corrente (potência ÷ tensão); a peça avança/recua da parede com a profundidade. */
   const withPowerBox = (p: PlacedPoint, params: Record<string, string | number>, a = p.assembly): Partial<PlacedPoint> => {
@@ -427,7 +432,12 @@ function PointRows({
       ids,
       (p) => {
         const params = { ...p.params, [name]: v };
-        return { params, ...withPowerBox(p, params) };
+        // Equipamento com tamanho pelos parâmetros (modelo do catálogo): continua apoiado na mesma face.
+        const d = COMPONENT_BY_ID[p.componentId];
+        const before = pointSize(p, d);
+        const after = pointSize({ ...p, params }, d);
+        const moved = before.some((x, i) => x !== after[i]) ? { position: resizedPosition(p, d, before, after) } : {};
+        return { params, ...moved, ...withPowerBox({ ...p, ...moved }, params) };
       },
       `param:${name}`,
     );
