@@ -9,6 +9,7 @@ import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity,
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
 import { hvacSize } from "./hvac";
+import { hidrSize } from "./hidr/catalogo";
 import { QD_ID, qdLayout, qdSaliencia, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -42,7 +43,7 @@ export interface PlacedPoint {
 export function pointSize(p: Pick<PlacedPoint, "assembly"> & { params?: PlacedPoint["params"] }, def: ComponentDef): [number, number, number] {
   if (def.id === QGBT_ID && p.params) return qgbtSize(p.params);
   if (def.id === QD_ID && p.params) return qdSize(p.params);
-  const hv = hvacSize(def.id, p.params);
+  const hv = hvacSize(def.id, p.params) ?? hidrSize(def.id, p.params);
   if (hv) return hv;
   return p.assembly ? assemblySize(p.assembly) : def.size;
 }

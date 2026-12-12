@@ -21,6 +21,20 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   perfilado: "#c6cbcf",
   "barramento-cobre": "#c9cdc8",
   "barramento-aluminio": "#c9cdc8",
+  // Tubulações (cor do tubo do fabricante).
+  "agua-fria": "#c9a46b",
+  "agua-fria-roscavel": "#f0f0ee",
+  "agua-quente": "#e1cda0",
+  "agua-quente-aquatherm": "#e1cda0",
+  "agua-fria-ppr": "#508c5f",
+  "agua-quente-ppr": "#508c5f",
+  "agua-fria-pex": "#c83c37",
+  "agua-quente-pex": "#c83c37",
+  esgoto: "#eeeeee",
+  "esgoto-reforcado": "#dac8a0",
+  ventilacao: "#eeeeee",
+  pluvial: "#e2e4e6",
+  "incendio-cpvc": "#e46e28",
   // Linhas de catálogo: cor do invólucro do fabricante.
   ...Object.fromEntries(BUSWAY_LINES.filter((l) => l.runTypeId).map((l) => [l.runTypeId!, l.cor])),
 };

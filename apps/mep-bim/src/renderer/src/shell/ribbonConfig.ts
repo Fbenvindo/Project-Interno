@@ -77,7 +77,8 @@ export type ActionId =
   | "fluxogramas"
   | "novoFluxograma"
   | "fluxogramasAgua"
-  | "novoFluxogramaAgua";
+  | "novoFluxogramaAgua"
+  | "pecasArquitetura";
 
 export interface RibbonButton {
   key: string;
@@ -118,14 +119,14 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#0284C7",
     text: "#0369A1",
     groups: ["Hidráulica"],
-    runs: ["agua-fria", "agua-quente", "esgoto", "pluvial", "gas-cobre"],
+    runs: ["agua-fria", "agua-quente", "esgoto", "pluvial", "gas-cobre", "agua-fria-roscavel", "agua-quente-aquatherm", "agua-fria-ppr", "agua-quente-ppr", "agua-fria-pex", "agua-quente-pex", "esgoto-reforcado", "ventilacao"],
   },
   incendio: {
     label: "Incêndio",
     color: "#DC2626",
     text: "#B91C1C",
     groups: ["Incêndio"],
-    runs: ["incendio-aco"],
+    runs: ["incendio-aco", "incendio-cpvc"],
   },
   climatizacao: {
     label: "Climatização",
@@ -422,6 +423,57 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
+      label: "Peças com pontos",
+      buttons: [
+        loc("p-bacia-cx", "Bacia c/ caixa", "bacia", "peca-bacia-caixa-acoplada"),
+        loc("p-bacia-vd", "Bacia c/ válvula", "bacia", "peca-bacia-valvula-descarga"),
+        loc("p-lavatorio", "Lavatório", "lavatorio", "peca-lavatorio-suspenso"),
+        loc("p-pia", "Pia", "pia", "peca-pia-cozinha-bancada"),
+        loc("p-tanque", "Tanque", "pia", "peca-tanque-coluna"),
+        loc("p-chuveiro", "Chuveiro", "chuveiro", "peca-chuveiro-registros"),
+        loc("p-mlr", "Máq. roupa", "equipamento", "peca-maquina-lavar-roupa"),
+        loc("p-mll", "Máq. louça", "equipamento", "peca-maquina-lavar-louca"),
+        loc("p-ducha", "Ducha hig.", "chuveiro", "peca-ducha-higienica"),
+        loc("p-mictorio", "Mictório", "bacia", "peca-mictorio"),
+        { key: "pecas-arq", label: "Substituir da arquitetura", icon: "bacia", action: "pecasArquitetura", needsModel: true },
+      ],
+    },
+    {
+      label: "Registros e válvulas",
+      buttons: [
+        loc("rg-deca", "Gaveta Deca", "registro", "registro-gaveta-deca"),
+        loc("rp-deca", "Pressão Deca", "registro", "registro-pressao-deca"),
+        loc("esfera", "Esfera Tupy", "registro", "valvula-esfera-tupy"),
+        loc("retencao", "Retenção", "registro", "retencao-horizontal"),
+        loc("retencao-v", "Retenção vert.", "registro", "retencao-vertical"),
+        loc("globo", "Globo", "registro", "valvula-globo"),
+        loc("angular", "Angular", "registro", "registro-angular"),
+        loc("borboleta", "Borboleta", "registro", "valvula-borboleta"),
+        loc("filtro-y", "Filtro Y", "registro", "filtro-y-bronze"),
+        loc("ventosa", "Ventosa", "registro", "ventosa-bronze"),
+        loc("boia", "Boia", "registro", "torneira-boia"),
+        loc("valvula-pe", "Válvula de pé", "registro", "valvula-pe"),
+      ],
+    },
+    {
+      label: "Redutoras de pressão",
+      buttons: [
+        loc("vrp-bronze", "Bronze", "registro", "redutora-bronze"),
+        loc("vrp-caleffi", "Caleffi direta", "registro", "redutora-caleffi-direta"),
+        loc("vrp-576", "Caleffi 576", "equipamento", "redutora-caleffi-576"),
+        loc("vrp-578", "Caleffi 578", "equipamento", "redutora-caleffi-578"),
+        loc("crp-bermad", "Conjunto Bermad", "equipamento", "conjunto-redutor-bermad"),
+        loc("crp-bermad-sol", "Bermad c/ solenoide", "equipamento", "conjunto-redutor-bermad-solenoide"),
+      ],
+    },
+    {
+      label: "Ralos",
+      buttons: [
+        loc("cx-sifonada", "Caixa sifonada", "ralo", "caixa-sifonada-tigre"),
+        loc("ralo-linear", "Ralo linear", "ralo", "ralo-linear-tigre"),
+      ],
+    },
+    {
       label: "Tubulações",
       buttons: [
         run("agua-fria", "Água fria", "tubulacao", "agua-fria"),
@@ -429,6 +481,19 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         run("esgoto", "Esgoto", "tubulacao", "esgoto"),
         run("pluvial", "Pluvial", "gota", "pluvial"),
         run("gas", "Gás", "tubulacao", "gas-cobre"),
+      ],
+    },
+    {
+      label: "Linhas Tigre",
+      buttons: [
+        run("af-roscavel", "Roscável", "tubulacao", "agua-fria-roscavel"),
+        run("aq-aquatherm", "Aquatherm", "tubulacao", "agua-quente-aquatherm"),
+        run("af-ppr", "PPR fria", "tubulacao", "agua-fria-ppr"),
+        run("aq-ppr", "PPR quente", "tubulacao", "agua-quente-ppr"),
+        run("af-pex", "PEX fria", "tubulacao", "agua-fria-pex"),
+        run("aq-pex", "PEX quente", "tubulacao", "agua-quente-pex"),
+        run("es-reforcado", "Esgoto reforç.", "tubulacao", "esgoto-reforcado"),
+        run("ventilacao", "Ventilação", "tubulacao", "ventilacao"),
       ],
     },
     {
@@ -461,7 +526,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
     {
       label: "Tubulações",
-      buttons: [run("rede-incendio", "Rede", "tubulacao", "incendio-aco")],
+      buttons: [run("rede-incendio", "Rede", "tubulacao", "incendio-aco"), run("rede-cpvc", "TigreFire", "tubulacao", "incendio-cpvc")],
     },
   ],
   climatizacao: [

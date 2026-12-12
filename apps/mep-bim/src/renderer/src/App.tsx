@@ -7,6 +7,8 @@ import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
 import type { LoadedModel } from "../../ifc/loadIfc";
 import { cancelIfcLoad, loadIfcModel, warmIfcWorker } from "./ifc/ifcLoader";
+import { idsSubstituidos } from "../../core/hidr/substituicao";
+import { PecasArquitetura } from "./locacao/PecasArquitetura";
 import { addToRule, elementKey, ghostIds, hiddenIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { ViewCube } from "./viewer/ViewCube";
@@ -59,6 +61,7 @@ import { buswayModels, isBuswayRun } from "../../core/busway3d";
 import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
 import { QGBT_ID } from "../../core/qgbt";
 import { cachedHvacMesh } from "../../core/hvac3d";
+import { cachedHidrMesh } from "../../core/hidr/catalogo";
 import { cachedQgbtMesh } from "../../core/qgbt3d";
 import { QD_ID } from "../../core/qdTerminal";
 import { cachedQdMesh } from "../../core/qdTerminal3d";
@@ -174,6 +177,7 @@ export function App() {
   const [fileName, setFileName] = useState<string | null>(null);
   /** Janela "Novo projeto a partir de DWG/DXF". */
   const [dwgDialog, setDwgDialog] = useState(false);
+  const [pecasArq, setPecasArq] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [progressFrac, setProgressFrac] = useState<number | null>(null);
   /** Como o último modelo foi aberto (do cache ou processado, e o tempo). */
@@ -326,7 +330,11 @@ export function App() {
     };
   }, [allElements, fedLinks, modelOf, fileName]);
   /** Ids ocultos numa vista (regras da vista e gerais). */
-  const hiddenFor = useCallback((v: ViewDef | null) => hiddenIds(allElements, modelOf, store.visibility, v?.hidden), [allElements, modelOf, store.visibility]);
+  const fixtureRule = useMemo<HideRules | null>(() => {
+    const ids = idsSubstituidos(allElements, store.archFixtures, store.points);
+    return ids.length ? { elements: ids.map(elementKey) } : null;
+  }, [allElements, store.archFixtures, store.points]);
+  const hiddenFor = useCallback((v: ViewDef | null) => hiddenIds(allElements, modelOf, store.visibility, v?.hidden, fixtureRule), [allElements, modelOf, store.visibility, fixtureRule]);
   /** Ids transparentes numa vista (regras da vista e gerais). */
   const ghostFor = useCallback((v: ViewDef | null) => ghostIds(allElements, store.visibility, v?.hidden), [allElements, store.visibility]);
   const connected = useMemo(() => connectedPairs(store.runs, store.points), [store.runs, store.points]);
@@ -659,7 +667,7 @@ export function App() {
                     ? cachedQgbtMesh(p.params)
                     : def.id === QD_ID
                       ? cachedQdMesh(p.params)
-                      : cachedHvacMesh(def.id, p.params));
+                      : (cachedHvacMesh(def.id, p.params) ?? cachedHidrMesh(def.id, p.params)));
         return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );
@@ -1105,7 +1113,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -1261,6 +1269,8 @@ export function App() {
           return openFlowsRef.current("agua-fria");
         case "novoFluxogramaAgua":
           return newFlowRef.current("agua-fria");
+        case "pecasArquitetura":
+          return setPecasArq(true);
         case "novoElemento":
           return setDesigning(newDesign(undefined, newDesignUid()));
         case "exportarBiblioteca":
@@ -2952,6 +2962,7 @@ export function App() {
                 </div>
               </div>
             )}
+            {pecasArq && model && <PecasArquitetura model={model} store={store} onClose={() => setPecasArq(false)} onSelect={selectPoints} onMessage={files.setMessage} />}
             {dwgDialog && <NovoProjetoDwg onCancel={() => setDwgDialog(false)} onCreate={createDwgProject} />}
             {progress && (
               <div className="overlay">

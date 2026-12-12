@@ -1,6 +1,7 @@
 // Arquivo de projeto (.locacao.json): pontos locados e trechos, em
 // coordenadas do IFC de origem. Versão 2 acrescenta "trechos"; a versão 1
 // (só pontos) continua sendo lida.
+import { lerPecasArquitetura, pecasArquiteturaVazia, type PecasArquitetura } from "./hidr/substituicao";
 import type { ProjectStamp } from "./plan/titleLayout";
 import type { SpaceZone } from "./autoCircuits";
 import { pruneGroups, readGroups, writeGroups, type GroupData, type StoredGroups } from "./groups";
@@ -77,6 +78,8 @@ export interface ProjectData {
   stamp?: ProjectStamp;
   /** Zona escolhida para os ambientes (circuitação automática), por GlobalId do IfcSpace. */
   spaceZones?: Record<string, SpaceZone>;
+  /** Peças hidráulicas da arquitetura substituídas pelas do app (correspondência e vínculos). */
+  archFixtures?: PecasArquitetura;
 }
 
 interface StoredCircuit {
@@ -130,6 +133,7 @@ export interface ProjectFile extends LocacaoFile {
   pavimentos?: Record<string, string>;
   carimbo?: Record<string, unknown>;
   zonasAmbientes?: Record<string, unknown>;
+  pecasArquitetura?: unknown;
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   grupos?: StoredGroups;
@@ -186,6 +190,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.floorMap && Object.keys(data.floorMap).length ? { pavimentos: data.floorMap } : {}),
     ...(data.stamp && Object.values(data.stamp).some((v) => v) ? { carimbo: data.stamp } : {}),
     ...(data.spaceZones && Object.keys(data.spaceZones).length ? { zonasAmbientes: data.spaceZones } : {}),
+    ...(!pecasArquiteturaVazia(data.archFixtures) ? { pecasArquitetura: data.archFixtures } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
     ...(() => {
       const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
@@ -273,6 +278,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
       file.zonasAmbientes && typeof file.zonasAmbientes === "object"
         ? (Object.fromEntries(Object.entries(file.zonasAmbientes).filter(([, v]) => v === "seca" || v === "molhada" || v === "externa")) as Record<string, SpaceZone>)
         : {},
+    archFixtures: lerPecasArquitetura(file.pecasArquitetura),
     stamp: file.carimbo && typeof file.carimbo === "object" ? Object.fromEntries(Object.entries(file.carimbo).filter(([, v]) => typeof v === "string")) : {},
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };
