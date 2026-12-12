@@ -4,6 +4,7 @@
 // ponto de partida: todas são editáveis no app e devem seguir o padrão do
 // cliente, o memorial e as normas aplicáveis.
 import { FORMAS, PARAM as QP, QGBT_ID, qgbtSize, SISTEMAS } from "./qgbt";
+import { hvacDefs } from "./hvac";
 import { CONTAGEM, QD_ID, QD_LINHAS, QP as QDP, qdSize } from "./qdTerminal";
 import type { Discipline } from "./types";
 
@@ -251,9 +252,8 @@ export const COMPONENTS: ComponentDef[] = [
   // ---- Climatização -----------------------------------------------------------
   def({ id: "difusor-6060", group: "Climatização", label: "Difusor de teto 600×600", discipline: "hvac", ifcType: "IFCAIRTERMINAL", predefinedType: "DIFFUSER", mounting: "teto", defaultHeight: 0, size: [600, 600, 50], shape: "caixa", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", tagPrefix: "DI", params: [P.vazao(500)] }),
   def({ id: "grelha-retorno", group: "Climatização", label: "Grelha de retorno 600×300", discipline: "hvac", ifcType: "IFCAIRTERMINAL", predefinedType: "GRILLE", mounting: "teto", defaultHeight: 0, size: [600, 300, 50], shape: "caixa", system: "Climatização - Retorno", systemType: "AIRCONDITIONING", tagPrefix: "GR", params: [P.vazao(500)] }),
-  def({ id: "evaporadora-hiwall", group: "Climatização", label: "Evaporadora hi-wall", discipline: "hvac", ifcType: "IFCUNITARYEQUIPMENT", predefinedType: "SPLITSYSTEM", mounting: "parede", defaultHeight: 2200, size: [900, 220, 300], shape: "caixa", system: "Climatização", systemType: "AIRCONDITIONING", tagPrefix: "EV", params: [P.btu(12000), P.circuito()] }),
-  def({ id: "evaporadora-cassete", group: "Climatização", label: "Evaporadora cassete", discipline: "hvac", ifcType: "IFCUNITARYEQUIPMENT", predefinedType: "SPLITSYSTEM", mounting: "teto", defaultHeight: 0, size: [840, 840, 250], shape: "caixa", system: "Climatização", systemType: "AIRCONDITIONING", tagPrefix: "EV", params: [P.btu(24000), P.circuito()] }),
-  def({ id: "condensadora", group: "Climatização", label: "Condensadora", discipline: "hvac", ifcType: "IFCCONDENSER", predefinedType: "AIRCOOLED", mounting: "piso", defaultHeight: 0, size: [800, 300, 550], shape: "caixa", system: "Climatização", systemType: "AIRCONDITIONING", tagPrefix: "CD", params: [P.btu(12000), P.circuito()] }),
+  // Evaporadoras, condensadoras, chillers e torres: modelo do catálogo dá o tamanho e o 3D (hvac.ts).
+  ...hvacDefs(),
   def({ id: "exaustor", group: "Climatização", label: "Exaustor de parede", discipline: "hvac", ifcType: "IFCFAN", predefinedType: "PROPELLORAXIAL", mounting: "parede", defaultHeight: 2200, size: [250, 150, 250], shape: "caixa", system: "Exaustão", systemType: "EXHAUST", tagPrefix: "EX", params: [P.vazao(300), P.circuito()] }),
 ];
 

@@ -58,6 +58,7 @@ import { isTrayRun, trayModels } from "../../core/tray3d";
 import { buswayModels, isBuswayRun } from "../../core/busway3d";
 import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
 import { QGBT_ID } from "../../core/qgbt";
+import { cachedHvacMesh } from "../../core/hvac3d";
 import { cachedQgbtMesh } from "../../core/qgbt3d";
 import { QD_ID } from "../../core/qdTerminal";
 import { cachedQdMesh } from "../../core/qdTerminal3d";
@@ -658,7 +659,7 @@ export function App() {
                     ? cachedQgbtMesh(p.params)
                     : def.id === QD_ID
                       ? cachedQdMesh(p.params)
-                      : undefined);
+                      : cachedHvacMesh(def.id, p.params));
         return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
       }),
     );

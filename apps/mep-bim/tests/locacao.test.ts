@@ -122,8 +122,8 @@ describe("posicionamento", () => {
     const def = COMPONENT_BY_ID["evaporadora-hiwall"];
     const p = { position: [0, 0, 0] as Vec3, rotation: Math.PI / 2 } as PlacedPoint;
     const bb = pointBBox(p, def);
-    expect(bb.max[0]).toBeCloseTo(0.11); // profundidade 220 mm ao longo de X
-    expect(bb.max[2]).toBeCloseTo(0.45); // largura 900 mm ao longo de Z
+    expect(bb.max[0]).toBeCloseTo(0.129); // profundidade 258 mm ao longo de X (Daikin FXAQ-ARVM)
+    expect(bb.max[2]).toBeCloseTo(0.4645); // largura 929 mm ao longo de Z
   });
 });
 
@@ -218,12 +218,12 @@ describe("exportação IFC", () => {
         const want = model.coordinates.worldToIfc(p.position);
         got.forEach((v, i) => expect(Math.abs(v - want[i])).toBeLessThan(0.001));
       }
-      // Evaporadora na parede (normal −X): largura de 900 mm ao longo de Y do IFC.
+      // Evaporadora na parede (normal −X): largura de 929 mm (Daikin FXAQ-ARVM) ao longo de Y do IFC.
       const ev = out.elements.find((e) => e.name.startsWith("EV1"))!;
       const a = out.coordinates.worldToIfc(ev.bbox!.min);
       const b = out.coordinates.worldToIfc(ev.bbox!.max);
-      expect(Math.abs(a[1] - b[1])).toBeCloseTo(0.9, 3);
-      expect(Math.abs(a[0] - b[0])).toBeCloseTo(0.22, 3);
+      expect(Math.abs(a[1] - b[1])).toBeCloseTo(0.929, 3);
+      expect(Math.abs(a[0] - b[0])).toBeCloseTo(0.258, 3);
 
       const props = out.getProperties(byTag("T1").expressID)[0];
       expect(props.name).toBe("Pset_MEP_Locacao");
