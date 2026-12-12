@@ -1,0 +1,51 @@
+# Checagem automática do SmartEasyBIM (apps/mep-bim) a cada PR e a cada push no main:
+# verifica os tipos (TypeScript) e roda os testes (Vitest). Não gera instalador.
+name: SmartEasyBIM - CI
+
+on:
+  pull_request:
+    paths:
+      - "apps/mep-bim/**"
+      - ".github/workflows/mep-bim-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mep-bim/**"
+      - ".github/workflows/mep-bim-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mep-bim-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Tipos e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mep-bim
+    env:
+      # Os testes não abrem o Electron: não precisa baixar o binário.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mep-bim/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Verificar tipos
+        run: npm run typecheck
+
+      - name: Testes
+        run: npm test
