@@ -217,33 +217,232 @@ function ceiling4(b: MeshBuilder, md: HvacModel) {
   pipes(b, L / 2 + 30, A * 0.6, 0, 0);
 }
 
-/** Hi-wall: y de −A/2 a A/2; costas na parede (z = −P/2). */
+// ---- Perfis arredondados ------------------------------------------------------------------
+type P2 = [number, number];
+/** Polígono convexo com cantos arredondados (raio por canto; 0 = canto vivo). */
+function roundPoly(pts: P2[], radii: number[], seg = 10): P2[] {
+  const out: P2[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const a = pts[(i - 1 + n) % n];
+    const c = pts[(i + 1) % n];
+    const la = Math.hypot(a[0] - p[0], a[1] - p[1]);
+    const lc = Math.hypot(c[0] - p[0], c[1] - p[1]);
+    const u: P2 = [(a[0] - p[0]) / la, (a[1] - p[1]) / la];
+    const v: P2 = [(c[0] - p[0]) / lc, (c[1] - p[1]) / lc];
+    const ang = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    if (!radii[i] || ang > Math.PI - 1e-3) {
+      out.push(p);
+      continue;
+    }
+    const d = Math.min(radii[i] / Math.tan(ang / 2), la * 0.49, lc * 0.49);
+    const r = d * Math.tan(ang / 2);
+    const bl = Math.hypot(u[0] + v[0], u[1] + v[1]);
+    const bis: P2 = [(u[0] + v[0]) / bl, (u[1] + v[1]) / bl];
+    const k = r / Math.sin(ang / 2);
+    const ctr: P2 = [p[0] + bis[0] * k, p[1] + bis[1] * k];
+    const t1: P2 = [p[0] + u[0] * d, p[1] + u[1] * d];
+    const t2: P2 = [p[0] + v[0] * d, p[1] + v[1] * d];
+    const a1 = Math.atan2(t1[1] - ctr[1], t1[0] - ctr[0]);
+    let da = Math.atan2(t2[1] - ctr[1], t2[0] - ctr[0]) - a1;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    for (let s2 = 0; s2 <= seg; s2++) {
+      const t = a1 + (da * s2) / seg;
+      out.push([ctr[0] + r * Math.cos(t), ctr[1] + r * Math.sin(t)]);
+    }
+  }
+  return out;
+}
+/**
+ * Extrusão de um perfil convexo ao longo de um eixo (de t0 a t1), com as arestas das pontas arredondadas
+ * (raio re). Eixo 0: perfil (z, y); eixo 1: perfil (x, z); eixo 2: perfil (x, y).
+ */
+function extrude(
+  b: MeshBuilder,
+  prof: P2[],
+  axis: 0 | 1 | 2,
+  t0: number,
+  t1: number,
+  col: C,
+  re = 0,
+  nr = 4,
+  capCol: C = col,
+) {
+  const n = prof.length;
+  let c0 = 0,
+    c1 = 0,
+    lo0 = Infinity,
+    hi0 = -Infinity,
+    lo1 = Infinity,
+    hi1 = -Infinity;
+  for (const p of prof) {
+    c0 += p[0] / n;
+    c1 += p[1] / n;
+    lo0 = Math.min(lo0, p[0]);
+    hi0 = Math.max(hi0, p[0]);
+    lo1 = Math.min(lo1, p[1]);
+    hi1 = Math.max(hi1, p[1]);
+  }
+  const w0 = hi0 - lo0,
+    w1 = hi1 - lo1;
+  const P3 = (q: P2, t: number): V =>
+    axis === 0
+      ? [t, q[1], q[0]]
+      : axis === 1
+        ? [q[0], t, q[1]]
+        : [q[0], q[1], t];
+  const sec = (t: number, off: number) =>
+    prof.map((q) =>
+      P3(
+        [
+          c0 + (q[0] - c0) * Math.max(0, 1 - (2 * off) / w0),
+          c1 + (q[1] - c1) * Math.max(0, 1 - (2 * off) / w1),
+        ],
+        t,
+      ),
+    );
+  const secs: V[][] = [];
+  const r = Math.min(re, (t1 - t0) / 2);
+  const steps = r > 0 ? nr : 0;
+  for (let k = 0; k <= steps; k++) {
+    const th = steps ? (k / steps) * (Math.PI / 2) : Math.PI / 2;
+    secs.push(sec(t0 + r - r * Math.cos(th), r - r * Math.sin(th)));
+  }
+  for (let k = steps; k >= 0; k--) {
+    const th = steps ? (k / steps) * (Math.PI / 2) : Math.PI / 2;
+    secs.push(sec(t1 - r + r * Math.cos(th), r - r * Math.sin(th)));
+  }
+  for (let i = 0; i + 1 < secs.length; i++)
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      b.quad(secs[i][k], secs[i + 1][k], secs[i + 1][j], secs[i][j], col);
+    }
+  const ca = P3([c0, c1], secs[0][0][axis]);
+  const cb = P3([c0, c1], secs[secs.length - 1][0][axis]);
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n;
+    b.tri(ca, secs[0][j], secs[0][k], capCol);
+    b.tri(cb, secs[secs.length - 1][k], secs[secs.length - 1][j], capCol);
+  }
+}
+/** Ponto e normal externa a uma fração t do segmento a→b de um perfil anti-horário. */
+const onSeg = (a: P2, c: P2, t: number, off = 0): P2 => {
+  const dz = c[0] - a[0],
+    dy = c[1] - a[1];
+  const l = Math.hypot(dz, dy);
+  return [a[0] + dz * t + (dy / l) * off, a[1] + dy * t - (dz / l) * off];
+};
+
+/**
+ * Hi-wall: y de −A/2 a A/2; costas na parede (z = −P/2). Perfil arredondado (tampa frontal curva
+ * até o topo), cantos laterais boleados, grelha de retorno no topo, saída de ar com aleta
+ * defletora entreaberta e palhetas verticais, display e tampa de acesso à tubulação.
+ */
 function hiwall(b: MeshBuilder, md: HvacModel) {
   const { a: A, l: L, p: P } = md;
-  // Frente arredondada tangente ao topo e à face frontal da caixa do catálogo.
-  const zf = P / 2 - P * 0.3;
-  B(b, [-L / 2, -A / 2, -P / 2], [L / 2, A / 2, zf], W);
-  cyl(b, [0, A / 2 - P * 0.3, zf], 0, P * 0.6, L - 4, W, 24);
-  B(
-    b,
-    [-L / 2 + 10, -A * 0.2, zf + 2],
-    [L / 2 - 10, A / 2 - 10, zf + 6],
-    [246, 247, 248],
+  const BR: C = [246, 247, 248];
+  // Perfil (z, y) anti-horário: base, saída de ar, frente levemente inclinada, topo, costas.
+  const c0: P2 = [-P / 2, -A / 2];
+  const c1: P2 = [P / 2 - 0.4 * P, -A / 2];
+  const c2: P2 = [P / 2 - 3.4, -A / 2 + 0.3 * A];
+  const c3: P2 = [P / 2 - 3.4, A / 2];
+  const c4: P2 = [-P / 2, A / 2];
+  const prof = roundPoly(
+    [c0, c1, c2, c3, c4],
+    [6, 0.12 * A, 0.06 * A, 0.42 * P, 6],
+    12,
   );
-  B(
-    b,
-    [-L / 2 + 30, -A / 2, P / 2 - P * 0.6],
-    [L / 2 - 30, -A / 2 + 25, P / 2 - P * 0.25],
+  extrude(b, prof, 0, -L / 2, L / 2, W, Math.min(16, A * 0.06), 5, BR);
+  // Frisos da tampa frontal (topo e base da frente) e laterais.
+  const xs = L / 2 - 14;
+  const top = A / 2 - 0.2;
+  const zg = -P / 2 + 0.42 * P;
+  B(b, [-xs, top - 1, zg - 1.2], [xs, top, zg + 1.2], MID);
+  const lip = onSeg(c1, c2, 0.98, 0.5);
+  B(b, [-xs, lip[1] - 1, lip[0] - 1], [xs, lip[1] + 1, lip[0] + 1], GR);
+  // Grelha de retorno no topo.
+  for (let z = -P / 2 + 22; z < zg - 10; z += 9)
+    B(
+      b,
+      [-(L / 2 - 50), top - 0.6, z - 2],
+      [L / 2 - 50, top + 0.2, z + 2],
+      [92, 98, 106],
+    );
+  // Saída de ar: rasgo escuro na face inferior inclinada, palhetas verticais e aleta.
+  const s0 = onSeg(c1, c2, 0.12, 0.6),
+    s1 = onSeg(c1, c2, 0.9, 0.6);
+  const xo = L / 2 - 40;
+  const dz = s1[0] - s0[0],
+    dy = s1[1] - s0[1];
+  b.quad(
+    [-xo, s0[1], s0[0]],
+    [xo, s0[1], s0[0]],
+    [xo, s1[1], s1[0]],
+    [-xo, s1[1], s1[0]],
     DK,
   );
+  const vane: P2[] = [
+    onSeg(c1, c2, 0.2, -0.5),
+    onSeg(c1, c2, 0.5, -16),
+    onSeg(c1, c2, 0.82, -0.5),
+  ];
+  for (let x = -xo + 30; x < xo - 20; x += 42)
+    extrude(b, vane, 0, x - 1.2, x + 1.2, MID);
+  // Aleta (defletor) entreaberta: lâmina curva articulada perto da frente.
+  const len = Math.hypot(dz, dy) * 0.95;
+  const ang = Math.atan2(dy, dz) - 0.55;
+  const h0: P2 = [s1[0] + 2, s1[1] - 2];
+  const dir: P2 = [-Math.cos(ang), -Math.sin(ang)];
+  const nrm: P2 = [dir[1], -dir[0]];
+  const blade: P2[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const bow = Math.sin(t * Math.PI) * len * 0.07;
+    blade.push([
+      h0[0] + dir[0] * len * t + nrm[0] * bow,
+      h0[1] + dir[1] * len * t + nrm[1] * bow,
+    ]);
+  }
+  for (let i = 8; i >= 0; i--) {
+    const t = i / 8;
+    const bow = Math.sin(t * Math.PI) * len * 0.07 - 2.4;
+    blade.push([
+      h0[0] + dir[0] * len * t + nrm[0] * bow,
+      h0[1] + dir[1] * len * t + nrm[1] * bow,
+    ]);
+  }
+  extrude(b, blade, 0, -(xo - 4), xo - 4, BR, 0);
+  // Display (à direita da frente) e placa do fabricante (centro).
+  const fd = onSeg(c2, c3, 0.42, 0.6);
   B(
     b,
-    [-L / 2 + 35, -A / 2 + 8, P / 2 - P * 0.25],
-    [L / 2 - 35, -A / 2 + 16, P / 2 - P * 0.2],
+    [L / 2 - 170, fd[1] - 9, fd[0] - 1],
+    [L / 2 - 100, fd[1] + 9, fd[0] + 1.5],
+    [40, 44, 50],
+  );
+  B(
+    b,
+    [L / 2 - 160, fd[1] - 4, fd[0] + 1.5],
+    [L / 2 - 136, fd[1] + 4, fd[0] + 2],
+    [120, 200, 240],
+  );
+  cyl(b, [L / 2 - 116, fd[1], fd[0] + 2], 2, 4, 1.5, LED, 12);
+  const fl = onSeg(c2, c3, 0.3, 0.4);
+  B(
+    b,
+    [-28, fl[1] - 4, fl[0] - 1],
+    [28, fl[1] + 4, fl[0] + 1],
+    [176, 180, 186],
+  );
+  // Tampa de acesso à tubulação (canto inferior traseiro direito).
+  B(
+    b,
+    [L / 2 - 150, -A / 2 - 0.4, -P / 2 + 10],
+    [L / 2 - 30, -A / 2 + 1, -P / 2 + 70],
     GR,
   );
-  B(b, [L / 2 - 150, 0, zf + 6], [L / 2 - 90, 14, zf + 8], DK);
-  cyl(b, [L / 2 - 110, 7, zf + 9], 2, 4, 2, LED, 12);
 }
 
 /** Piso aparente (gabinete com saída no topo) ou embutido (sem gabinete): y de 0 a A, frente em +z. */
