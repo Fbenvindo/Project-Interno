@@ -21,7 +21,8 @@ export type HvacKind =
   | "chillerAr"
   | "chillerAgua"
   | "torre"
-  | "refnetColetor";
+  | "refnetColetor"
+  | "caixaSplit";
 
 export interface HvacModel {
   /** Texto da opção no app (único na família). */
@@ -34,6 +35,8 @@ export interface HvacModel {
   panel?: [number, number, number];
   /** Variante de forma: piso embutido (sem gabinete), condensadora de descarga frontal. */
   variant?: "embutido" | "frontal";
+  /** Caixa de embutir: profundidade do corpo dentro da parede, atrás do espelho (mm). */
+  corpo?: number;
 }
 
 export interface HvacFamily {
@@ -444,12 +447,39 @@ export const HVAC_FAMILIES: HvacFamily[] = [
     tagPrefix: "RF",
     defaultHeight: 0,
     // Envoltória do par de coletores (gás e líquido) com o isolamento, até 8 saídas.
+    // Comprimentos dos coletores de gás e de líquido conforme os desenhos dos kits KHRP26M.
     models: [
-      opt("Daikin KHRQ22M29H (índice < 200)", 120, 420, 170),
-      opt("Daikin KHRQ22M64H (índice 200–639)", 130, 470, 180),
-      opt("Daikin KHRQ22M75H (índice ≥ 640)", 150, 540, 200),
+      opt("Daikin KHRP26M22H (índice < 200, até 4 saídas)", 190, 410, 170),
+      opt("Daikin KHRP26M33H (índice < 290, até 8 saídas)", 190, 670, 170),
+      opt("Daikin KHRP26M72H (índice 290–639, até 8 saídas)", 230, 755, 190),
+      opt("Daikin KHRP26M73H + 73HP (índice ≥ 640, até 8 saídas)", 230, 775, 200),
     ],
     extra: [{ name: "Saídas", default: 8 }],
+  },
+  {
+    id: "caixa-split",
+    kind: "caixaSplit",
+    label: "Caixa de ligação do split (parede)",
+    mounting: "parede",
+    ifcType: "IFCPIPEFITTING",
+    predefinedType: "JUNCTION",
+    tagPrefix: "CS",
+    defaultHeight: 1900,
+    // Caixa de embutir para a saída da linha frigorífica, do dreno e do cabo de interligação
+    // junto à evaporadora: espelho rente à parede (A × L × 12 mm) e corpo embutido. Medidas de
+    // referência do mercado (sem catálogo de fabricante).
+    models: [
+      m("Caixa de embutir 280×110 (referência de mercado)", 110, 280, 12, {
+        corpo: 75,
+      }),
+      m("Caixa de embutir 310×130 (referência de mercado)", 130, 310, 12, {
+        corpo: 70,
+      }),
+      m("Caixa de embutir 290×170 com dreno (referência de mercado)", 170, 290, 12, {
+        corpo: 70,
+      }),
+    ],
+    extra: [],
   },
 ];
 
@@ -508,4 +538,88 @@ export function hvacDefs(): ComponentDef[] {
       params,
     };
   });
+}
+
+/** Conexão da linha frigorífica (e do dreno) no equipamento, no sistema local da malha (mm,
+ * centrado no ponto; x à direita, y para cima, z para a frente) com a normal de chegada e a
+ * folga da aproximação (m). */
+export interface HvacPort {
+  p: [number, number, number];
+  n: [number, number, number];
+  clear: number;
+}
+export function hvacPort(
+  componentId: string,
+  params?: Record<string, string | number>,
+): HvacPort | null {
+  const f = HVAC_BY_ID[componentId];
+  const md = hvacModel(componentId, params);
+  if (!f || !md) return null;
+  const { a: A, l: L, p: P } = md;
+  switch (f.kind) {
+    case "hiwall":
+      // Daikin FXAQ: furo Ø80 na parede atrás do canto inferior direito (70 mm da lateral,
+      // 49 mm acima da base); a tubulação chega por dentro da parede.
+      return { p: [L / 2 - 70, -A / 2 + 49, -P / 2], n: [0, 0, -1], clear: 0.06 };
+    case "condVrf":
+      if (md.variant === "frontal")
+        // VRV FIT / Mini: válvulas de serviço à direita, saída da tubulação pela abertura
+        // inferior direita da frente (89 mm de largura, 19 mm da lateral, 53–148 mm de altura).
+        return { p: [L / 2 - 63, -A / 2 + 100, P / 2], n: [0, 0, 1], clear: 0.25 };
+      // RXYQ-BRYM: abertura da tubulação na frente, embaixo à esquerda (159–299 mm da lateral,
+      // 85–213 mm de altura).
+      return { p: [-L / 2 + 229, -A / 2 + 150, P / 2], n: [0, 0, 1], clear: 0.3 };
+    case "condSplit": {
+      const yr = Math.min(28, A * 0.06);
+      return {
+        p: [L / 2 + 40, yr + (A - yr) * 0.17 - A / 2, P * 0.25],
+        n: [1, 0, 0],
+        clear: 0.2,
+      };
+    }
+    case "caixaSplit":
+      // Linha chega por dentro da parede, de cima, no corpo da caixa.
+      return { p: [0, 0, -P / 2 - (md.corpo ?? 70) / 2], n: [0, 1, 0], clear: 0 };
+    case "cassete4":
+    case "cassete2":
+    case "cassete1": {
+      const t = md.panel?.[2] ?? 0;
+      return { p: [L / 2, t / 2 + A * 0.55, -P * 0.3], n: [1, 0, 0], clear: 0.2 };
+    }
+    case "dutado":
+    case "teto":
+    case "teto4":
+    case "piso":
+    case "pisoDuto":
+      return { p: [L / 2, 0, -P * 0.25], n: [1, 0, 0], clear: 0.2 };
+    default:
+      return null;
+  }
+}
+/** Conexão em coordenadas do mundo (m) para um ponto locado. */
+export function hvacPortWorld(p: {
+  componentId: string;
+  params?: Record<string, string | number>;
+  position: [number, number, number];
+  rotation: number;
+}): { point: [number, number, number]; n: [number, number, number]; clear: number } | null {
+  const port = hvacPort(p.componentId, p.params);
+  if (!port) return null;
+  const c = Math.cos(p.rotation),
+    s = Math.sin(p.rotation);
+  const rot = (v: [number, number, number]): [number, number, number] => [
+    v[0] * c + v[2] * s,
+    v[1],
+    -v[0] * s + v[2] * c,
+  ];
+  const q = rot(port.p);
+  return {
+    point: [
+      p.position[0] + q[0] / 1000,
+      p.position[1] + q[1] / 1000,
+      p.position[2] + q[2] / 1000,
+    ],
+    n: rot(port.n),
+    clear: port.clear,
+  };
 }

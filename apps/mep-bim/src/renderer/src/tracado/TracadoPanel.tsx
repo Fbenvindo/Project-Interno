@@ -5,6 +5,8 @@ import { intersectRayPlane } from "../../../core/math";
 import type { SurfaceHit } from "../../../core/placement";
 import { newGuid, pointSize, storeyAt } from "../../../core/points";
 import { COMPONENT_BY_ID } from "../../../core/library";
+import { hvacPortWorld } from "../../../core/hvac";
+import { isFrigoRun } from "../../../core/frigoCatalog";
 import {
   angleSnap,
   applySlope,
@@ -13,6 +15,7 @@ import {
   distance,
   perpendicularPath,
   facePath,
+  portPath,
   newRunId,
   nextRunTag,
   orthoSnap,
@@ -108,6 +111,8 @@ interface Candidate {
   label: string;
   /** Caixa locada: face escolhida pelo cursor (normal para fora); o eletroduto entra/sai por ela. */
   face?: Vec3 | null;
+  /** Conexão do equipamento (linha frigorífica e dreno): normal de chegada e folga (m). */
+  port?: { n: Vec3; clear: number } | null;
 }
 
 const GROUPS = [...new Set(RUN_TYPES.map((t) => t.group))];
@@ -243,6 +248,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
       // mais próxima do cursor define por onde o eletroduto entra (ou sai).
       if (p) {
+        // Linha frigorífica e dreno: ligam na conexão do equipamento (catálogo do fabricante).
+        const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
+        if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
         const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
         return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
       }
@@ -423,8 +431,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
 
   /** Chegada a um ponto ou trecho: horizontal até a vertical do destino e desce/sobe até ele. */
   const arriveAt = useCallback(
-    (last: Vec3, target: Vec3, face?: Vec3 | null): Vec3[] => {
+    (last: Vec3, target: Vec3, face?: Vec3 | null, port?: Candidate["port"]): Vec3[] => {
       const L = live.current;
+      if (port) return portPath(last, target, last[1], exitNormal(L.draft), port.n, port.clear);
       // Pontos de parede: sai e chega perpendicular à parede. Caixa com face escolhida: entra por ela.
       const nFrom = exitNormal(L.draft);
       const nTo = face ?? (isWallMode(L.install.mode) ? null : wallNormalAt(target));
@@ -609,7 +618,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           setStatus(`Ligar a ${c.label} pela parede, na mesma altura (${INSTALL_LABEL[link.mode]}) · ${formatNumber(runLength({ vertices: link.vertices } as Run), 2)} m · clique para finalizar`);
           return segPreview(link.vertices);
         }
-        const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point, c.face) : [last, c.point];
+        const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point, c.face, c.port) : [last, c.point];
         const legLength = runLength({ vertices: tail } as Run);
         const totalLength = runLength({ vertices: [...L.draft, ...tail.slice(1)] } as Run);
         setStatus(
@@ -638,7 +647,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           // Começando num ponto de iluminação (luminária, caixa do teto): entreforro por padrão.
           const sp = c.snap === "ponto" ? store.points.find((q) => distance(pointAnchor(q), c.point) < 1e-4) : undefined;
           if (sp && isLightingPoint(sp)) lightingDefault();
-          startFace.current = c.face ? { point: c.point, n: c.face } : null;
+          startFace.current = c.face ? { point: c.point, n: c.face } : c.port ? { point: c.point, n: c.port.n } : null;
           setDraft(startAt(c));
           return;
         }
@@ -660,7 +669,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           return;
         }
         if (c.snap === "ponto" || c.snap === "trecho") {
-          finishRun([...L.draft, ...arriveAt(last, c.point, c.face).slice(1)]);
+          finishRun([...L.draft, ...arriveAt(last, c.point, c.face, c.port).slice(1)]);
           return;
         }
         if (distance(last, c.point) > 0.001) setDraft([...L.draft, c.point]);

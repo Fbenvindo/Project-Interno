@@ -576,6 +576,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       buttons: [
         run("frigo", "Linha frigorífica", "tubulacao", "frigorifica-cobre"),
         loc("refnet-coletor", "Coletor refnet", "tubulacao", "refnet-coletor"),
+        loc("caixa-split", "Caixa split", "tubulacao", "caixa-split"),
         run("dreno", "Dreno", "tubulacao", "dreno-condensado"),
         { key: "calc-frigo", label: "Dimensionar", icon: "calculo", tool: { kind: "calc", which: "frigo" }, needsModel: true },
       ],

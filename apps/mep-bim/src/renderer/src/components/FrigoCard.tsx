@@ -6,7 +6,7 @@ import {
   LIMITES,
   parLabel,
 } from "../../../core/frigo";
-import { HVAC_PARAM } from "../../../core/hvac";
+import { HVAC_BY_ID, HVAC_PARAM } from "../../../core/hvac";
 import { formatNumber } from "../../../core/format";
 import type { PointsStore } from "../locacao/usePointsStore";
 
@@ -49,8 +49,9 @@ export function FrigoCard({ store }: { store: PointsStore }) {
       <p className="muted small">
         Trace a linha frigorífica da condensadora às evaporadoras; os ramais que
         chegam ao meio de outro trecho viram juntas refnet. Bitolas e refnets no
-        padrão Daikin VRV IV (R-410A) pelo índice de capacidade a jusante —
-        confira no manual do modelo especificado.
+        padrão Daikin VRV 6 (RXYQ-BRYM, R-410A; juntas KHRP26A e coletores
+        KHRP26M) pelo índice de capacidade a jusante — confira no manual do
+        modelo especificado.
       </p>
       {!res.sistemas.length && (
         <div className="result">
@@ -66,7 +67,8 @@ export function FrigoCard({ store }: { store: PointsStore }) {
           índice {s.indiceInstalado} ({formatNumber(s.razao * 100, 0)}%)
           <br />
           Total {m(s.total)} (máx. {LIMITES.total}) · maior {m(s.maiorReal)}{" "}
-          (máx. {LIMITES.maiorReal}) · após 1º refnet {m(s.aposPrimeiroRefnet)}{" "}
+          (máx. {LIMITES.maiorReal}) · equivalente {m(s.maiorEquivalente)}{" "}
+          (máx. {LIMITES.maiorEquivalente}) · após 1º refnet {m(s.aposPrimeiroRefnet)}{" "}
           (máx. {LIMITES.aposPrimeiroRefnet})
           <br />
           Desnível: condensadora acima {m(s.desnivelAcima)}, abaixo{" "}
@@ -136,10 +138,7 @@ export function FrigoCard({ store }: { store: PointsStore }) {
 
 /** Opção do coletor no catálogo de climatização pelo modelo Daikin. */
 function modeloColetor(m: string): string {
-  const opts = [
-    "Daikin KHRQ22M29H (índice < 200)",
-    "Daikin KHRQ22M64H (índice 200–639)",
-    "Daikin KHRQ22M75H (índice ≥ 640)",
-  ];
-  return opts.find((o) => o.includes(m)) ?? opts[0];
+  const opts = HVAC_BY_ID["refnet-coletor"].models.map((x) => x.label);
+  const code = m.split(" ")[0];
+  return opts.find((o) => o.includes(code)) ?? opts[0];
 }

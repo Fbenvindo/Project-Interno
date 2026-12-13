@@ -1,12 +1,14 @@
 // Rede frigorífica de VRF (par de cobre isolado): bitolas, refnets, dimensionamento pela topologia
 // (condensadora → refnets → evaporadoras) e verificação dos limites de tubulação.
 //
-// Tabelas no padrão Daikin VRV IV (R-410A, 2 tubos):
-//  - juntas refnet por índice de capacidade a jusante: < 200 KHRQ22M20T, 200–289 KHRQ22M29T9,
-//    290–639 KHRQ22M64T, ≥ 640 KHRQ22M75T; coletores KHRQ22M29H/64H/75H;
+// Tabelas conforme o manual de instalação Daikin Brasil VRV 6 (RXYQ-BRYM, R-410A, 2 tubos):
+//  - juntas refnet por índice de capacidade a jusante: < 200 KHRP26A22T, 200–289 KHRP26A33T,
+//    290–639 KHRP26A72T, ≥ 640 KHRP26A73T; a primeira junta pela condensadora (8–10 HP 33T,
+//    12–22 HP 72T, ≥ 24 HP 73T); coletores KHRP26M22H/33H/72H/73H (+73HP);
 //  - tubo entre refnets: < 150 15,9/9,5; 150–199 19,1/9,5; 200–289 22,2/9,5; 290–419 28,6/12,7;
 //    420–639 28,6/15,9; 640–919 34,9/19,1; ≥ 920 41,3/19,1 (gás/líquido, mm);
 //  - linha principal pela capacidade da condensadora e ramal da evaporadora pelo índice dela;
+//  - comprimento equivalente: junta refnet 0,5 m, coletor 1 m;
 //  - limites: 165 m real (190 m equivalente) até a evaporadora mais distante, 1000 m de rede,
 //    40 m após o primeiro refnet, 50 m de desnível condensadora–evaporadora (40 m com a
 //    condensadora abaixo) e 30 m entre evaporadoras.
@@ -76,20 +78,23 @@ const ENTRE: [number, Par][] = [
 ];
 /** Ramal da evaporadora, pelo índice dela. */
 const INTERNA: [number, Par][] = [
-  [63, P(6.4, 12.7)],
+  [56, P(6.4, 12.7)],
   [200, P(9.5, 15.9)],
   [250, P(9.5, 19.1)],
-  [Infinity, P(9.5, 22.2)],
+  [400, P(9.5, 22.2)],
+  [500, P(12.7, 28.6)],
+  [Infinity, P(15.9, 28.6)],
 ];
-/** Linha principal (condensadora → primeiro refnet), pela capacidade em HP. */
+/** Linha principal (condensadora → primeiro refnet), pela capacidade em HP (RXYQ-BRYM). */
 const PRINCIPAL: [number, Par][] = [
-  [8, P(9.5, 15.9)],
   [10, P(9.5, 19.1)],
   [12, P(9.5, 22.2)],
   [18, P(12.7, 28.6)],
   [24, P(15.9, 28.6)],
+  [26, P(15.9, 34.9)],
   [36, P(19.1, 34.9)],
-  [Infinity, P(19.1, 41.3)],
+  [74, P(19.1, 41.3)],
+  [Infinity, P(22.2, 41.3)],
 ];
 const faixa = (t: [number, Par][], v: number) => t.find(([lim]) => v < lim)![1];
 export const parEntreRefnets = (indice: number) => faixa(ENTRE, indice);
@@ -108,33 +113,72 @@ export const FRIGO_SIZES: RunSize[] = (() => {
 
 /** Junta refnet pelo índice a jusante. */
 export function refnetJunta(indice: number): string {
-  if (indice < 200) return "KHRQ22M20T";
-  if (indice < 290) return "KHRQ22M29T9";
-  if (indice < 640) return "KHRQ22M64T";
-  return "KHRQ22M75T";
+  if (indice < 200) return "KHRP26A22T";
+  if (indice < 290) return "KHRP26A33T";
+  if (indice < 640) return "KHRP26A72T";
+  return "KHRP26A73T";
 }
 /** Primeira junta (logo após a condensadora): pela capacidade da condensadora. */
 export function refnetPrimeira(hp: number): string {
-  if (hp < 12) return "KHRQ22M29T9";
-  if (hp < 24) return "KHRQ22M64T";
-  return "KHRQ22M75T";
+  if (hp < 12) return "KHRP26A33T";
+  if (hp < 24) return "KHRP26A72T";
+  return "KHRP26A73T";
 }
-/** Coletor refnet pelo índice a jusante. */
-export function refnetColetor(indice: number): string {
-  if (indice < 200) return "KHRQ22M29H";
-  if (indice < 640) return "KHRQ22M64H";
-  return "KHRQ22M75H";
+/** Coletor refnet pelo índice a jusante (≥ 640: 73H + adaptador 73HP). */
+export function refnetColetor(indice: number, saidas = 4): string {
+  if (indice < 200 && saidas <= 4) return "KHRP26M22H";
+  if (indice < 290) return "KHRP26M33H";
+  if (indice < 640) return "KHRP26M72H";
+  return "KHRP26M73H + KHRP26M73HP";
+}
+/** Comprimento equivalente (m) de cada junta refnet e de cada coletor. */
+export const EQUIVALENTE = { junta: 0.5, coletor: 1 };
+
+/** Geometria das juntas refnet (desenhos do kit, mm): comprimento total, afastamento do
+ * ramal desviado e diâmetros de entrada / saídas, para o tubo de gás e o de líquido. */
+export interface JuntaGeo {
+  comp: number;
+  desvio: number;
+  entrada: number;
+  saida: number;
+  ramal: number;
+}
+export const JUNTA_GEO: Record<string, { gas: JuntaGeo; liq: JuntaGeo }> = {
+  "22T": {
+    gas: { comp: 380, desvio: 80, entrada: 19.1, saida: 15.9, ramal: 15.9 },
+    liq: { comp: 290, desvio: 80, entrada: 9.5, saida: 9.5, ramal: 9.5 },
+  },
+  "33T": {
+    gas: { comp: 360, desvio: 80, entrada: 22.2, saida: 19.1, ramal: 15.9 },
+    liq: { comp: 300, desvio: 80, entrada: 12.7, saida: 9.5, ramal: 9.5 },
+  },
+  "72T": {
+    gas: { comp: 503, desvio: 80, entrada: 31.8, saida: 19.1, ramal: 25.4 },
+    liq: { comp: 332, desvio: 80, entrada: 15.9, saida: 12.7, ramal: 12.7 },
+  },
+  "73T": {
+    gas: { comp: 634, desvio: 93, entrada: 38.1, saida: 28.6, ramal: 31.8 },
+    liq: { comp: 438, desvio: 90, entrada: 19.1, saida: 15.9, ramal: 15.9 },
+  },
+};
+/** Geometria da junta pelo nome (KHRP26A..T), ou pelo índice/diâmetro de gás do trecho. */
+export function juntaGeo(modelo: string | undefined, gas: number) {
+  const k = modelo?.match(/(22|33|72|73)T/)?.[0];
+  if (k && JUNTA_GEO[k]) return JUNTA_GEO[k];
+  if (gas <= 19.1) return JUNTA_GEO["22T"];
+  if (gas <= 22.2) return JUNTA_GEO["33T"];
+  if (gas <= 28.6) return JUNTA_GEO["72T"];
+  return JUNTA_GEO["73T"];
 }
 
 /** Índices de capacidade das evaporadoras e capacidade nominal (kW). */
 const INDICES: [number, number][] = [
-  [15, 1.7],
   [20, 2.2],
   [25, 2.8],
-  [32, 3.6],
+  [31.25, 3.6],
   [40, 4.5],
   [50, 5.6],
-  [63, 7.1],
+  [62.5, 7.1],
   [71, 8.0],
   [80, 9.0],
   [100, 11.2],
@@ -142,6 +186,8 @@ const INDICES: [number, number][] = [
   [140, 16.0],
   [200, 22.4],
   [250, 28.0],
+  [400, 45.0],
+  [500, 56.0],
 ];
 /** Índice de capacidade da evaporadora pela capacidade em BTU/h (o mais próximo da tabela). */
 export function indiceDeBtu(btu: number): number {
@@ -162,6 +208,7 @@ export const LIMITES = {
   desnivelAcima: 50,
   desnivelAbaixo: 40,
   entreEvaporadoras: 30,
+  entreCondensadoras: 5,
   razaoMin: 0.5,
   razaoMax: 1.3,
 };

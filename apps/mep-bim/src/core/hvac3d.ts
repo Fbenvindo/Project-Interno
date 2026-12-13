@@ -625,6 +625,20 @@ function hiwall(b: MeshBuilder, md: HvacModel) {
     [28, fl[1] + 4, fl[0] + 1],
     [176, 180, 186],
   );
+  // Saída da tubulação pela parede (furo Ø80 atrás do canto inferior direito, Daikin FXAQ):
+  // gás Ø12,7 e líquido Ø6,4 com porcas flange e mangueira de dreno, recolhidos atrás da unidade.
+  const hx = L / 2 - 70,
+    hy = -A / 2 + 49;
+  ring(b, [hx, hy, -P / 2 + 0.2], 2, 40, 3, [150, 154, 160], 32, 1);
+  for (const [dx, dy, d, col] of [
+    [-12, 8, 12.7, CU],
+    [12, 8, 6.4, CU],
+    [0, -16, 18, [220, 222, 224]],
+  ] as [number, number, number, C][]) {
+    cyl(b, [hx + dx, hy + dy, -P / 2 + 15], 2, d, 30, col, 14);
+    if (col === CU)
+      cyl(b, [hx + dx, hy + dy, -P / 2 + 32], 2, d + 7, 8, [176, 150, 70], 6);
+  }
   // Tampa de acesso à tubulação (canto inferior traseiro direito).
   B(
     b,
@@ -859,8 +873,30 @@ function condVrf(b: MeshBuilder, md: HvacModel) {
       fan(b, [x, A, 0], r, 1);
     }
   }
-  cyl(b, [L / 2 - 120, 60, P / 2 + 20], 2, 22, 40, CU, 16);
-  cyl(b, [L / 2 - 170, 60, P / 2 + 20], 2, 16, 40, CU, 16);
+  // Conexões frigoríficas conforme os desenhos Daikin: RXYQ-BRYM pela abertura frontal inferior
+  // esquerda (159–299 mm da lateral, 85–213 mm de altura); FIT/Mini pela abertura inferior direita
+  // da frente (19–108 mm da lateral, 53–148 mm de altura), com as válvulas atrás da tampa lateral.
+  const frontal = md.variant === "frontal";
+  const [x0, x1, y0, y1] = frontal
+    ? [L / 2 - 108, L / 2 - 19, 53, 148]
+    : [-L / 2 + 159, -L / 2 + 299, 85, 213];
+  const zf = P / 2;
+  B(b, [x0, y0, zf - 0.2], [x1, y1, zf + 0.8], [26, 28, 32]);
+  B(b, [x0 - 6, y0 - 6, zf], [x1 + 6, y0, zf + 1.5], MID);
+  B(b, [x0 - 6, y1, zf], [x1 + 6, y1 + 6, zf + 1.5], MID);
+  const xm = (x0 + x1) / 2;
+  const yc = (y0 + y1) / 2;
+  // Líquido (Ø9,5) e gás (Ø19,1–25,4; FIT Ø15,9) saindo pela abertura, com porca/flange.
+  const gas = frontal ? 15.9 : 22.2;
+  for (const [x, d] of [
+    [xm - 28, 9.5],
+    [xm + 22, gas],
+  ] as [number, number][]) {
+    cyl(b, [x, yc, zf + 25], 2, d, 50, CU, 16);
+    cyl(b, [x, yc, zf + 4], 2, d + 9, 8, [176, 150, 70], 6);
+  }
+  // Válvula de serviço de carga (flange 7,9) junto à de gás.
+  cyl(b, [xm + 22, yc + gas / 2 + 12, zf + 6], 1, 10, 16, [176, 150, 70], 6);
 }
 
 /** Chiller a ar: L em x, W em z, y de 0 a H; ventiladores no topo. */
@@ -1011,28 +1047,98 @@ function torre(b: MeshBuilder, md: HvacModel) {
 }
 
 /** Desloca a malha em y (mm). */
-/** Coletor refnet: coletores de gás (em cima) e de líquido (embaixo) isolados, com 8 saídas; y de 0 a A. */
+/**
+ * Coletor refnet (Daikin KHRP26M..H): coletor de gás atrás e de líquido à frente, horizontais, com a
+ * entrada escalonada à esquerda e as saídas para baixo (bocais escalonados, tampados), conforme os
+ * desenhos do kit; y de 0 a A.
+ */
 function refnetColetor(b: MeshBuilder, md: HvacModel) {
   const { a: A, l: L, p: P } = md;
-  const FOAM: C = [74, 77, 82];
-  const z0 = -P / 2 + P * 0.32;
-  const n = 8;
-  for (const [y, d, dp] of [
-    [A * 0.68, A * 0.62, 22],
-    [A * 0.24, A * 0.42, 14],
-  ] as [number, number, number][]) {
-    // Corpo isolado, entrada pela esquerda e tampa à direita.
-    cyl(b, [-L / 2 + 40 + (L - 70) / 2, y, z0], 0, d, L - 70, FOAM, 24);
-    cyl(b, [-L / 2 + 20, y, z0], 0, d * 0.55, 40, CU, 16);
-    cyl(b, [L / 2 - 15, y, z0], 0, d * 0.7, 30, FOAM, 16);
-    // Saídas para a frente (+z): pontas de cobre com redução.
-    for (let k = 0; k < n; k++) {
-      const x = -L / 2 + 70 + ((L - 130) * (k + 0.5)) / n;
-      const lz = P / 2 - z0;
-      cyl(b, [x, y, z0 + d / 2 + (lz - d / 2) / 2 - 10], 2, dp + 6, lz - d / 2 - 20, FOAM, 14);
-      cyl(b, [x, y, P / 2 - 10], 2, dp * 0.55, 20, CU, 12);
+  const k = md.label.match(/(22|33|72|73)H/)?.[1] ?? "33";
+  // [comprimento, saídas, Ø corpo, Ø saída, queda] de gás e de líquido (mm).
+  const G: Record<string, [number[], number[]]> = {
+    "22": [
+      [380, 4, 19.1, 12.7, 120],
+      [410, 4, 9.5, 6.4, 85],
+    ],
+    "33": [
+      [615, 8, 22.2, 15.9, 120],
+      [670, 8, 12.7, 9.5, 85],
+    ],
+    "72": [
+      [755, 8, 28.6, 19.1, 150],
+      [660, 8, 15.9, 9.5, 90],
+    ],
+    "73": [
+      [775, 8, 34.9, 19.1, 130],
+      [710, 8, 19.1, 9.5, 76],
+    ],
+  };
+  const tampa: C = [176, 150, 70];
+  G[k].forEach(([len, n, dc, ds, drop], j) => {
+    const z = j === 0 ? -P / 4 : P / 4;
+    const y = j === 0 ? A - 34 : A - 60;
+    const xa = -L / 2 + 70;
+    const xb = -L / 2 + len - 6;
+    // Corpo e tampa abaulada.
+    cyl(b, [(xa + xb) / 2, y, z], 0, dc + 2, xb - xa, CU, 20);
+    cyl(b, [xb + 3, y, z], 0, dc * 0.8, 6, CU, 20);
+    // Entrada escalonada (corta-se no diâmetro da obra).
+    for (const [x, d] of [
+      [xa - 12, dc + 2],
+      [xa - 35, dc * 0.86 + 2],
+      [xa - 58, dc * 0.72 + 2],
+    ])
+      cyl(b, [x, y, z], 0, d, 24, CU, 16);
+    if (j === 0) cyl(b, [-L / 2 + 3, y, z], 0, dc * 0.72 + 2, 6, CU, 16);
+    // Saídas para baixo.
+    const y0 = j === 0 ? 0 : Math.max(0, y - drop);
+    const h = y - y0;
+    for (let i = 0; i < n; i++) {
+      const x = xa + 50 + ((xb - xa - 90) * (n > 1 ? i / (n - 1) : 0.5));
+      cyl(b, [x, y - h * 0.3, z], 1, ds + 2, h * 0.6, CU, 14);
+      cyl(b, [x, y0 + h * 0.25, z], 1, ds * 0.8 + 2, h * 0.3, CU, 14);
+      cyl(b, [x, y0 + h * 0.05, z], 1, ds * 0.8 + 3, h * 0.1, tampa, 6);
     }
+  });
+}
+
+/**
+ * Caixa de ligação do split na parede: espelho branco rente à parede (0 a P) com a janela de
+ * passagem; o corpo fica embutido atrás (z < −P/2). Pontas do par de cobre com porcas flange, dreno
+ * e cabo de interligação saindo pela janela; y de 0 a A.
+ */
+function caixaSplit(b: MeshBuilder, md: HvacModel) {
+  const { a: A, l: L, p: P } = md;
+  const D = md.corpo ?? 70;
+  const z0 = -P / 2;
+  const CX: C = [244, 245, 246];
+  // Corpo embutido (paredes finas) e fundo.
+  B(b, [-L / 2 + 10, 10, z0 - D], [L / 2 - 10, A - 10, z0 - D + 3], [214, 216, 218]);
+  for (const sx of [-1, 1])
+    B(b, [sx * (L / 2 - 10) - 1.5, 10, z0 - D], [sx * (L / 2 - 10) + 1.5, A - 10, z0], [214, 216, 218]);
+  for (const y of [10, A - 10])
+    B(b, [-L / 2 + 10, y - 1.5, z0 - D], [L / 2 - 10, y + 1.5, z0], [214, 216, 218]);
+  // Espelho com janela (moldura) e tampa basculante parcial.
+  const w = L / 2 - 26,
+    hy0 = 22,
+    hy1 = A - 22;
+  B(b, [-L / 2, 0, z0], [L / 2, hy0, P / 2], CX);
+  B(b, [-L / 2, hy1, z0], [L / 2, A, P / 2], CX);
+  B(b, [-L / 2, hy0, z0], [-w, hy1, P / 2], CX);
+  B(b, [w, hy0, z0], [L / 2, hy1, P / 2], CX);
+  B(b, [-w, hy0, z0 - D + 3], [w, hy1, z0 - D + 4], [70, 74, 80]);
+  // Par de cobre com porcas flange, dreno e cabo: chegam por cima, dentro da parede.
+  const yc = A / 2;
+  for (const [x, d] of [
+    [-w * 0.45, 12.7],
+    [-w * 0.1, 6.4],
+  ] as [number, number][]) {
+    cyl(b, [x, yc + (hy1 - yc) / 2 + 10, z0 - D / 2], 1, d, hy1 - yc + 20, CU, 14);
+    cyl(b, [x, yc, z0 - D / 2], 1, d + 8, 14, [176, 150, 70], 6);
   }
+  cyl(b, [w * 0.3, yc, z0 - D / 2], 1, 20, hy1 - hy0 + 20, [222, 224, 226], 14);
+  cyl(b, [w * 0.65, yc, z0 - D / 2], 1, 10, hy1 - hy0 + 20, [40, 42, 46], 10);
 }
 
 function shiftY(mesh: ComponentMesh, dy: number): ComponentMesh {
@@ -1094,6 +1200,9 @@ export function hvacMesh(
       break;
     case "refnetColetor":
       refnetColetor(b, md);
+      break;
+    case "caixaSplit":
+      caixaSplit(b, md);
       break;
   }
   return shiftY(b.build(), -md.a / 2);

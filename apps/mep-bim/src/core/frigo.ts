@@ -1,11 +1,12 @@
 // Rede frigorífica de VRF: topologia (condensadora → refnets → evaporadoras), dimensionamento
 // pelo índice de capacidade a jusante e verificação dos limites (tabelas em frigoCatalog.ts).
-import { HVAC_BY_ID } from "./hvac";
+import { HVAC_BY_ID, hvacPortWorld } from "./hvac";
 import { COMPONENT_BY_ID } from "./library";
 import { endInPoint, type PlacedPoint } from "./points";
 import { distance, nearestRun, runSegments, type Run } from "./runs";
 import type { Vec3 } from "./types";
 import {
+  EQUIVALENTE,
   indiceDeBtu,
   indiceDeHp,
   isFrigoRun,
@@ -48,6 +49,8 @@ export interface SistemaFrigo {
   evaporadoras: number;
   total: number;
   maiorReal: number;
+  /** Maior comprimento equivalente (real + juntas refnet 0,5 m + coletores 1 m). */
+  maiorEquivalente: number;
   aposPrimeiroRefnet: number;
   desnivelAcima: number;
   desnivelAbaixo: number;
@@ -63,12 +66,13 @@ export interface ResultadoFrigo {
   avisos: string[];
 }
 
-type Papel = "condensadora" | "evaporadora" | "coletor";
+type Papel = "condensadora" | "evaporadora" | "coletor" | "caixa";
 function papelDe(p: PlacedPoint): Papel | null {
   const f = HVAC_BY_ID[p.componentId];
   if (!f) return null;
   if (f.kind === "condVrf" || f.kind === "condSplit") return "condensadora";
   if (f.kind === "refnetColetor") return "coletor";
+  if (f.kind === "caixaSplit") return "caixa";
   if (f.ifcType === "IFCUNITARYEQUIPMENT") return "evaporadora";
   return null;
 }
@@ -138,10 +142,16 @@ export function dimensionarFrigo(
   const nodePos = new Map<string, Vec3>();
   const pointNode = (p: PlacedPoint) => `P${p.id}`;
   const equip = points.filter((p) => papelDe(p));
+  const portas = new Map(
+    equip.map((p) => [p.id, hvacPortWorld(p)?.point ?? null]),
+  );
   const nodeOfEnd = (e: Vec3): string => {
-    const pt = equip.find((p) =>
-      endInPoint(e, p, COMPONENT_BY_ID[p.componentId]),
-    );
+    const pt =
+      equip.find((p) => endInPoint(e, p, COMPONENT_BY_ID[p.componentId])) ??
+      equip.find((p) => {
+        const q = portas.get(p.id);
+        return q != null && distance(q, e) < 0.05;
+      });
     if (pt) {
       nodePoint.set(pointNode(pt), pt);
       nodePos.set(pointNode(pt), pt.position);
@@ -188,6 +198,26 @@ export function dimensionarFrigo(
           len: stops[i + 1].s - stops[i].s,
           s0: stops[i].s,
         });
+  }
+  // Caixa de ligação do split: ligada à evaporadora mais próxima (até 2,5 m), pelo trecho curto
+  // que sai da parede atrás da unidade.
+  for (const cx of equip.filter((p) => papelDe(p) === "caixa")) {
+    const n = pointNode(cx);
+    if (!nodePos.has(n)) continue;
+    let best: PlacedPoint | null = null;
+    let bd = 2.5;
+    for (const ev of equip.filter((p) => papelDe(p) === "evaporadora")) {
+      const d = distance(ev.position, cx.position);
+      if (d < bd) {
+        bd = d;
+        best = ev;
+      }
+    }
+    if (!best) continue;
+    const m = pointNode(best);
+    nodePoint.set(m, best);
+    nodePos.set(m, best.position);
+    arestas.push({ runId: -cx.id - 1e6, a: n, b: m, len: bd, s0: 0 });
   }
   const adj = new Map<string, Aresta[]>();
   for (const e of arestas) {
@@ -268,7 +298,7 @@ export function dimensionarFrigo(
         coletores.push({
           pointId: pt.id,
           tag: pt.tag,
-          modelo: refnetColetor(idx.get(n)!),
+          modelo: refnetColetor(idx.get(n)!, f.length),
           indice: idx.get(n)!,
         });
         if (f.length > 8)
@@ -317,9 +347,10 @@ export function dimensionarFrigo(
           ehPrincipal = false;
           break;
         }
+      if (!runById.has(e.runId)) continue;
       const funcao: FuncaoTrecho = ehPrincipal
         ? "principal"
-        : pt && papelDe(pt) === "evaporadora"
+        : pt && (papelDe(pt) === "evaporadora" || papelDe(pt) === "caixa")
           ? "evaporadora"
           : "entre-refnets";
       let par =
@@ -365,6 +396,24 @@ export function dimensionarFrigo(
             : undefined,
       });
     }
+    // Comprimento equivalente: soma 0,5 m por junta refnet e 1 m por coletor no caminho.
+    const eq = new Map<string, number>([[root, 0]]);
+    const coletorNo = new Set(
+      order.filter((n) => {
+        const q = nodePoint.get(n);
+        return q && papelDe(q) === "coletor";
+      }),
+    );
+    for (const n of order.slice(1)) {
+      const e = parent.get(n)!;
+      const up = other(e, n);
+      const extra = refnetNoNo.has(up)
+        ? EQUIVALENTE.junta
+        : coletorNo.has(up)
+          ? EQUIVALENTE.coletor
+          : 0;
+      eq.set(n, eq.get(up)! + e.len + extra);
+    }
     // Comprimentos e desníveis.
     const total = [...porTrecho.keys()].reduce(
       (s, id) => s + (runLen.get(id) ?? 0),
@@ -372,6 +421,10 @@ export function dimensionarFrigo(
     );
     const ds = evaps.map((p) => dist.get(pointNode(p)) ?? 0);
     const maiorReal = Math.max(0, ...ds);
+    const maiorEquivalente = Math.max(
+      0,
+      ...evaps.map((p) => eq.get(pointNode(p)) ?? 0),
+    );
     const aposPrimeiro = primeiro
       ? Math.max(
           0,
@@ -391,6 +444,15 @@ export function dimensionarFrigo(
     const lim = (v: number, max: number, txt: string) =>
       v > max && sysAvisos.push(`${txt}: ${v.toFixed(1)} m (máx. ${max} m).`);
     lim(maiorReal, L.maiorReal, "Maior comprimento real até uma evaporadora");
+    lim(
+      maiorEquivalente,
+      L.maiorEquivalente,
+      "Maior comprimento equivalente até uma evaporadora",
+    );
+    if (maiorEquivalente >= 90)
+      sysAvisos.push(
+        `Comprimento equivalente ${maiorEquivalente.toFixed(1)} m ≥ 90 m: aumente a bitola da linha principal (gás) conforme o manual da condensadora.`,
+      );
     lim(total, L.total, "Comprimento total da rede");
     lim(
       aposPrimeiro,
@@ -413,6 +475,7 @@ export function dimensionarFrigo(
       evaporadoras: evaps.length,
       total,
       maiorReal,
+      maiorEquivalente,
       aposPrimeiroRefnet: aposPrimeiro,
       desnivelAcima,
       desnivelAbaixo,

@@ -314,6 +314,20 @@ export function facePath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | 
   return simplify([from, a, m, e, [to[0], elevation, to[2]], to]);
 }
 
+/**
+ * Chegada à conexão de um equipamento (bocal com normal `n` e folga `clear`, m): na cota do
+ * traçado até a frente do bocal, desce/sobe até a altura dele e entra perpendicular. Bocal com
+ * normal vertical: desce/sobe direto sobre ele.
+ */
+export function portPath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | null, n: Vec3, clear: number): Vec3[] {
+  if (Math.abs(n[1]) > 0.5) return perpendicularPath(from, to, elevation, nFrom, null);
+  const a: Vec3 = [from[0], elevation, from[2]];
+  const e: Vec3 = [to[0] + n[0] * clear, elevation, to[2] + n[2] * clear];
+  const k = (e[0] - a[0]) * n[0] + (e[2] - a[2]) * n[2];
+  const m: Vec3 = [a[0] + n[0] * k, elevation, a[2] + n[2] * k];
+  return simplify([from, a, m, e, [e[0], to[1], e[2]], to]);
+}
+
 /** Aplica declividade (%) aos trechos horizontais, no sentido do primeiro para o último vértice. */
 export function applySlope(vertices: Vec3[], slopePct: number): Vec3[] {
   if (!slopePct || vertices.length < 2) return vertices;
