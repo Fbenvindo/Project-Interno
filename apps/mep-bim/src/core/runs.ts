@@ -7,6 +7,7 @@ import { COMPONENT_BY_ID } from "./library";
 import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
+import { FRIGO_PARAM, FRIGO_RUN_TYPE, FRIGO_SIZES, parSize } from "./frigoCatalog";
 import { atendeEnel, BUSWAY_LINES, buswayLineOfRunType, CONSTRUCTION_LABEL, ENEL_IP_MIN, findRating, ratingK, ratingLabel } from "./buswayCatalog";
 
 export type Profile = "circular" | "retangular";
@@ -43,6 +44,8 @@ export interface RunType {
   flexible?: boolean;
   /** Material do eletroduto, para o tipo de caixa de passagem. */
   conduitMaterial?: "pvc" | "pead" | "aco";
+  /** Rede frigorífica: a derivação (tê) é uma junta refnet. */
+  refnet?: boolean;
 }
 
 const circ = (labels: [string, number][]): RunSize[] => labels.map(([label, d]) => ({ label, width: d, height: d }));
@@ -121,6 +124,9 @@ export const RUN_TYPES: RunType[] = [
   { id: "ventilacao", group: "Hidráulica", label: "Ventilação sanitária — PVC", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100]), defaultSize: "Ø50", system: "Ventilação", systemType: "VENT", material: "PVC esgoto", tagPrefix: "VE", ...PIPE },
   // Climatização (duto de ar)
   { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada", discipline: "hvac", profile: "retangular", sizes: rect([[200, 150], [250, 200], [300, 200], [400, 200], [400, 300], [500, 300], [600, 300], [600, 400], [800, 400], [1000, 500]]), defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" },
+  // Climatização (rede frigorífica VRF e dreno)
+  { id: FRIGO_RUN_TYPE, group: "Climatização", label: "Linha frigorífica — par de cobre isolado (líquido × gás)", discipline: "hvac", profile: "retangular", sizes: FRIGO_SIZES, defaultSize: parSize({ liq: 9.5, gas: 15.9 }).label, system: "Refrigerante", systemType: "REFRIGERATION", material: "Cobre (R-410A) com isolamento elastomérico", tagPrefix: "FR", refnet: true, ...PIPE },
+  { id: "dreno-condensado", group: "Climatização", label: "Dreno de condensado — PVC", discipline: "hvac", profile: "circular", sizes: mm([25, 32, 40, 50]), defaultSize: "Ø25", system: "Dreno", systemType: "DRAINAGE", material: "PVC", tagPrefix: "DR", slopeFor: () => 1, ...PIPE },
   // Incêndio e gás
   { id: "incendio-aco", group: "Incêndio e gás", label: "Incêndio — aço carbono", discipline: "incendio", profile: "circular", sizes: circ(STEEL_INCH.slice(1)), defaultSize: '2.1/2"', system: "Incêndio - Hidrantes", systemType: "FIREPROTECTION", material: "Aço carbono", tagPrefix: "INC", ...PIPE },
   { id: "incendio-cpvc", group: "Incêndio e gás", label: "Incêndio — CPVC TigreFire (sprinklers)", discipline: "incendio", profile: "circular", sizes: circ([['¾"', 26.7], ['1"', 33.4], ['1.1/4"', 42.2], ['1.1/2"', 48.3], ['2"', 60.3], ['2.1/2"', 73], ['3"', 88.9]]), defaultSize: '1"', system: "Incêndio - Sprinklers", systemType: "FIREPROTECTION", material: "CPVC TigreFire", tagPrefix: "SPK", ...PIPE },
@@ -468,7 +474,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: host.size,
         typeId: host.typeId,
         system: host.system,
-        label: "Tê",
+        label: type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
       });
     }
   }

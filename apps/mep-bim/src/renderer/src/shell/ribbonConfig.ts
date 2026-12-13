@@ -27,7 +27,7 @@ export type ToolSpec =
   | { kind: "locacao"; componentId: string }
   | { kind: "tracado"; typeId: string }
   | { kind: "circuitos" }
-  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" }
+  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" | "frigo" }
   | { kind: "quantitativos" }
   | { kind: "interferencias" }
   | { kind: "pranchas" }
@@ -133,7 +133,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#0D9488",
     text: "#0F766E",
     groups: ["Climatização"],
-    runs: ["duto-retangular"],
+    runs: ["duto-retangular", "frigorifica-cobre", "dreno-condensado"],
   },
 };
 
@@ -569,6 +569,15 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("chiller", "Chiller", "condensadora", "chiller-ar"),
         loc("torre", "Torre", "exaustor", "torre-resfriamento"),
         loc("exaustor", "Exaustor", "exaustor", "exaustor"),
+      ],
+    },
+    {
+      label: "Rede frigorífica",
+      buttons: [
+        run("frigo", "Linha frigorífica", "tubulacao", "frigorifica-cobre"),
+        loc("refnet-coletor", "Coletor refnet", "tubulacao", "refnet-coletor"),
+        run("dreno", "Dreno", "tubulacao", "dreno-condensado"),
+        { key: "calc-frigo", label: "Dimensionar", icon: "calculo", tool: { kind: "calc", which: "frigo" }, needsModel: true },
       ],
     },
     {

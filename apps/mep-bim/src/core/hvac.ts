@@ -20,7 +20,8 @@ export type HvacKind =
   | "condVrf"
   | "chillerAr"
   | "chillerAgua"
-  | "torre";
+  | "torre"
+  | "refnetColetor";
 
 export interface HvacModel {
   /** Texto da opção no app (único na família). */
@@ -432,6 +433,23 @@ export const HVAC_FAMILIES: HvacFamily[] = [
       opt("Genérica ~300 m³/h (2 células)", 4700, 4900, 2500),
     ],
     extra: [{ name: "Vazão", unit: "m³/h", default: 100 }, ...elec(7500, 380)],
+  },
+  {
+    id: "refnet-coletor",
+    kind: "refnetColetor",
+    label: "Coletor refnet (VRF)",
+    mounting: "teto",
+    ifcType: "IFCPIPEFITTING",
+    predefinedType: "JUNCTION",
+    tagPrefix: "RF",
+    defaultHeight: 0,
+    // Envoltória do par de coletores (gás e líquido) com o isolamento, até 8 saídas.
+    models: [
+      opt("Daikin KHRQ22M29H (índice < 200)", 120, 420, 170),
+      opt("Daikin KHRQ22M64H (índice 200–639)", 130, 470, 180),
+      opt("Daikin KHRQ22M75H (índice ≥ 640)", 150, 540, 200),
+    ],
+    extra: [{ name: "Saídas", default: 8 }],
   },
 ];
 

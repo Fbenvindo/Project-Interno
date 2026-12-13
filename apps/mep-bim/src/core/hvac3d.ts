@@ -1011,6 +1011,30 @@ function torre(b: MeshBuilder, md: HvacModel) {
 }
 
 /** Desloca a malha em y (mm). */
+/** Coletor refnet: coletores de gás (em cima) e de líquido (embaixo) isolados, com 8 saídas; y de 0 a A. */
+function refnetColetor(b: MeshBuilder, md: HvacModel) {
+  const { a: A, l: L, p: P } = md;
+  const FOAM: C = [74, 77, 82];
+  const z0 = -P / 2 + P * 0.32;
+  const n = 8;
+  for (const [y, d, dp] of [
+    [A * 0.68, A * 0.62, 22],
+    [A * 0.24, A * 0.42, 14],
+  ] as [number, number, number][]) {
+    // Corpo isolado, entrada pela esquerda e tampa à direita.
+    cyl(b, [-L / 2 + 40 + (L - 70) / 2, y, z0], 0, d, L - 70, FOAM, 24);
+    cyl(b, [-L / 2 + 20, y, z0], 0, d * 0.55, 40, CU, 16);
+    cyl(b, [L / 2 - 15, y, z0], 0, d * 0.7, 30, FOAM, 16);
+    // Saídas para a frente (+z): pontas de cobre com redução.
+    for (let k = 0; k < n; k++) {
+      const x = -L / 2 + 70 + ((L - 130) * (k + 0.5)) / n;
+      const lz = P / 2 - z0;
+      cyl(b, [x, y, z0 + d / 2 + (lz - d / 2) / 2 - 10], 2, dp + 6, lz - d / 2 - 20, FOAM, 14);
+      cyl(b, [x, y, P / 2 - 10], 2, dp * 0.55, 20, CU, 12);
+    }
+  }
+}
+
 function shiftY(mesh: ComponentMesh, dy: number): ComponentMesh {
   for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] += dy;
   return mesh;
@@ -1067,6 +1091,9 @@ export function hvacMesh(
       break;
     case "torre":
       torre(b, md);
+      break;
+    case "refnetColetor":
+      refnetColetor(b, md);
       break;
   }
   return shiftY(b.build(), -md.a / 2);
