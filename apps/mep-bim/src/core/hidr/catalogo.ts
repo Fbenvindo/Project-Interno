@@ -40,6 +40,7 @@ import {
   valvulaPe,
   ventosaBronze,
 } from "./valvulas";
+import { BOMBA_FAMILIES } from "./bombasCatalogo";
 
 type Params = Record<string, string | number>;
 
@@ -64,8 +65,10 @@ interface Modelo {
 export interface HidrFamily {
   id: string;
   label: string;
-  /** Grupo da biblioteca (todas em "Hidráulica"). */
+  /** Grupo da biblioteca ("Hidráulica"; bombas de incêndio em "Incêndio"). */
   group: string;
+  /** Disciplina (padrão: hidráulica). */
+  discipline?: "hidraulica" | "incendio";
   mounting: Mounting;
   ifcType: string;
   predefinedType: string;
@@ -85,6 +88,8 @@ export interface HidrFamily {
   pontos?: PontoPeca[];
   /** Símbolo de planta reaproveitado de outro componente. */
   symbolOf?: string;
+  /** Valores de outros parâmetros que acompanham a escolha de uma opção (ex.: Modelo → Potência). */
+  vinculos?: Record<string, Record<string, Params>>;
 }
 
 const sel = (
@@ -750,6 +755,7 @@ export const HIDR_FAMILIES: HidrFamily[] = [
   ralosTigre,
   raloLinearTigre,
   ...pecas,
+  ...BOMBA_FAMILIES,
 ];
 for (const f of HIDR_FAMILIES) f.symbolOf ??= SIMBOLO[f.id];
 export const HIDR_BY_ID: Record<string, HidrFamily> = Object.fromEntries(
@@ -854,7 +860,7 @@ export function hidrDefs(): ComponentDef[] {
       id: f.id,
       group: f.group,
       label: f.label,
-      discipline: "hidraulica",
+      discipline: f.discipline ?? "hidraulica",
       ifcType: f.ifcType,
       predefinedType: f.predefinedType,
       mounting: f.mounting,
@@ -867,6 +873,7 @@ export function hidrDefs(): ComponentDef[] {
       params: f.params,
       brand: f.brand,
       symbolOf: f.symbolOf,
+      linked: f.vinculos,
     } satisfies ComponentDef;
   });
 }

@@ -467,6 +467,21 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
+      label: "Bombas",
+      buttons: [
+        loc("b-bc92", "BC-92 Schneider", "bomba", "bomba-bc92-schneider"),
+        loc("b-cr", "CR Grundfos", "bomba", "bomba-cr-grundfos"),
+        loc("b-megabloc", "Megabloc KSB", "bomba", "bomba-megabloc-ksb"),
+        loc("b-booster", "Booster", "bomba", "bomba-booster"),
+        loc("b-sp", "Submersa poço", "bomba", "bomba-sp-grundfos"),
+        loc("b-unilift", "Drenagem", "bomba", "bomba-unilift-grundfos"),
+        loc("b-xfp", "Esgoto XFP", "bomba", "bomba-xfp-sulzer"),
+        loc("b-sanimat", "Sanimat", "bomba", "estacao-sanimat-sulzer"),
+        loc("b-drainlift", "DrainLift", "bomba", "estacao-drainlift-wilo"),
+        loc("b-alpha2", "Circulador", "bomba", "bomba-alpha2-grundfos"),
+      ],
+    },
+    {
       label: "Ralos",
       buttons: [
         loc("cx-sifonada", "Caixa sifonada", "ralo", "caixa-sifonada-tigre"),
@@ -523,6 +538,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("sirene", "Sirene", "sirene", "sirene"),
         loc("hidrante", "Hidrante", "hidrante", "abrigo-hidrante"),
       ],
+    },
+    {
+      label: "Bombas",
+      buttons: [loc("b-incendio", "Conjunto de bombas", "bomba", "bomba-incendio-conjunto")],
     },
     {
       label: "Tubulações",

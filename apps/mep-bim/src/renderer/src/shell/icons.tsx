@@ -306,6 +306,13 @@ const P: Record<string, ReactNode> = {
       <path d="M3 10.5 H21 M3 13.5 H21" />
     </>
   ),
+  bomba: (
+    <>
+      <circle cx="10" cy="13" r="6" />
+      <path d="M10 7h9v4M7.5 11l5 2-5 2z" />
+      <path d="M5 21h10" />
+    </>
+  ),
   equipamento: (
     <>
       <rect x="4" y="4" width="16" height="16" rx="2" />

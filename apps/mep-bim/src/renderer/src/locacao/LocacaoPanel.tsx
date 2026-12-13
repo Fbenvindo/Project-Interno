@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DISCIPLINE_BY_ID } from "../../../core/disciplines";
 import { formatNumber } from "../../../core/format";
-import { COMPONENTS, COMPONENT_BY_ID, COMPONENT_GROUPS, MOUNTING_LABEL, type ComponentDef } from "../../../core/library";
+import { COMPONENTS, COMPONENT_BY_ID, COMPONENT_GROUPS, MOUNTING_LABEL, withLinked, type ComponentDef } from "../../../core/library";
 import { alternativeLabel, funcaoKey, paletteItems } from "../../../core/alternatives";
 import {
   CEILING_REF_LABEL,
@@ -620,7 +620,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 {p.name}
                 {p.unit ? ` (${p.unit})` : ""}
                 {p.options ? (
-                  <select value={String(params[p.name] ?? p.default)} onChange={(e) => setParams({ ...params, [p.name]: e.target.value })}>
+                  <select value={String(params[p.name] ?? p.default)} onChange={(e) => setParams(withLinked(def, params, p.name, e.target.value))}>
                     {p.options.map((o) => (
                       <option key={o}>{o}</option>
                     ))}
@@ -854,7 +854,7 @@ function PointEditor({
                   onChange={(e) =>
                     store.update(
                       ids,
-                      (pt) => ({ params: { ...pt.params, [p.name]: typeof p.default === "number" ? Number(e.target.value) : e.target.value } }),
+                      (pt) => ({ params: withLinked(d, pt.params, p.name, typeof p.default === "number" ? Number(e.target.value) : e.target.value) }),
                       `param:${p.name}`,
                     )
                   }

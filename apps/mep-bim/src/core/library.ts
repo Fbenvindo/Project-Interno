@@ -55,6 +55,8 @@ export interface ComponentDef {
   mesh?: ComponentMesh;
   /** Componente cujo símbolo de planta é reaproveitado. */
   symbolOf?: string;
+  /** Parâmetros que acompanham a escolha de uma opção: linked[param][opção] = valores dos outros parâmetros. */
+  linked?: Record<string, Record<string, Record<string, string | number>>>;
   /** Símbolo de planta da própria família (linhas simbólicas do Revit): polilinhas em mm, eixos X e Z do app, centradas como a malha. */
   planLines?: [number, number][][];
   /** Origem externa: famílias do Revit (.sebfam) ou elementos lidos de um IFC. */
@@ -64,6 +66,16 @@ export interface ComponentDef {
   /** Fabricante e modelo. */
   brand?: string;
   model?: string;
+}
+
+/** Novo valor de um parâmetro com os que acompanham a opção escolhida (ComponentDef.linked). */
+export function withLinked(
+  def: Pick<ComponentDef, "linked"> | undefined,
+  params: Record<string, string | number>,
+  name: string,
+  v: string | number,
+): Record<string, string | number> {
+  return { ...params, [name]: v, ...(def?.linked?.[name]?.[String(v)] ?? {}) };
 }
 
 const P = {
