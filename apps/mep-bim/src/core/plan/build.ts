@@ -243,7 +243,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
    */
   const realMeshes: { id: number; mesh: SceneMesh; layer: string; color: string }[] = [];
   /** Real: contornos das caixas de passagem (a linha de centro dos eletrodutos para na borda). */
-  const boxFootprints: P2[][] = [];
+  /** Real: contornos (vistos de cima) de caixas, peças e equipamentos onde a linha de centro para. */
+  const stopFootprints: P2[][] = [];
   const realRunVis = real ? runVisuals(input.runs, input.points, input.boxes ?? [], input.installSettings) : [];
   const bo = input.beams;
 
@@ -476,7 +477,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (real && !own) {
       // Real: a peça no tamanho real (caixa da tomada, luminária, louça, equipamento).
       // A peça do 3D (placa, caixa, luminária, equipamento), vista de cima.
-      realMeshes.push({ id: p.id, mesh: visualMesh(pointVisuals([p], input.runs)[0]), layer: `${prefix}-PONTOS`, color });
+      const mesh = visualMesh(pointVisuals([p], input.runs)[0]);
+      realMeshes.push({ id: p.id, mesh, layer: `${prefix}-PONTOS`, color });
+      const hull = meshFootprint(mesh, plan);
+      if (hull) stopFootprints.push(hull);
     } else if (own) {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
@@ -723,7 +727,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (v) realMeshes.push({ id, mesh: visualMesh(v), layer: "ELE-CAIXAS", color });
         // Contorno da caixa vista de cima: a linha de centro dos eletrodutos para nele.
         const [hw, hd] = [b.spec.dims[0] / 2000, b.spec.dims[1] / 2000];
-        boxFootprints.push([-1, 1, 1, -1].map((su, i): P2 => {
+        stopFootprints.push([-1, 1, 1, -1].map((su, i): P2 => {
           const sv = i < 2 ? -1 : 1;
           return [at[0] + r[0] * su * hw + f[0] * sv * hd, at[1] + r[1] * su * hw + f[1] * sv * hd];
         }));
@@ -784,14 +788,21 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       realMeshes.push({ id: v.id, mesh, layer: `${LAYER_PREFIX[t.discipline]}-TRECHOS`, color: PRINT_COLOR[t.discipline] });
     }
     prims.push(...projectRealMeshes(realMeshes, plan));
-    if (boxFootprints.length) {
+    if (stopFootprints.length) {
+      // Em todas as instalações: a linha de centro para na borda da peça em que o trecho chega
+      // (tem um vértice dentro dela); a que só passa por cima/baixo de outra peça segue inteira.
       const clipped: Prim[] = [];
       for (const q of prims) {
         if (!q.layer.endsWith("-EIXOS") || q.t !== "poly") {
           clipped.push(q);
           continue;
         }
-        for (const pts of clipOutside(q.pts, boxFootprints)) clipped.push({ ...q, pts, closed: false });
+        const hit = stopFootprints.filter((f) => q.pts.some((v) => nearPolygon(v, f, 0.01)));
+        if (!hit.length) {
+          clipped.push(q);
+          continue;
+        }
+        for (const pts of clipOutside(q.pts, hit)) clipped.push({ ...q, pts, closed: false });
       }
       prims.length = 0;
       prims.push(...clipped);
@@ -1037,4 +1048,39 @@ function clipOutside(pts: P2[], polys: P2[][]): P2[][] {
   }
   flush();
   return out;
+}
+
+/** Contorno convexo, visto de cima, de uma peça do 3D (metros da planta). */
+function meshFootprint(mesh: SceneMesh, plan: (v: Vec3) => P2): P2[] | null {
+  const pts: P2[] = [];
+  const pos = mesh.positions;
+  for (let i = 0; i + 2 < pos.length; i += 3) pts.push(plan([pos[i], pos[i + 1], pos[i + 2]]));
+  if (pts.length < 3) return null;
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list: P2[]) => {
+    const h: P2[] = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 1e-12) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  const hull = [...half(pts), ...half([...pts].reverse())];
+  return hull.length >= 3 ? hull : null;
+}
+
+/** Ponto dentro do polígono ou a menos de `tol` da borda. */
+function nearPolygon(p: P2, poly: P2[], tol: number): boolean {
+  if (pointInPolygon(p, poly)) return true;
+  for (let k = 0; k < poly.length; k++) {
+    const a = poly[k];
+    const b = poly[(k + 1) % poly.length];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < tol) return true;
+  }
+  return false;
 }

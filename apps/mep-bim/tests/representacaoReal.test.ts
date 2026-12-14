@@ -87,3 +87,34 @@ describe("planta real: eletrodutos e caixa de passagem", () => {
     expect(pipePts.some((q) => Math.abs(q[1] - (c[1] - half)) < 2e-3 && Math.abs(q[0]) < half)).toBe(true);
   });
 });
+
+describe("planta real: linha de centro para na borda das peças (todas as instalações)", () => {
+  const pt = (componentId: string, position: [number, number, number], refLevel = 0): PlacedPoint => ({ id: newPointId(), guid: newGuid(), componentId, tag: "P", position, rotation: 0, height: 0, refLevel, storey: "T", system: "", params: {} });
+  const mk = (typeId: string, label: string, w: number, h: number, vertices: [number, number, number][]): Run => ({ id: newRunId(), guid: newGuid(), typeId, tag: "T", size: { label, width: w, height: h }, system: "", slope: 0, vertices, params: {} });
+  const plan = (points: PlacedPoint[], runs: Run[]) =>
+    buildPlan({ elements: [], meshes: new Map(), cs: new CoordinateSystem(), storeyLevels: [{ name: "T", level: 0 }], storey: "T", cutHeight: 1.2, points, runs, scale: 50, disciplines: new Set(["hidraulica", "hvac", "eletrica"] as const), labels: { tags: false, circuits: false, power: false, sizes: false }, mepStyle: "real" });
+  const axisPts = (d: ReturnType<typeof plan>) => d.prims.filter((p) => p.layer.endsWith("-EIXOS")).flatMap((p) => (p.t === "poly" ? p.pts : []));
+
+  it("esgoto chegando à bacia sanitária", () => {
+    // Bacia 380×650 centrada em (2, 0) da planta (z = 0).
+    const d = plan([pt("bacia-sanitaria", [2, 0, 0])], [mk("esgoto", "Ø100", 100, 100, [[-1, 0.05, 0], [2, 0.05, 0]])]);
+    const xs = axisPts(d).map((q) => q[0]);
+    expect(Math.max(...xs)).toBeLessThan(2 - 0.15);
+    expect(Math.max(...xs)).toBeGreaterThan(2 - 0.21);
+  });
+
+  it("duto chegando ao difusor do forro", () => {
+    const d = plan([pt("difusor-6060", [3, 2.8, 0], 2.8)], [mk("duto-retangular", "300×200", 300, 200, [[0, 2.6, 0], [3, 2.6, 0]])]);
+    const xs = axisPts(d).map((q) => q[0]);
+    expect(xs.length).toBeGreaterThan(0);
+    expect(Math.max(...xs)).toBeLessThan(3 - 0.25);
+  });
+
+  it("trecho que só passa por cima da peça segue inteiro", () => {
+    const d = plan([pt("bacia-sanitaria", [2, 0, 0])], [mk("agua-fria", "Ø25", 25, 25, [[0, 0.5, 0], [4, 0.5, 0]])]);
+    const xs = axisPts(d).map((q) => q[0]);
+    expect(Math.min(...xs)).toBeCloseTo(0, 3);
+    expect(Math.max(...xs)).toBeCloseTo(4, 3);
+    expect(d.prims.filter((p) => p.layer.endsWith("-EIXOS"))).toHaveLength(1);
+  });
+});
