@@ -221,6 +221,8 @@ export interface SheetDef {
   folds?: boolean;
   /** Lado do nome e da escala embaixo das vistas; padrão: à esquerda. */
   caption?: import("./plan/sheet").CaptionAlign;
+  /** Legenda e carimbo em coluna à direita (padrão) ou faixa no rodapé. */
+  legend?: import("./plan/sheet").LegendPlacement;
 }
 
 let sheetSeq = 0;

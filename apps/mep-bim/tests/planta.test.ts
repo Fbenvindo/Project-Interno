@@ -253,8 +253,8 @@ describe("prancha e DXF", () => {
     expect(a2.svg).toContain("Edifício Exemplo");
     expect(a2.svg).toContain("1:50");
     expect(a2.svg).toContain(`data-id="${d.prims.find((p) => p.layer === "ELE-PONTOS")!.id}"`);
-    expect(renderSheet(d, "A4", info).fits).toBe(false);
-    expect(renderSheet({ ...d, scale: 100 }, "A4", info).fits).toBe(true);
+    expect(renderSheet(d, "A4", info, null, null, "rodape").fits).toBe(false);
+    expect(renderSheet({ ...d, scale: 100 }, "A4", info, null, null, "rodape").fits).toBe(true);
   });
 
   it("DXF R12 válido, em mm, com camadas e textos acentuados escapados", () => {

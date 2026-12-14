@@ -60,3 +60,45 @@ describe("legenda da folha", () => {
       );
   });
 });
+
+describe("legenda em seções", () => {
+  it("separa pontos e infraestrutura, com título quando há as duas", () => {
+    const infra: LegendItem = {
+      key: "eld",
+      group: "infra",
+      label: "Eletroduto PVC rígido — embutido na laje",
+      color: "#c05000",
+      prims: [{ t: "line", a: [-4, 0], b: [4, 0] }],
+    };
+    const d: PlanDrawing = {
+      prims: [],
+      bounds: null,
+      legend: [infra, tall(1)],
+      scale: 50,
+      storey: "Térreo",
+      cutHeight: 1.2,
+    };
+    const svg = renderSheet(d, "A1", {
+      project: "",
+      drawing: "",
+      date: "",
+      author: "",
+    } as never).svg;
+    expect(svg.indexOf(">PONTOS<")).toBeGreaterThan(0);
+    expect(svg.indexOf(">INFRAESTRUTURA<")).toBeGreaterThan(
+      svg.indexOf(">PONTOS<"),
+    );
+    expect(svg.indexOf("Eletroduto PVC")).toBeGreaterThan(
+      svg.indexOf(">INFRAESTRUTURA<"),
+    );
+    // Só pontos: sem títulos de seção
+    expect(
+      renderSheet({ ...d, legend: [tall(1)] }, "A1", {
+        project: "",
+        drawing: "",
+        date: "",
+        author: "",
+      } as never).svg,
+    ).not.toContain(">PONTOS<");
+  });
+});

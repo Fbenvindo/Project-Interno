@@ -243,6 +243,48 @@ export function modulesText(modules: ModuleKind[]): string {
 export const assemblyDescription = (a: DeviceAssembly) =>
   `${modulesText(a.modules)} — ${boxLabel(a)}${(a.extra ?? []).map((e) => ` + ${modulesText(e.modules)} — ${boxLabel({ install: a.install, box: e.box })} (h = ${Math.round(e.height)} mm)`).join("")}${a.weatherproof ? ` — à prova de tempo ${WEATHERPROOF_IP}` : ""}`;
 
+/** Nome do módulo na legenda: singular e plural ("1 tomada 2P+T 10A", "2 tomadas 2P+T 10A"). */
+const MODULE_NOUN: Record<ModuleKind, [string, string]> = {
+  "tomada-10a": ["tomada 2P+T 10A", "tomadas 2P+T 10A"],
+  "tomada-20a": ["tomada 2P+T 20A", "tomadas 2P+T 20A"],
+  "int-simples": ["interruptor simples", "interruptores simples"],
+  "int-paralelo": ["interruptor paralelo", "interruptores paralelos"],
+  "int-intermediario": ["interruptor intermediário", "interruptores intermediários"],
+  "int-bipolar": ["interruptor bipolar", "interruptores bipolares"],
+  "int-campainha": ["pulsador de campainha", "pulsadores de campainha"],
+  forca: ["ponto de força", "pontos de força"],
+  dados: ["ponto de dados/telefone RJ45", "pontos de dados/telefone RJ45"],
+  tv: ["ponto de TV", "pontos de TV"],
+  cego: ["módulo cego", "módulos cegos"],
+};
+
+/** Caixa no texto do conjunto: 4x2", 4x4", 20x20x12 cm; aparente (condulete) indicado. */
+const boxShort = (install: Install, box: BoxSize) => `${box === "20x20" ? "20x20x12 cm" : `${box}"`}${install === "aparente" ? " aparente (condulete)" : ""}`;
+
+/** Altura no texto do conjunto: baixa/média/alta nas alturas padrão; senão em mm. */
+export function heightWord(heightMm: number): string {
+  const p = HEIGHT_PRESETS.find((x) => Math.abs(x.mm - heightMm) < 1);
+  return p ? p.label.toLowerCase() : `${Math.round(heightMm)} mm`;
+}
+
+/** "2 tomadas 2P+T 10A e 1 interruptor simples". */
+export function modulesPhrase(modules: ModuleKind[]): string {
+  const counts = new Map<ModuleKind, number>();
+  for (const m of modules) counts.set(m, (counts.get(m) ?? 0) + 1);
+  const parts = [...counts.entries()].map(([m, n]) => `${n} ${MODULE_NOUN[m][n > 1 ? 1 : 0]}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} e ${parts[parts.length - 1]}` : (parts[0] ?? "");
+}
+
+/**
+ * Texto do conjunto na legenda: "Cj. 4x2" com 2 tomadas 2P+T 10A, h = média." Com caixas em
+ * outras alturas, uma frase por caixa (da mais baixa para a mais alta).
+ */
+export function assemblyText(a: DeviceAssembly, heightMm: number): string {
+  const boxes = [{ box: a.box, modules: a.modules, height: heightMm }, ...(a.extra ?? [])].sort((x, y) => x.height - y.height);
+  const text = boxes.map((b) => `Cj. ${boxShort(a.install, b.box)} com ${modulesPhrase(b.modules)}, h = ${heightWord(b.height)}`).join("; ");
+  return `${text}${a.weatherproof ? `, à prova de tempo ${WEATHERPROOF_IP}` : ""}.`;
+}
+
 /** Altura do ponto na simbologia: baixa (até 0,60 m), média (até 1,50 m) ou alta. */
 export type HeightLevel = "baixa" | "media" | "alta";
 export const heightLevel = (heightMm: number): HeightLevel => (heightMm <= 600 ? "baixa" : heightMm <= 1500 ? "media" : "alta");

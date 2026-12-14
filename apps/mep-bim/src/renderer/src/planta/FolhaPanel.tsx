@@ -152,6 +152,13 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             <input type="checkbox" checked={sheet.folds !== false} onChange={(e) => set("folds", e.target.checked)} /> Marcas de dobra (NBR 16752)
           </label>
         )}
+        <label className="field" title="Onde ficam a legenda e o carimbo">
+          <span>Legenda</span>
+          <select value={sheet.legend ?? "coluna"} onChange={(e) => set("legend", e.target.value as SheetDef["legend"])}>
+            <option value="coluna">Coluna à direita</option>
+            <option value="rodape">Faixa no rodapé</option>
+          </select>
+        </label>
         <label className="field" title="Nome e escala embaixo de cada vista">
           <span>Título das vistas</span>
           <select value={sheet.caption ?? "esquerda"} onChange={(e) => set("caption", e.target.value as SheetDef["caption"])}>

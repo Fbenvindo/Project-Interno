@@ -6,7 +6,7 @@
 // tracejado no piso). Demais disciplinas: símbolos simples com sigla. Confira
 // com o padrão gráfico do escritório antes de emitir pranchas.
 import type { ComponentDef } from "../library";
-import { assemblyBoxes, boxLabel, heightLevel, MODULES, modulesText, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
+import { assemblyBoxes, assemblyText, heightLevel, MODULES, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
 import type { SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 
@@ -368,9 +368,6 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     footprint: false,
     prims,
     labelOffset: out + (y + 1.8) * k,
-    description: boxes
-      .map((b) => `${modulesText(b.modules)} (h = ${Math.round(b.height)} mm) — ${boxLabel({ install: asm.install, box: b.box })}`)
-      .join(" + ")
-      .concat(asm.weatherproof ? " — à prova de tempo IP55" : ""),
+    description: assemblyText(asm, heightMm),
   };
 }

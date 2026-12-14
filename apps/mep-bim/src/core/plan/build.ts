@@ -559,14 +559,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       });
     }
 
+    const infraGroup = def.ifcType === "IFCJUNCTIONBOX" ? ({ group: "infra" } as const) : {};
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : def.id;
     if (real && !own && !symToo) {
-      if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
+      if (!legend.has(legendKey)) legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
     } else if (!legend.has(legendKey) && own) {
-      legend.set(legendKey, { key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
+      legend.set(legendKey, { ...infraGroup, key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
     } else if (!legend.has(legendKey)) {
       const lp: SymbolPrim[] = sym.footprint ? [{ t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }, ...sym.prims] : sym.prims.map((s) => shiftSymbol(s, wall ? -1.5 : 0));
-      legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: lp });
+      legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: lp });
     }
   }
 
@@ -655,7 +656,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (!labelSeg || l > labelSeg.len) labelSeg = l < 1e-3 ? { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 } : { a, b, len: l };
         const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}`;
-        if (!legend.has(key)) legend.set(key, { key, label: t.label, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }] });
+        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: t.label, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }] });
         return;
       }
       const a0 = plan(axis ? axis[i].a : s.start);
@@ -676,7 +677,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         else chains.push({ pts: [a0, b0, ...arc], id });
         if (!labelSeg || len0 > labelSeg.len) labelSeg = { a: a0, b: b0, len: len0 };
         const key = `${t.id}-real`;
-        if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
+        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
         return;
       }
       // Eletroduto flexível: chega ao centro da caixa (não é recortado no contorno do símbolo).
@@ -706,7 +707,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         pushSymbol(sym, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
         if (!neighbor && !labelSeg) labelSeg = { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 };
         const key = `riser-${kind}`;
-        if (!legend.has(key)) legend.set(key, { key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
+        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
@@ -725,7 +726,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
           t.profile === "retangular"
             ? [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }]
             : LEGEND_LINE;
-        legend.set(key, { key, label: `${t.label}${where}`, color, prims: lp, dashed: onFloor, dashdot });
+        legend.set(key, { group: "infra", key, label: `${t.label}${where}`, color, prims: lp, dashed: onFloor, dashdot });
       }
     });
     if (tray && trayVerts.length >= 2) trayParts.push({ ...run, vertices: trayVerts });
@@ -770,7 +771,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (t.segmentPredefined === "CABLETRAYSEGMENT") continue; // bandejas: o tê sai do encontro dos contornos
     if (real) continue; // real: o tê aparece no encontro das faixas
     pushSymbol(TEE_MARK, plan(fit.position), [1, 0], [0, 1], `${LAYER_PREFIX[t.discipline]}-TRECHOS`, PRINT_COLOR[t.discipline]);
-    if (!legend.has("te")) legend.set("te", { key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
+    if (!legend.has("te")) legend.set("te", { group: "infra", key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
   }
 
   // ---- Caixas de passagem -------------------------------------------------------------------
@@ -796,7 +797,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         prims.push({ t: "text", p: [at[0] + f[0] * 3.6 * m, at[1] + f[1] * 3.6 * m], text: b.tag, height: 1.5 * m, anchor: "middle", layer: "ELE-TEXTOS", color, id });
       }
       const key = `caixa-${b.spec.kind}`;
-      if (!legend.has(key)) legend.set(key, { key, label: BOX_LABEL[b.spec.kind], color, prims: BOX_SYMBOL[b.spec.kind] });
+      if (!legend.has(key)) legend.set(key, { group: "infra", key, label: BOX_LABEL[b.spec.kind], color, prims: BOX_SYMBOL[b.spec.kind] });
     }
   }
 
@@ -1033,7 +1034,9 @@ function shiftSymbol(s: SymbolPrim, dy: number): SymbolPrim {
 
 const LEGEND_ORDER = DISCIPLINES.map((d) => PRINT_COLOR[d.id]);
 function sortLegend(items: LegendItem[]): LegendItem[] {
-  return items.sort((a, b) => LEGEND_ORDER.indexOf(a.color) - LEGEND_ORDER.indexOf(b.color) || a.label.localeCompare(b.label, "pt-BR"));
+  // Pontos primeiro, depois a infraestrutura (eletrodutos, eletrocalhas, caixas, prumadas).
+  const g = (l: LegendItem) => (l.group === "infra" ? 1 : 0);
+  return items.sort((a, b) => g(a) - g(b) || LEGEND_ORDER.indexOf(a.color) - LEGEND_ORDER.indexOf(b.color) || a.label.localeCompare(b.label, "pt-BR"));
 }
 
 export function boundsOf(prims: Prim[]): PlanDrawing["bounds"] {

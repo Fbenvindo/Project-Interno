@@ -50,6 +50,8 @@ export interface LegendItem {
   dashed?: boolean;
   /** Traço-ponto (eletroduto aparente). */
   dashdot?: boolean;
+  /** Seção da legenda: pontos (padrão) ou infraestrutura (trechos, caixas de passagem, prumadas). */
+  group?: "pontos" | "infra";
 }
 
 export interface PlanDrawing {

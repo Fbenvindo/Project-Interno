@@ -61,8 +61,7 @@ describe("caixas do mesmo ponto em alturas diferentes", () => {
     expect(s.labelOffset).toBeGreaterThan(
       assemblySymbol(baixa42, 300).labelOffset,
     );
-    expect(s.description).toContain("h = 300 mm");
-    expect(s.description).toContain("h = 2000 mm");
+    expect(s.description).toBe('Cj. 4x2" com 1 tomada 2P+T 10A, h = baixa; Cj. 4x2" com 1 tomada 2P+T 10A, h = alta.');
   });
 
   it("4×2 baixa + 4×4 média: a 4×4 abre em dois depois da 4×2", () => {
