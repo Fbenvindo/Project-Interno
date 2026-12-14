@@ -79,3 +79,23 @@ describe("descida até o ponto", () => {
     expect(d.legend.some((l) => l.key.startsWith("riser"))).toBe(false);
   });
 });
+
+describe("simbólica: infraestrutura não entra nos símbolos", () => {
+  it("dois eletrodutos pelo mesmo lado da caixa de teto (lado a lado) param na borda; pena 0,4 mm", () => {
+    const Y = 2.9;
+    const cp = { id: -10, guid: newGuid(), componentId: "caixa-passagem-teto", tag: "CP1", position: [0, Y, 0] as [number, number, number], rotation: 0, height: 0, refLevel: Y, storey: "T", system: "", params: {} };
+    const mk = (tag: string, vertices: [number, number, number][]): Run => ({ id: newRunId(), guid: newGuid(), typeId: "eletroduto-pvc", tag, size: { label: "Ø25", width: 25, height: 25 }, system: "", slope: 0, vertices, params: {}, install: { mode: "entreforro" } });
+    const runs = [mk("ELD-1", [[0, Y, 0], [0, Y, -2]]), mk("ELD-2", [[0, Y, 0], [0, Y, -2], [1, Y, -2]]), mk("ELD-3", [[0, Y, 0], [2, Y, 0]])];
+    const d = buildPlan({ elements: [], meshes: new Map(), cs: new CoordinateSystem(), storeyLevels: LEVELS, storey: "T", cutHeight: 1.2, points: [cp], runs, scale: 50, disciplines: new Set(["eletrica"] as const), labels: { tags: false, circuits: false, power: false, sizes: false }, mepStyle: "simbolica" });
+    const sym = d.prims.filter((p) => p.id === cp.id && p.t === "poly").flatMap((p) => (p.t === "poly" ? p.pts : []));
+    const [x0, x1] = [Math.min(...sym.map((q) => q[0])), Math.max(...sym.map((q) => q[0]))];
+    const [y0, y1] = [Math.min(...sym.map((q) => q[1])), Math.max(...sym.map((q) => q[1]))];
+    const lines = d.prims.filter((p) => p.layer === "ELE-TRECHOS" && (p.t === "line" || p.t === "poly"));
+    expect(lines.length).toBeGreaterThan(2);
+    for (const p of lines) {
+      expect(p.t !== "text" && p.weight).toBe(0.4);
+      const pts = p.t === "line" ? [p.a, p.b] : p.t === "poly" ? p.pts : [];
+      for (const q of pts) expect(q[0] > x0 + 1e-4 && q[0] < x1 - 1e-4 && q[1] > y0 + 1e-4 && q[1] < y1 - 1e-4).toBe(false);
+    }
+  });
+});

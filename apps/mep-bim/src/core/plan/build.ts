@@ -661,7 +661,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (arc.length) {
         const next = segs[i + 1];
         const st = lineStyle(len0 < 0.001 && next ? (next.start[1] + next.end[1]) / 2 : (s.start[1] + s.end[1]) / 2);
-        prims.push({ t: "poly", pts: [b0, ...arc], closed: false, weight: PEN.mep, dashed: st.onFloor, dashdot: st.dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "poly", pts: [b0, ...arc], closed: false, weight: PEN.infra, dashed: st.onFloor, dashdot: st.dashdot, layer: `${prefix}-TRECHOS`, color, id });
       }
       if (len0 < 0.001) {
         // Trecho vertical: marca de subida/descida em relação ao trecho horizontal vizinho.
@@ -686,9 +686,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (t.profile === "retangular") {
         const w = run.size.width / 1000;
         const n: P2 = [(-(b[1] - a[1]) / len) * (w / 2), ((b[0] - a[0]) / len) * (w / 2)];
-        prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.mep, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
       } else {
-        prims.push({ t: "line", a, b, weight: PEN.mep, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "line", a, b, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
       }
       if (!labelSeg || len > labelSeg.len) labelSeg = { a, b, len };
       const key = `${t.id}-${style}`;
@@ -788,6 +788,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555" });
     }
   }
+
+  // Simbólica: a linha da infraestrutura não aparece por dentro dos símbolos (caixas, pontos, subidas).
+  // Eletroduto flexível: continua chegando ao centro da caixa.
+  if (!real) hideRunsInSymbols(prims, new Set(input.runs.filter((r) => RUN_TYPE_BY_ID[r.typeId]?.flexible).map((r) => r.id)));
 
   // ---- Real: peças dos trechos e projeção de todas as peças -------------------------------------
   if (real) {
@@ -1101,4 +1105,48 @@ function nearPolygon(p: P2, poly: P2[], tol: number): boolean {
     if (Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < tol) return true;
   }
   return false;
+}
+
+/**
+ * Corta as linhas das infraestruturas (camada -TRECHOS, pena de infraestrutura) onde passam por
+ * dentro de um símbolo: contornos fechados e círculos dos pontos, das caixas e das subidas/descidas.
+ */
+function hideRunsInSymbols(prims: Prim[], keep: Set<number>) {
+  const holes: { poly: P2[]; box: [number, number, number, number] }[] = [];
+  const add = (poly: P2[]) => {
+    const xs = poly.map((q) => q[0]);
+    const ys = poly.map((q) => q[1]);
+    holes.push({ poly, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+  };
+  for (const p of prims) {
+    const sym = p.layer.endsWith("-PONTOS") || p.layer.endsWith("-CAIXAS") || (p.layer.endsWith("-TRECHOS") && p.t === "circle");
+    if (!sym) continue;
+    if (p.t === "circle" && p.r > 1e-4) add(Array.from({ length: 32 }, (_, i): P2 => [p.c[0] + p.r * Math.cos((i / 32) * Math.PI * 2), p.c[1] + p.r * Math.sin((i / 32) * Math.PI * 2)]));
+    else if (p.t === "poly" && p.closed && p.pts.length >= 3) add(p.pts);
+  }
+  if (!holes.length) return;
+  const out: Prim[] = [];
+  for (const q of prims) {
+    const rid = q.id != null ? runIdOfElement(q.id) : null;
+    const isRun = q.layer.endsWith("-TRECHOS") && (q.t === "line" || (q.t === "poly" && !q.closed)) && q.weight === PEN.infra && !(rid != null && keep.has(rid));
+    if (!isRun) {
+      out.push(q);
+      continue;
+    }
+    const pts: P2[] = q.t === "line" ? [q.a, q.b] : q.t === "poly" ? q.pts : [];
+    const xs = pts.map((v) => v[0]);
+    const ys = pts.map((v) => v[1]);
+    const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const hit = holes.filter((h) => h.box[0] <= x1 && h.box[2] >= x0 && h.box[1] <= y1 && h.box[3] >= y0).map((h) => h.poly);
+    if (!hit.length) {
+      out.push(q);
+      continue;
+    }
+    for (const pc of clipOutside(pts, hit)) {
+      if (Math.hypot(pc[pc.length - 1][0] - pc[0][0], pc[pc.length - 1][1] - pc[0][1]) < 1e-5 && pc.length < 3) continue;
+      out.push(q.t === "line" ? { ...q, a: pc[0], b: pc[pc.length - 1] } : { ...q, pts: pc });
+    }
+  }
+  prims.length = 0;
+  prims.push(...out);
 }

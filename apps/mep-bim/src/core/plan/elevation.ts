@@ -355,8 +355,8 @@ export function buildSection(input: SectionInput): PlanDrawing {
         const c: P2 = [A.u + (B.u - A.u) * s, A.v + (B.v - A.v) * s];
         if (!uRange(c[0])) return;
         if (rect)
-          prims.push({ t: "poly", pts: [[c[0] - wd / 2, c[1] - ht / 2], [c[0] + wd / 2, c[1] - ht / 2], [c[0] + wd / 2, c[1] + ht / 2], [c[0] - wd / 2, c[1] + ht / 2]], closed: true, weight: PEN.mep, layer: `${prefix}-TRECHOS`, color, id });
-        else prims.push({ t: "circle", c, r: Math.max(wd / 2, 0.4 * m), weight: PEN.mep, fill: color, layer: `${prefix}-TRECHOS`, color, id });
+          prims.push({ t: "poly", pts: [[c[0] - wd / 2, c[1] - ht / 2], [c[0] + wd / 2, c[1] - ht / 2], [c[0] + wd / 2, c[1] + ht / 2], [c[0] - wd / 2, c[1] + ht / 2]], closed: true, weight: PEN.infra, layer: `${prefix}-TRECHOS`, color, id });
+        else prims.push({ t: "circle", c, r: Math.max(wd / 2, 0.4 * m), weight: PEN.infra, fill: color, layer: `${prefix}-TRECHOS`, color, id });
         if (input.labels?.sizes !== false)
           prims.push({ t: "text", p: [c[0] + Math.max(wd, 1.5 * m), c[1] + Math.max(ht, 1.5 * m)], text: `${run.tag} ${run.size.label}`, height: 1.6 * m, anchor: "start", layer: `${prefix}-TEXTOS`, color, id });
         return;
@@ -368,14 +368,14 @@ export function buildSection(input: SectionInput): PlanDrawing {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len < 1e-4) {
         // Trecho perpendicular ao plano: aparece como a seção do tubo.
-        if (uRange(a[0])) prims.push({ t: "circle", c: a, r: Math.max(wd / 2, 0.4 * m), weight: PEN.mep, layer: `${prefix}-TRECHOS`, color, id });
+        if (uRange(a[0])) prims.push({ t: "circle", c: a, r: Math.max(wd / 2, 0.4 * m), weight: PEN.infra, layer: `${prefix}-TRECHOS`, color, id });
         return;
       }
       const n: P2 = [(-(b[1] - a[1]) / len) * (ht / 2), ((b[0] - a[0]) / len) * (ht / 2)];
       if (ht >= 2 * m) {
-        pushEdge([a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], `${prefix}-TRECHOS`, color, PEN.mep, id);
-        pushEdge([a[0] - n[0], a[1] - n[1]], [b[0] - n[0], b[1] - n[1]], `${prefix}-TRECHOS`, color, PEN.mep, id);
-      } else pushEdge(a, b, `${prefix}-TRECHOS`, color, PEN.mep, id);
+        pushEdge([a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], `${prefix}-TRECHOS`, color, PEN.infra, id);
+        pushEdge([a[0] - n[0], a[1] - n[1]], [b[0] - n[0], b[1] - n[1]], `${prefix}-TRECHOS`, color, PEN.infra, id);
+      } else pushEdge(a, b, `${prefix}-TRECHOS`, color, PEN.infra, id);
     });
   }
 
