@@ -99,6 +99,7 @@ const SYMBOLS: Record<string, Omit<SymbolDef, "description">> = {
   "saida-esgoto-parede": { footprint: false, prims: [circle(1.5, true, [0, 1.5])], labelOffset: 4.5 },
   "ponto-gas": { footprint: false, prims: [circle(1.5, false, [0, 1.5]), text("G", [0, 1.5], 1.2)], labelOffset: 4.5 },
   "ralo-sifonado": { footprint: false, prims: [circle(1.5), ...x(1.05)], labelOffset: 3 },
+  bomba: { footprint: true, prims: [circle(1.8), { t: "poly", pts: [[-1.1, -1.4], [1.8, 0], [-1.1, 1.4]], closed: true, fill: true }], labelOffset: 4 },
   "peca-tanque-coluna": { footprint: true, prims: [text("TQ", [0, 0], 1.4)], labelOffset: 4 },
   "peca-maquina-lavar-roupa": { footprint: true, prims: [circle(1.6), text("MLR", [0, 0], 0.9)], labelOffset: 4 },
   "peca-maquina-lavar-louca": { footprint: true, prims: [text("MLL", [0, 0], 1.2)], labelOffset: 4 },

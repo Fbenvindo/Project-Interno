@@ -20,7 +20,9 @@ export type HvacKind =
   | "condVrf"
   | "chillerAr"
   | "chillerAgua"
-  | "torre";
+  | "torre"
+  | "refnetColetor"
+  | "caixaSplit";
 
 export interface HvacModel {
   /** Texto da opção no app (único na família). */
@@ -33,6 +35,11 @@ export interface HvacModel {
   panel?: [number, number, number];
   /** Variante de forma: piso embutido (sem gabinete), condensadora de descarga frontal. */
   variant?: "embutido" | "frontal";
+  /** Caixa de embutir: profundidade do corpo dentro da parede, atrás do espelho (mm). */
+  corpo?: number;
+  /** Caixa de passagem do split: saídas do coletor de dreno (Ø25) e cor do plástico. */
+  saidas?: number;
+  cor?: "branco" | "preto";
 }
 
 export interface HvacFamily {
@@ -61,6 +68,21 @@ const m = (
 const dims = (a: number, l: number, p: number) => `${a}×${l}×${p}`;
 
 /** Opção do catálogo: "Fabricante Série (faixa) · A×L×P". */
+/** Caixa de passagem do split: L × A × P do fabricante; 10 mm fora da parede, o resto embutido. */
+const cxSplit = (
+  name: string,
+  l: number,
+  a: number,
+  prof: number,
+  saidas: number,
+  cor: "branco" | "preto",
+) =>
+  m(`${name} · ${l}×${a}×${prof}`, a, l, 10, {
+    corpo: prof - 10,
+    saidas,
+    cor,
+  });
+
 const opt = (
   name: string,
   a: number,
@@ -433,6 +455,47 @@ export const HVAC_FAMILIES: HvacFamily[] = [
     ],
     extra: [{ name: "Vazão", unit: "m³/h", default: 100 }, ...elec(7500, 380)],
   },
+  {
+    id: "refnet-coletor",
+    kind: "refnetColetor",
+    label: "Coletor refnet (VRF)",
+    mounting: "teto",
+    ifcType: "IFCPIPEFITTING",
+    predefinedType: "JUNCTION",
+    tagPrefix: "RF",
+    defaultHeight: 0,
+    // Envoltória do par de coletores (gás e líquido) com o isolamento, até 8 saídas.
+    // Comprimentos dos coletores de gás e de líquido conforme os desenhos dos kits KHRP26M.
+    models: [
+      opt("Daikin KHRP26M22H (índice < 200, até 4 saídas)", 190, 410, 170),
+      opt("Daikin KHRP26M33H (índice < 290, até 8 saídas)", 190, 670, 170),
+      opt("Daikin KHRP26M72H (índice 290–639, até 8 saídas)", 230, 755, 190),
+      opt("Daikin KHRP26M73H + 73HP (índice ≥ 640, até 8 saídas)", 230, 775, 200),
+    ],
+    extra: [{ name: "Saídas", default: 8 }],
+  },
+  {
+    id: "caixa-split",
+    kind: "caixaSplit",
+    label: "Caixa de ligação do split (parede)",
+    mounting: "parede",
+    ifcType: "IFCPIPEFITTING",
+    predefinedType: "JUNCTION",
+    tagPrefix: "CS",
+    defaultHeight: 1900,
+    // Caixa de passagem do split (embutida, 10 mm para fora da parede para o acabamento do
+    // reboco): linha frigorífica, dreno e cabo de interligação junto à evaporadora. Medidas
+    // L × A × P dos fabricantes (AC&A do Brasil e Joinsul); a Compac só tem medida de lojas.
+    models: [
+      cxSplit("AC&A Top 3S branca, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "branco"),
+      cxSplit("AC&A Top 3S preta, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "preto"),
+      cxSplit("AC&A Top 3S GR 38 branca (cód. 3558), 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "branco"),
+      cxSplit("AC&A Top 3S GR 38 preta (cód. 3559), 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "preto"),
+      cxSplit("Joinsul Facilit JCP33P", 330, 180, 60, 1, "preto"),
+      cxSplit("Joinsul Compac JCP30P (7.000–24.000 BTU/h; medida de lojas)", 300, 150, 60, 1, "preto"),
+    ],
+    extra: [],
+  },
 ];
 
 export const HVAC_BY_ID: Record<string, HvacFamily> = Object.fromEntries(
@@ -490,4 +553,88 @@ export function hvacDefs(): ComponentDef[] {
       params,
     };
   });
+}
+
+/** Conexão da linha frigorífica (e do dreno) no equipamento, no sistema local da malha (mm,
+ * centrado no ponto; x à direita, y para cima, z para a frente) com a normal de chegada e a
+ * folga da aproximação (m). */
+export interface HvacPort {
+  p: [number, number, number];
+  n: [number, number, number];
+  clear: number;
+}
+export function hvacPort(
+  componentId: string,
+  params?: Record<string, string | number>,
+): HvacPort | null {
+  const f = HVAC_BY_ID[componentId];
+  const md = hvacModel(componentId, params);
+  if (!f || !md) return null;
+  const { a: A, l: L, p: P } = md;
+  switch (f.kind) {
+    case "hiwall":
+      // Daikin FXAQ: furo Ø80 na parede atrás do canto inferior direito (70 mm da lateral,
+      // 49 mm acima da base); a tubulação chega por dentro da parede.
+      return { p: [L / 2 - 70, -A / 2 + 49, -P / 2], n: [0, 0, -1], clear: 0.06 };
+    case "condVrf":
+      if (md.variant === "frontal")
+        // VRV FIT / Mini: válvulas de serviço à direita, saída da tubulação pela abertura
+        // inferior direita da frente (89 mm de largura, 19 mm da lateral, 53–148 mm de altura).
+        return { p: [L / 2 - 63, -A / 2 + 100, P / 2], n: [0, 0, 1], clear: 0.25 };
+      // RXYQ-BRYM: abertura da tubulação na frente, embaixo à esquerda (159–299 mm da lateral,
+      // 85–213 mm de altura).
+      return { p: [-L / 2 + 229, -A / 2 + 150, P / 2], n: [0, 0, 1], clear: 0.3 };
+    case "condSplit": {
+      const yr = Math.min(28, A * 0.06);
+      return {
+        p: [L / 2 + 40, yr + (A - yr) * 0.17 - A / 2, P * 0.25],
+        n: [1, 0, 0],
+        clear: 0.2,
+      };
+    }
+    case "caixaSplit":
+      // Linha chega por dentro da parede, de cima, no corpo da caixa.
+      return { p: [0, 0, -P / 2 - (md.corpo ?? 70) / 2], n: [0, 1, 0], clear: 0 };
+    case "cassete4":
+    case "cassete2":
+    case "cassete1": {
+      const t = md.panel?.[2] ?? 0;
+      return { p: [L / 2, t / 2 + A * 0.55, -P * 0.3], n: [1, 0, 0], clear: 0.2 };
+    }
+    case "dutado":
+    case "teto":
+    case "teto4":
+    case "piso":
+    case "pisoDuto":
+      return { p: [L / 2, 0, -P * 0.25], n: [1, 0, 0], clear: 0.2 };
+    default:
+      return null;
+  }
+}
+/** Conexão em coordenadas do mundo (m) para um ponto locado. */
+export function hvacPortWorld(p: {
+  componentId: string;
+  params?: Record<string, string | number>;
+  position: [number, number, number];
+  rotation: number;
+}): { point: [number, number, number]; n: [number, number, number]; clear: number } | null {
+  const port = hvacPort(p.componentId, p.params);
+  if (!port) return null;
+  const c = Math.cos(p.rotation),
+    s = Math.sin(p.rotation);
+  const rot = (v: [number, number, number]): [number, number, number] => [
+    v[0] * c + v[2] * s,
+    v[1],
+    -v[0] * s + v[2] * c,
+  ];
+  const q = rot(port.p);
+  return {
+    point: [
+      p.position[0] + q[0] / 1000,
+      p.position[1] + q[1] / 1000,
+      p.position[2] + q[2] / 1000,
+    ],
+    n: rot(port.n),
+    clear: port.clear,
+  };
 }

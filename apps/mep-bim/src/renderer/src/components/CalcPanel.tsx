@@ -12,12 +12,16 @@ import { trechoAguaFria, vazaoPorPesos, type MaterialTubo } from "../../../core/
 import { areaRetangular, diametroEquivalente, razaoAspecto, velocidadeDuto } from "../../../core/calc/hvac";
 import { formatNumber } from "../../../core/format";
 import { BarramentoCard } from "./BarramentoCard";
+import { FrigoCard } from "./FrigoCard";
+import type { PointsStore } from "../locacao/usePointsStore";
 import type { ElementInfo } from "../../../core/types";
 
 interface Props {
   selected: ElementInfo | null;
   /** Mostra só as calculadoras de uma disciplina. */
-  which?: "eletrica" | "hidraulica" | "hvac";
+  which?: "eletrica" | "hidraulica" | "hvac" | "frigo";
+  /** Projeto (para os cálculos que leem o traçado, como a rede frigorífica). */
+  store?: PointsStore;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -276,7 +280,7 @@ function DutoCard({ selected }: Props) {
   );
 }
 
-export function CalcPanel({ selected, which }: Props) {
+export function CalcPanel({ selected, which, store }: Props) {
   return (
     <div className="panel-body">
       <h2>Dimensionamento</h2>
@@ -287,6 +291,7 @@ export function CalcPanel({ selected, which }: Props) {
       {(!which || which === "eletrica") && <BarramentoCard />}
       {(!which || which === "hidraulica") && <AguaFriaCard selected={selected} />}
       {(!which || which === "hvac") && <DutoCard selected={selected} />}
+      {(!which || which === "frigo") && store && <FrigoCard store={store} />}
     </div>
   );
 }

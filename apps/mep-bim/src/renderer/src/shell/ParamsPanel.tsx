@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { allowedModes, applyInstall, boxIndexOf, defaultInstallFor, DEFAULT_INSTALL, isConduitRun, isConduitType, modeLabel, runFloorProbeY, typeAllowed, withCeilingClearance, type ConduitInstall, type InstallMode } from "../../../core/conduits";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import { formatNumber } from "../../../core/format";
-import { COMPONENTS, COMPONENT_BY_ID, MOUNTING_LABEL } from "../../../core/library";
+import { COMPONENTS, COMPONENT_BY_ID, MOUNTING_LABEL, withLinked } from "../../../core/library";
 import { CEILING_REF_LABEL, DEFAULT_CEILING, elevationFor, type CeilingRef } from "../../../core/placement";
 import { defaultParams, heightLabel, nextTag, storeyAt, type PlacedPoint } from "../../../core/points";
 import { runIdOfElement, runLength, runSegments, RUN_TYPES, RUN_TYPE_BY_ID, type Run } from "../../../core/runs";
@@ -431,9 +431,9 @@ function PointRows({
     store.update(
       ids,
       (p) => {
-        const params = { ...p.params, [name]: v };
-        // Equipamento com tamanho pelos parâmetros (modelo do catálogo): continua apoiado na mesma face.
         const d = COMPONENT_BY_ID[p.componentId];
+        const params = withLinked(d, p.params, name, v);
+        // Equipamento com tamanho pelos parâmetros (modelo do catálogo): continua apoiado na mesma face.
         const before = pointSize(p, d);
         const after = pointSize({ ...p, params }, d);
         const moved = before.some((x, i) => x !== after[i]) ? { position: resizedPosition(p, d, before, after) } : {};

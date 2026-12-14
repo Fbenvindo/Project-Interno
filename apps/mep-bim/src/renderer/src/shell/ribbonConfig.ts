@@ -27,7 +27,7 @@ export type ToolSpec =
   | { kind: "locacao"; componentId: string }
   | { kind: "tracado"; typeId: string }
   | { kind: "circuitos" }
-  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" }
+  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" | "frigo" }
   | { kind: "quantitativos" }
   | { kind: "interferencias" }
   | { kind: "pranchas" }
@@ -133,7 +133,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#0D9488",
     text: "#0F766E",
     groups: ["Climatização"],
-    runs: ["duto-retangular"],
+    runs: ["duto-retangular", "frigorifica-cobre", "dreno-condensado"],
   },
 };
 
@@ -467,6 +467,21 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
+      label: "Bombas",
+      buttons: [
+        loc("b-bc92", "BC-92 Schneider", "bomba", "bomba-bc92-schneider"),
+        loc("b-cr", "CR Grundfos", "bomba", "bomba-cr-grundfos"),
+        loc("b-megabloc", "Megabloc KSB", "bomba", "bomba-megabloc-ksb"),
+        loc("b-booster", "Booster", "bomba", "bomba-booster"),
+        loc("b-sp", "Submersa poço", "bomba", "bomba-sp-grundfos"),
+        loc("b-unilift", "Drenagem", "bomba", "bomba-unilift-grundfos"),
+        loc("b-xfp", "Esgoto XFP", "bomba", "bomba-xfp-sulzer"),
+        loc("b-sanimat", "Sanimat", "bomba", "estacao-sanimat-sulzer"),
+        loc("b-drainlift", "DrainLift", "bomba", "estacao-drainlift-wilo"),
+        loc("b-alpha2", "Circulador", "bomba", "bomba-alpha2-grundfos"),
+      ],
+    },
+    {
       label: "Ralos",
       buttons: [
         loc("cx-sifonada", "Caixa sifonada", "ralo", "caixa-sifonada-tigre"),
@@ -525,6 +540,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
+      label: "Bombas",
+      buttons: [loc("b-incendio", "Conjunto de bombas", "bomba", "bomba-incendio-conjunto")],
+    },
+    {
       label: "Tubulações",
       buttons: [run("rede-incendio", "Rede", "tubulacao", "incendio-aco"), run("rede-cpvc", "TigreFire", "tubulacao", "incendio-cpvc")],
     },
@@ -550,6 +569,16 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("chiller", "Chiller", "condensadora", "chiller-ar"),
         loc("torre", "Torre", "exaustor", "torre-resfriamento"),
         loc("exaustor", "Exaustor", "exaustor", "exaustor"),
+      ],
+    },
+    {
+      label: "Rede frigorífica",
+      buttons: [
+        run("frigo", "Linha frigorífica", "tubulacao", "frigorifica-cobre"),
+        loc("refnet-coletor", "Coletor refnet", "tubulacao", "refnet-coletor"),
+        loc("caixa-split", "Caixa split", "tubulacao", "caixa-split"),
+        run("dreno", "Dreno", "tubulacao", "dreno-condensado"),
+        { key: "calc-frigo", label: "Dimensionar", icon: "calculo", tool: { kind: "calc", which: "frigo" }, needsModel: true },
       ],
     },
     {

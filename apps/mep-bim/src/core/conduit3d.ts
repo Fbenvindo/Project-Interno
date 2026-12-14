@@ -18,6 +18,8 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   "eletroduto-flexivel-reforcado": "#ef7a12",
   "eletroduto-pead": "#1c1c1c",
   eletrocalha: "#b5bbc0",
+  "frigorifica-cobre": "#3c3f44",
+  "dreno-condensado": "#e6e8ea",
   perfilado: "#c6cbcf",
   "barramento-cobre": "#c9cdc8",
   "barramento-aluminio": "#c9cdc8",
@@ -142,7 +144,7 @@ function straightRings(
 }
 
 /** Anéis do arco tangente às direções d1 → d2, de p1 (raio R, mm). */
-function arcRings(
+export function arcRings(
   p1: Vec3,
   d1: Vec3,
   d2: Vec3,

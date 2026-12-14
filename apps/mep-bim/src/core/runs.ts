@@ -7,6 +7,7 @@ import { COMPONENT_BY_ID } from "./library";
 import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
+import { FRIGO_PARAM, FRIGO_RUN_TYPE, FRIGO_SIZES, parSize } from "./frigoCatalog";
 import { atendeEnel, BUSWAY_LINES, buswayLineOfRunType, CONSTRUCTION_LABEL, ENEL_IP_MIN, findRating, ratingK, ratingLabel } from "./buswayCatalog";
 
 export type Profile = "circular" | "retangular";
@@ -43,6 +44,8 @@ export interface RunType {
   flexible?: boolean;
   /** Material do eletroduto, para o tipo de caixa de passagem. */
   conduitMaterial?: "pvc" | "pead" | "aco";
+  /** Rede frigorífica: a derivação (tê) é uma junta refnet. */
+  refnet?: boolean;
 }
 
 const circ = (labels: [string, number][]): RunSize[] => labels.map(([label, d]) => ({ label, width: d, height: d }));
@@ -121,6 +124,9 @@ export const RUN_TYPES: RunType[] = [
   { id: "ventilacao", group: "Hidráulica", label: "Ventilação sanitária — PVC", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100]), defaultSize: "Ø50", system: "Ventilação", systemType: "VENT", material: "PVC esgoto", tagPrefix: "VE", ...PIPE },
   // Climatização (duto de ar)
   { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada", discipline: "hvac", profile: "retangular", sizes: rect([[200, 150], [250, 200], [300, 200], [400, 200], [400, 300], [500, 300], [600, 300], [600, 400], [800, 400], [1000, 500]]), defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" },
+  // Climatização (rede frigorífica VRF e dreno)
+  { id: FRIGO_RUN_TYPE, group: "Climatização", label: "Linha frigorífica — par de cobre isolado (líquido × gás)", discipline: "hvac", profile: "retangular", sizes: FRIGO_SIZES, defaultSize: parSize({ liq: 9.5, gas: 15.9 }).label, system: "Refrigerante", systemType: "REFRIGERATION", material: "Cobre (R-410A) com isolamento elastomérico", tagPrefix: "FR", refnet: true, ...PIPE },
+  { id: "dreno-condensado", group: "Climatização", label: "Dreno de condensado — PVC", discipline: "hvac", profile: "circular", sizes: mm([25, 32, 40, 50]), defaultSize: "Ø25", system: "Dreno", systemType: "DRAINAGE", material: "PVC", tagPrefix: "DR", slopeFor: () => 1, ...PIPE },
   // Incêndio e gás
   { id: "incendio-aco", group: "Incêndio e gás", label: "Incêndio — aço carbono", discipline: "incendio", profile: "circular", sizes: circ(STEEL_INCH.slice(1)), defaultSize: '2.1/2"', system: "Incêndio - Hidrantes", systemType: "FIREPROTECTION", material: "Aço carbono", tagPrefix: "INC", ...PIPE },
   { id: "incendio-cpvc", group: "Incêndio e gás", label: "Incêndio — CPVC TigreFire (sprinklers)", discipline: "incendio", profile: "circular", sizes: circ([['¾"', 26.7], ['1"', 33.4], ['1.1/4"', 42.2], ['1.1/2"', 48.3], ['2"', 60.3], ['2.1/2"', 73], ['3"', 88.9]]), defaultSize: '1"', system: "Incêndio - Sprinklers", systemType: "FIREPROTECTION", material: "CPVC TigreFire", tagPrefix: "SPK", ...PIPE },
@@ -308,6 +314,20 @@ export function facePath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | 
   return simplify([from, a, m, e, [to[0], elevation, to[2]], to]);
 }
 
+/**
+ * Chegada à conexão de um equipamento (bocal com normal `n` e folga `clear`, m): na cota do
+ * traçado até a frente do bocal, desce/sobe até a altura dele e entra perpendicular. Bocal com
+ * normal vertical: desce/sobe direto sobre ele.
+ */
+export function portPath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | null, n: Vec3, clear: number): Vec3[] {
+  if (Math.abs(n[1]) > 0.5) return perpendicularPath(from, to, elevation, nFrom, null);
+  const a: Vec3 = [from[0], elevation, from[2]];
+  const e: Vec3 = [to[0] + n[0] * clear, elevation, to[2] + n[2] * clear];
+  const k = (e[0] - a[0]) * n[0] + (e[2] - a[2]) * n[2];
+  const m: Vec3 = [a[0] + n[0] * k, elevation, a[2] + n[2] * k];
+  return simplify([from, a, m, e, [e[0], to[1], e[2]], to]);
+}
+
 /** Aplica declividade (%) aos trechos horizontais, no sentido do primeiro para o último vértice. */
 export function applySlope(vertices: Vec3[], slopePct: number): Vec3[] {
   if (!slopePct || vertices.length < 2) return vertices;
@@ -468,7 +488,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: host.size,
         typeId: host.typeId,
         system: host.system,
-        label: "Tê",
+        label: type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
       });
     }
   }
