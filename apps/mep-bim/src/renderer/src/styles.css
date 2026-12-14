@@ -3219,3 +3219,13 @@ h3 {
   font-size: 11.5px;
   color: var(--muted);
 }
+.assembly-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.assembly-extra .assembly-finish {
+  width: 64px;
+}

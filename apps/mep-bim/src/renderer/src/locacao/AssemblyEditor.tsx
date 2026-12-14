@@ -1,7 +1,7 @@
 // Montagem do ponto em caixa: embutida (caixa 4×2/4×4) ou aparente (condulete simples/duplo)
 // e os módulos do conjunto (tomadas, interruptores, força, telecom e TV).
-import { useState } from "react";
-import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, MODULE_KINDS, MODULES, normalizeAssembly, slotsUsed, type BoxSize, type DeviceAssembly, type ModuleKind } from "../../../core/devices";
+import { useState, type ReactNode } from "react";
+import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, HEIGHT_PRESETS, heightLevel, MODULE_KINDS, MODULES, newExtraBox, normalizeAssembly, slotsUsed, type BoxSize, type DeviceAssembly, type ExtraBox, type ModuleKind } from "../../../core/devices";
 
 const CHIP: Record<string, (code: string) => string> = {
   tomada: (c) => `T ${c}`,
@@ -19,10 +19,7 @@ const GROUPS: [string, string[]][] = [
   ["Outros", ["cego"]],
 ];
 
-export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAssembly; onChange: (a: DeviceAssembly) => void; compact?: boolean }) {
-  const [adding, setAdding] = useState<ModuleKind>("tomada-10a");
-  const used = slotsUsed(value.modules);
-  const cap = capacity(value.box);
+export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow }: { value: DeviceAssembly; onChange: (a: DeviceAssembly) => void; compact?: boolean; /** Altura do ponto (mm): habilita as caixas em outras alturas. */ heightMm?: number; /** Linha extra da caixa principal (ex.: altura), antes das caixas adicionais. */ mainRow?: ReactNode }) {
   const problem = assemblyProblem(value);
   const set = (patch: Partial<DeviceAssembly>) => onChange({ ...value, ...patch });
   const caixa = (box: BoxSize) =>
@@ -77,16 +74,61 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
           <input type="checkbox" checked={!!value.weatherproof} onChange={(e) => set({ weatherproof: e.target.checked || undefined })} /> À prova de tempo IP55 (tampa articulada)
         </label>
       )}
+      <ModulesEditor box={value.box} modules={value.modules} onChange={(modules) => onChange(normalizeAssembly({ ...value, modules }))} />
+      {mainRow}
+      {heightMm != null && value.box !== "20x20" && (
+        <>
+          {(value.extra ?? []).map((e, i) => (
+            <ExtraBoxEditor
+              key={i}
+              index={i + 2}
+              value={e}
+              install={value.install}
+              onChange={(x) => set({ extra: (value.extra ?? []).map((o, k) => (k === i ? x : o)) })}
+              onRemove={() => set({ extra: (value.extra ?? []).filter((_, k) => k !== i) })}
+            />
+          ))}
+          <div className="assembly-row">
+            <span className="assembly-label" />
+            <button
+              className="btn small-btn"
+              onClick={() => set({ extra: [...(value.extra ?? []), newExtraBox(value, heightMm)] })}
+              title="Outra caixa no mesmo ponto, na mesma prumada da parede e em outra altura (ex.: tomada baixa + tomada alta)"
+            >
+              + caixa em outra altura
+            </button>
+          </div>
+        </>
+      )}
+      {problem ? (
+        <div className="warn-text small">{problem}</div>
+      ) : (
+        <div className="muted small">
+          {boxLabel(value)}
+          {onlyPower && " — pela corrente: até 25 A 4×2 / condulete simples, até 50 A 4×4 / condulete duplo, acima caixa 20×20×12 cm."}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Módulos de uma caixa: chips (com remover) e a escolha do próximo módulo. */
+function ModulesEditor({ box, modules, onChange }: { box: BoxSize; modules: ModuleKind[]; onChange: (m: ModuleKind[]) => void }) {
+  const [adding, setAdding] = useState<ModuleKind>("tomada-10a");
+  const used = slotsUsed(modules);
+  const cap = capacity(box);
+  return (
+    <>
       <div className="assembly-row modules">
         <span className="assembly-label">
           Módulos <span className={used > cap ? "warn-text" : "muted"}>{used}/{cap}</span>
         </span>
         <div className="module-chips">
-          {value.modules.map((m, i) => (
+          {modules.map((m, i) => (
             <span key={i} className={`module-chip ${MODULES[m].kind}`} title={MODULES[m].label}>
               {CHIP[MODULES[m].kind](MODULES[m].code)}
               {MODULES[m].slots > 1 && <span className="muted"> ×{MODULES[m].slots}</span>}
-              <button className="link" onClick={() => set({ modules: value.modules.filter((_, k) => k !== i) })} title="Remover módulo">
+              <button className="link" onClick={() => onChange(modules.filter((_, k) => k !== i))} title="Remover módulo">
                 ✕
               </button>
             </span>
@@ -110,20 +152,71 @@ export function AssemblyEditor({ value, onChange, compact }: { value: DeviceAsse
         <button
           className="btn small-btn"
           disabled={used + MODULES[adding].slots > 6}
-          onClick={() => onChange(normalizeAssembly({ ...value, modules: [...value.modules, adding] }))}
+          onClick={() => onChange([...modules, adding])}
           title="Passa para 4×4 / condulete duplo automaticamente quando passar de 3 módulos"
         >
           + módulo
         </button>
       </div>
-      {problem ? (
-        <div className="warn-text small">{problem}</div>
-      ) : (
-        <div className="muted small">
-          {boxLabel(value)}
-          {onlyPower && " — pela corrente: até 25 A 4×2 / condulete simples, até 50 A 4×4 / condulete duplo, acima caixa 20×20×12 cm."}
+    </>
+  );
+}
+
+/** Caixa adicional do ponto, em outra altura: tamanho, altura (baixa/média/alta ou em mm) e módulos. */
+function ExtraBoxEditor({ index, value, install, onChange, onRemove }: { index: number; value: ExtraBox; install: DeviceAssembly["install"]; onChange: (e: ExtraBox) => void; onRemove: () => void }) {
+  const set = (patch: Partial<ExtraBox>) => onChange({ ...value, ...patch });
+  const level = heightLevel(value.height);
+  return (
+    <div className="assembly-extra">
+      <div className="assembly-row">
+        <span className="assembly-label">
+          <b>Caixa {index}</b>
+        </span>
+        <div className="segmented">
+          {(["4x2", "4x4"] as BoxSize[]).map((b) => (
+            <button key={b} className={value.box === b ? "on" : ""} onClick={() => set({ box: b })} title={`até ${capacity(b)} módulos`}>
+              {install === "embutida" ? (b === "4x2" ? "Caixa 4×2" : "Caixa 4×4") : b === "4x2" ? "Condulete simples" : "Condulete duplo"}
+            </button>
+          ))}
         </div>
-      )}
+        <button className="link" onClick={onRemove} title="Remover esta caixa">
+          ✕
+        </button>
+      </div>
+      <div className="assembly-row">
+        <span className="assembly-label">Altura</span>
+        <div className="segmented">
+          {HEIGHT_PRESETS.map((p) => (
+            <button key={p.level} className={level === p.level ? "on" : ""} onClick={() => set({ height: p.mm })}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="number"
+          step={10}
+          className="assembly-finish"
+          value={value.height}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v) && v > 0) set({ height: v });
+          }}
+          title="Altura do centro da caixa (mm), na mesma referência do ponto"
+        />
+        <span className="muted small">mm</span>
+      </div>
+      <label className="assembly-row check-row" title="Eletroduto na parede ligando esta caixa à caixa vizinha do mesmo ponto (aparece no 3D)">
+        <span className="assembly-label">Tubulação</span>
+        <input type="checkbox" checked={value.conduit !== false} onChange={(e) => set({ conduit: e.target.checked ? undefined : false })} /> Prever eletroduto entre as caixas
+      </label>
+      <ModulesEditor
+        box={value.box}
+        modules={value.modules}
+        onChange={(modules) => {
+          const n = normalizeAssembly({ install, box: value.box, modules });
+          set({ modules: n.modules, box: n.box === "20x20" ? "4x4" : n.box });
+        }}
+      />
     </div>
   );
 }

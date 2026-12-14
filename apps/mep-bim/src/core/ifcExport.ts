@@ -216,6 +216,9 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
             w.add(`IFCPROPERTYSINGLEVALUE('Instalacao',$,IFCLABEL(${str(p.assembly.install === "embutida" ? "Embutida" : "Aparente")}),$)`),
             w.add(`IFCPROPERTYSINGLEVALUE('Caixa',$,IFCLABEL(${str(boxLabel(p.assembly))}),$)`),
             w.add(`IFCPROPERTYSINGLEVALUE('Modulos',$,IFCLABEL(${str(modulesText(p.assembly.modules))}),$)`),
+            ...(p.assembly.extra ?? []).map((e, i) =>
+              w.add(`IFCPROPERTYSINGLEVALUE(${str(`Caixa ${i + 2}`)},$,IFCLABEL(${str(`${boxLabel({ install: p.assembly!.install, box: e.box })} h=${Math.round(e.height)} mm: ${modulesText(e.modules)}`)}),$)`),
+            ),
           ]
         : []),
       ...(def.source ? [w.add(`IFCPROPERTYSINGLEVALUE('Familia Revit',$,IFCLABEL(${str(`${def.source.family} : ${def.source.type}`)}),$)`)] : []),

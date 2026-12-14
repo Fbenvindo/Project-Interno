@@ -6,7 +6,7 @@
 // tracejado no piso). Demais disciplinas: símbolos simples com sigla. Confira
 // com o padrão gráfico do escritório antes de emitir pranchas.
 import type { ComponentDef } from "../library";
-import { boxLabel, heightLevel, MODULES, modulesText, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
+import { assemblyBoxes, boxLabel, heightLevel, MODULES, modulesText, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
 import type { SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 
@@ -318,38 +318,58 @@ export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
  * - 4×2: um risco do meio da caixa. 4×4: risco único que se abre em dois.
  */
 export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50): Omit<SymbolDef, "description"> & { description: string } {
-  const level = heightLevel(heightMm);
   const { lado, haste } = BOX_SYMBOL;
   const k = SYMBOL_SIZE * assemblyPaperFactor(scale);
-  // Caixa em tamanho real: mm do modelo / escala = mm de papel.
+  const boxes = assemblyBoxes(asm, heightMm);
+  // Caixa em tamanho real: mm do modelo / escala = mm de papel (a mais larga, se houver mais de uma na prumada).
   const bh = BOX_REAL_MM.profundidade / scale;
-  const bw = (asm.box === "4x2" ? BOX_REAL_MM.largura4x2 : BOX_REAL_MM.largura4x4) / scale;
+  const bw = (boxes.some((b) => b.box !== "4x2") ? BOX_REAL_MM.largura4x4 : BOX_REAL_MM.largura4x2) / scale;
   // Embutida: a caixa fica dentro da parede (atrás da face, y < 0); condulete aparente: fora, no ambiente.
   const out = asm.install === "aparente" ? bh : 0;
   const prims: SymbolPrim[] = [box(bw, bh, [0, out - bh / 2])];
   if (asm.install === "aparente") prims.push({ t: "line", a: [-bw / 2, 0], b: [bw / 2, bh] });
 
   // Riscos e módulos no tamanho-base, com origem no topo da caixa; depois ampliados e deslocados.
-  const mods = asm.modules.length ? asm.modules : (["cego"] as ModuleKind[]);
-  const cols = asm.box === "4x2" ? [{ x: 0, mods }] : [{ x: -lado / 2, mods: mods.slice(0, Math.ceil(mods.length / 2)) }, { x: lado / 2, mods: mods.slice(Math.ceil(mods.length / 2)) }];
+  // Várias caixas no mesmo ponto (alturas diferentes): da mais baixa (junto à parede) para a mais
+  // alta, em sequência no mesmo risco. A 4×2 fica no risco; a 4×4 abre em dois e, se houver caixa
+  // depois dela, o risco segue pelo meio até a próxima.
   const sym: SymbolPrim[] = [];
-  let top: number = haste;
-  if (cols.length > 1) {
-    const yb = haste / 2;
-    sym.push({ t: "line", a: [0, 0], b: [0, yb] }, { t: "line", a: [cols[0].x, yb], b: [cols[1].x, yb] });
-  }
-  for (const c of cols) {
-    sym.push({ t: "line", a: [c.x, cols.length > 1 ? haste / 2 : 0], b: [c.x, haste] });
-    const st = stack(c.mods, level, c.x, haste);
-    sym.push(...st.prims);
-    top = Math.max(top, st.top);
-  }
+  let y = 0;
+  boxes.forEach((b, i) => {
+    const level = heightLevel(b.height);
+    const mods = b.modules.length ? b.modules : (["cego"] as ModuleKind[]);
+    if (b.box !== "4x4") {
+      sym.push({ t: "line", a: [0, y], b: [0, y + haste] });
+      const st = stack(mods, level, 0, y + haste);
+      sym.push(...st.prims);
+      y = st.top;
+      return;
+    }
+    const yb = y + haste / 2;
+    const cols = [
+      { x: -lado / 2, mods: mods.slice(0, Math.ceil(mods.length / 2)) },
+      { x: lado / 2, mods: mods.slice(Math.ceil(mods.length / 2)) },
+    ];
+    sym.push({ t: "line", a: [0, y], b: [0, yb] }, { t: "line", a: [cols[0].x, yb], b: [cols[1].x, yb] });
+    let top = y + haste;
+    for (const c of cols) {
+      sym.push({ t: "line", a: [c.x, yb], b: [c.x, y + haste] });
+      const st = stack(c.mods, level, c.x, y + haste);
+      sym.push(...st.prims);
+      top = Math.max(top, st.top);
+    }
+    if (i < boxes.length - 1) sym.push({ t: "line", a: [0, yb], b: [0, top] });
+    y = top;
+  });
   prims.push(...shiftPrims(scalePrims(sym, k), out));
 
   return {
     footprint: false,
     prims,
-    labelOffset: out + (top + 1.8) * k,
-    description: `${modulesText(asm.modules)} (h = ${Math.round(heightMm)} mm) — ${boxLabel(asm)}${asm.weatherproof ? " — à prova de tempo IP55" : ""}`,
+    labelOffset: out + (y + 1.8) * k,
+    description: boxes
+      .map((b) => `${modulesText(b.modules)} (h = ${Math.round(b.height)} mm) — ${boxLabel({ install: asm.install, box: b.box })}`)
+      .join(" + ")
+      .concat(asm.weatherproof ? " — à prova de tempo IP55" : ""),
   };
 }

@@ -60,6 +60,32 @@ export interface DeviceAssembly {
    * externas e molhadas expostas à chuva.
    */
   weatherproof?: boolean;
+  /**
+   * Outras caixas do mesmo ponto, na mesma prumada da parede e em alturas diferentes (ex.: uma
+   * 4×2 baixa e outra alta). Mesma instalação, acabamento e proteção da caixa principal.
+   */
+  extra?: ExtraBox[];
+}
+
+/** Caixa adicional do ponto: tamanho, módulos e altura do centro (mm, mesma referência do ponto). */
+export interface ExtraBox {
+  box: BoxSize;
+  modules: ModuleKind[];
+  height: number;
+  /** Prever o eletroduto entre esta caixa e a vizinha do ponto (padrão: sim). */
+  conduit?: boolean;
+}
+
+/** Caixas do ponto (a principal na altura do ponto e as adicionais), da mais baixa para a mais alta. */
+export function assemblyBoxes(a: DeviceAssembly, heightMm: number): { box: BoxSize; modules: ModuleKind[]; height: number; main: boolean }[] {
+  return [{ box: a.box, modules: a.modules, height: heightMm, main: true }, ...(a.extra ?? []).map((e) => ({ ...e, main: false }))].sort((x, y) => x.height - y.height);
+}
+
+/** Caixa adicional padrão: 4×2 com o primeiro módulo da principal, na altura seguinte livre (baixa → média → alta). */
+export function newExtraBox(a: DeviceAssembly, heightMm: number): ExtraBox {
+  const used = new Set(assemblyBoxes(a, heightMm).map((b) => heightLevel(b.height)));
+  const free = HEIGHT_PRESETS.find((p) => !used.has(p.level)) ?? HEIGHT_PRESETS[HEIGHT_PRESETS.length - 1];
+  return { box: "4x2", modules: [a.modules[0] ?? "tomada-10a"], height: free.mm };
 }
 
 /** Grau de proteção da montagem à prova de tempo. */
@@ -85,6 +111,16 @@ export function boxLabel(a: Pick<DeviceAssembly, "install" | "box">): string {
 
 /** Problema da montagem (ou null): módulos demais para a caixa. */
 export function assemblyProblem(a: DeviceAssembly): string | null {
+  const own = boxProblem(a);
+  if (own) return own;
+  for (const [i, e] of (a.extra ?? []).entries()) {
+    const p = boxProblem({ ...a, box: e.box, modules: e.modules, extra: undefined });
+    if (p) return `Caixa ${i + 2}: ${p}`;
+  }
+  return null;
+}
+
+function boxProblem(a: DeviceAssembly): string | null {
   const used = slotsUsed(a.modules);
   if (!a.modules.length) return "Sem módulos.";
   if (used > capacity(a.box)) return `${used} módulos não cabem em ${a.box === "4x2" ? "4×2 / condulete simples (máx. 3)" : a.box === "20x20" ? "caixa 20×20×12 cm (só o ponto de força)" : "4×4 / condulete duplo (máx. 6)"}.`;
@@ -143,7 +179,8 @@ export function modulesText(modules: ModuleKind[]): string {
   return [...counts.entries()].map(([m, n]) => `${n > 1 ? `${n}× ` : ""}${MODULES[m].label}`).join(" + ");
 }
 
-export const assemblyDescription = (a: DeviceAssembly) => `${modulesText(a.modules)} — ${boxLabel(a)}${a.weatherproof ? ` — à prova de tempo ${WEATHERPROOF_IP}` : ""}`;
+export const assemblyDescription = (a: DeviceAssembly) =>
+  `${modulesText(a.modules)} — ${boxLabel(a)}${(a.extra ?? []).map((e) => ` + ${modulesText(e.modules)} — ${boxLabel({ install: a.install, box: e.box })} (h = ${Math.round(e.height)} mm)`).join("")}${a.weatherproof ? ` — à prova de tempo ${WEATHERPROOF_IP}` : ""}`;
 
 /** Altura do ponto na simbologia: baixa (até 0,60 m), média (até 1,50 m) ou alta. */
 export type HeightLevel = "baixa" | "media" | "alta";
@@ -181,13 +218,14 @@ export function switchCode(modules: ModuleKind[]): string {
 }
 
 /** Assinatura (para a legenda): instalação, caixa e módulos. */
-export const assemblyKey = (a: DeviceAssembly) => `${a.install}|${a.box}|${a.weatherproof ? "ip" : ""}|${[...a.modules].sort().join(",")}`;
+export const assemblyKey = (a: DeviceAssembly) =>
+  `${a.install}|${a.box}|${a.weatherproof ? "ip" : ""}|${[...a.modules].sort().join(",")}${(a.extra ?? []).map((e) => `|+${e.box}@${heightLevel(e.height)}:${[...e.modules].sort().join(",")}${e.conduit === false ? ":sem-tubo" : ""}`).join("")}`;
 
 /** Quantitativo de caixas e módulos de uma lista de montagens. */
 export function deviceMaterials(assemblies: DeviceAssembly[]): { description: string; quantity: number }[] {
   const rows = new Map<string, number>();
   const add = (k: string, n = 1) => rows.set(k, (rows.get(k) ?? 0) + n);
-  for (const a of assemblies) {
+  for (const a0 of assemblies) for (const a of [a0, ...(a0.extra ?? []).map((e) => ({ ...a0, box: e.box, modules: e.modules, extra: undefined }))]) {
     add(boxLabel(a));
     add(
       a.box === "20x20"

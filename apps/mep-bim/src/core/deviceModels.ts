@@ -214,8 +214,58 @@ function cached(key: string, make: () => ComponentMesh): ComponentMesh {
   return m;
 }
 
-export const cachedAssemblyMesh = (a: DeviceAssembly) =>
-  cached(`asm|${a.install}|${a.box}|${a.modules.join(",")}|${a.finish ?? DEFAULT_WALL_FINISH}|${a.weatherproof ? "ip" : ""}`, () => assemblyMesh(a));
+/**
+ * Ponto com várias caixas na mesma prumada (alturas diferentes): a principal no centro do ponto,
+ * as demais deslocadas na vertical, e o eletroduto entre elas (na alvenaria ou sobre a parede).
+ */
+export function stackedAssemblyMesh(a: DeviceAssembly, heightMm: number): ComponentMesh {
+  const single = (box: DeviceAssembly["box"], modules: ModuleKind[]) => assemblyMesh({ ...a, box, modules, extra: undefined });
+  const parts: { mesh: ComponentMesh; dy: number }[] = [{ mesh: single(a.box, a.modules), dy: 0 }];
+  const b = new MeshBuilder();
+  const [, d] = assemblySize(a);
+  const back = -d / 2;
+  const halfH = (box: DeviceAssembly["box"]) => (a.install === "embutida" ? embeddedBoxSize(box)[1] : assemblySize({ ...a, box })[2]) / 2;
+  const z = a.install === "embutida" ? back - (a.finish ?? DEFAULT_WALL_FINISH) - embeddedBoxSize(a.box)[2] / 2 : back + 12.5;
+  const color: RGB = a.install === "embutida" ? BOX_COLORS.pvcAmarelo : BOX_COLORS.pvcCinza;
+  for (const e of a.extra ?? []) parts.push({ mesh: single(e.box, e.modules), dy: e.height - heightMm });
+  // Eletroduto entre caixas vizinhas na prumada; o de cada caixa adicional é o do lado da principal.
+  const boxes = [{ box: a.box, dy: 0, conduit: true }, ...(a.extra ?? []).map((e) => ({ box: e.box, dy: e.height - heightMm, conduit: e.conduit !== false }))].sort((p, q) => p.dy - q.dy);
+  for (let i = 1; i < boxes.length; i++) {
+    const lo = boxes[i - 1];
+    const hi = boxes[i];
+    const far = hi.dy > 0 ? hi : lo;
+    if (!far.conduit) continue;
+    const y0 = lo.dy + halfH(lo.box);
+    const y1 = hi.dy - halfH(hi.box);
+    if (y1 - y0 > 1) b.prism([0, (y0 + y1) / 2, z], 1, 12.5, y1 - y0, color, 16);
+  }
+  parts.push({ mesh: b.build(), dy: 0 });
+  const nv = parts.reduce((n, p) => n + p.mesh.positions.length, 0);
+  const ni = parts.reduce((n, p) => n + p.mesh.indices.length, 0);
+  const positions = new Float32Array(nv);
+  const indices = new Uint32Array(ni);
+  const triColors = new Uint8Array(ni);
+  let ov = 0;
+  let oi = 0;
+  for (const { mesh, dy } of parts) {
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      positions[ov + i] = mesh.positions[i];
+      positions[ov + i + 1] = mesh.positions[i + 1] + dy;
+      positions[ov + i + 2] = mesh.positions[i + 2];
+    }
+    for (let i = 0; i < mesh.indices.length; i++) indices[oi + i] = mesh.indices[i] + ov / 3;
+    if (mesh.triColors) triColors.set(mesh.triColors, oi);
+    ov += mesh.positions.length;
+    oi += mesh.indices.length;
+  }
+  return { positions, indices, triColors };
+}
+
+export const cachedAssemblyMesh = (a: DeviceAssembly, heightMm = 0) =>
+  cached(
+    `asm|${a.install}|${a.box}|${a.modules.join(",")}|${a.finish ?? DEFAULT_WALL_FINISH}|${a.weatherproof ? "ip" : ""}${(a.extra ?? []).map((e) => `|+${e.box}:${e.modules.join(",")}@${e.height - heightMm}${e.conduit === false ? ":-" : ""}`).join("")}`,
+    () => (a.extra?.length ? stackedAssemblyMesh(a, heightMm) : assemblyMesh(a)),
+  );
 export const cachedIndustrialMesh = (pins: 3 | 4 | 5, amp: number) => cached(`ind|${pins}|${industrialCurrent(amp)}`, () => industrialMesh(pins, amp));
 
 export type { V3 };
