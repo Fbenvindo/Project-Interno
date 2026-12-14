@@ -239,6 +239,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   const prims: Prim[] = [];
   const legend = new Map<string, LegendItem>();
+  /** Dimensões de cada eletrocalha/perfilado na legenda. */
+  const traySizes = new Map<string, Set<string>>();
   const real = input.mepStyle === "real";
   /**
    * Real: as mesmas peças do 3D (eletrodutos com curvas e luvas, conexões, caixas, equipamentos),
@@ -656,7 +658,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (!labelSeg || l > labelSeg.len) labelSeg = l < 1e-3 ? { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 } : { a, b, len: l };
         const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}`;
-        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: t.label, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }] });
+        // Eletrocalha/perfilado: contorno com a linha de centro (como na planta) e as dimensões usadas.
+        const sizes = (traySizes.get(key) ?? new Set<string>()).add(run.size.label);
+        traySizes.set(key, sizes);
+        legend.set(key, { group: "infra", key, label: `${t.label} ${[...sizes].sort((x, y) => x.localeCompare(y, "pt-BR", { numeric: true })).join(", ")} mm`, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: trayLegend(run.typeId === "perfilado" ? 0.9 : 1.8) });
         return;
       }
       const a0 = plan(axis ? axis[i].a : s.start);
@@ -1033,6 +1038,16 @@ function shiftSymbol(s: SymbolPrim, dy: number): SymbolPrim {
 }
 
 const LEGEND_ORDER = DISCIPLINES.map((d) => PRINT_COLOR[d.id]);
+/** Eletrocalha/perfilado na legenda (mm de papel): contorno e linha de centro em traço-ponto. */
+function trayLegend(half: number): SymbolPrim[] {
+  const centre: SymbolPrim[] = [];
+  for (let x = -5; x < 5; x += 3) {
+    centre.push({ t: "line", a: [x, 0], b: [Math.min(x + 1.8, 5), 0] });
+    if (x + 2.4 < 5) centre.push({ t: "line", a: [x + 2.3, 0], b: [x + 2.5, 0] });
+  }
+  return [{ t: "poly", pts: [[-5, -half], [5, -half], [5, half], [-5, half]], closed: true }, ...centre];
+}
+
 function sortLegend(items: LegendItem[]): LegendItem[] {
   // Pontos primeiro, depois a infraestrutura (eletrodutos, eletrocalhas, caixas, prumadas).
   const g = (l: LegendItem) => (l.group === "infra" ? 1 : 0);

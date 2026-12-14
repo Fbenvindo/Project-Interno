@@ -102,3 +102,49 @@ describe("legenda em seções", () => {
     ).not.toContain(">PONTOS<");
   });
 });
+
+describe("legenda de eletrocalha e perfilado", () => {
+  it("entram na infraestrutura com contorno, linha de centro e as dimensões usadas", async () => {
+    const { buildPlan } = await import("../src/core/plan/build");
+    const { CoordinateSystem } = await import("../src/core/math");
+    const { DISCIPLINES } = await import("../src/core/disciplines");
+    const { RUN_TYPE_BY_ID } = await import("../src/core/runs");
+    const run = (id: number, typeId: string, size: string, z: number) => ({
+      id,
+      guid: "r" + id,
+      typeId,
+      tag: "E" + id,
+      size: RUN_TYPE_BY_ID[typeId].sizes.find((s) => s.label === size)!,
+      system: RUN_TYPE_BY_ID[typeId].system,
+      slope: 0,
+      params: {},
+      vertices: [
+        [0, 2.8, z],
+        [3, 2.8, z],
+      ] as [number, number, number][],
+    });
+    const d = buildPlan({
+      elements: [],
+      meshes: new Map(),
+      cs: new CoordinateSystem(),
+      storeyLevels: [{ name: "T", level: 0 }],
+      storey: "T",
+      cutHeight: 1.2,
+      points: [],
+      runs: [
+        run(1, "eletrocalha", "200x100", 1),
+        run(2, "eletrocalha", "100x50", 2),
+        run(3, "perfilado", "38x38", 3),
+      ],
+      scale: 50,
+      disciplines: new Set(DISCIPLINES.map((x) => x.id)),
+      labels: { tags: true, circuits: true, power: true, sizes: true },
+    });
+    const calha = d.legend.find((l) => l.label.startsWith("Eletrocalha"))!;
+    const perf = d.legend.find((l) => l.label.startsWith("Perfilado"))!;
+    expect(calha.group).toBe("infra");
+    expect(calha.label).toBe("Eletrocalha perfurada 100x50, 200x100 mm");
+    expect(perf.label).toContain("38x38 mm");
+    expect(calha.prims.length).toBeGreaterThan(1); // contorno + linha de centro
+  });
+});
