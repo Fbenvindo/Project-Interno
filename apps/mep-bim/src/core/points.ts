@@ -5,7 +5,7 @@ import { getCategory } from "./disciplines";
 import { COMPONENT_BY_ID, type ComponentDef } from "./library";
 import type { CoordinateSystem } from "./math";
 import { CEILING_REF_LABEL, type CeilingMount, type CeilingRef } from "./placement";
-import { assemblySize, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
+import { assemblyCircuitLabels, assemblySize, hasModuleWiring, boxLabel, DEFAULT_WALL_FINISH, embeddedBoxSize, capacity, MODULES, modulesText, slotsUsed, type DeviceAssembly, type ModuleKind } from "./devices";
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
 import { hvacSize } from "./hvac";
@@ -297,6 +297,7 @@ export function pointProperties(p: PlacedPoint): PropertyGroup[] {
               ...(p.assembly.weatherproof ? [{ name: "Proteção", value: "À prova de tempo IP55 (tampa articulada)" }] : []),
               { name: "Caixa", value: boxLabel(p.assembly) },
               { name: "Módulos", value: `${modulesText(p.assembly.modules)} (${slotsUsed(p.assembly.modules)}/${capacity(p.assembly.box)})` },
+              ...(hasModuleWiring(p.assembly) ? [{ name: "Circuitos dos módulos", value: assemblyCircuitLabels(p.assembly, String(p.params.Circuito ?? "")).join(", ") }] : []),
               ...(p.assembly.extra ?? []).map((e, i) => ({
                 name: `Caixa ${i + 2}`,
                 value: `${boxLabel({ install: p.assembly!.install, box: e.box })} a ${Math.round(e.height)} mm: ${modulesText(e.modules)} (${slotsUsed(e.modules)}/${capacity(e.box)})${e.conduit === false ? " — sem eletroduto entre as caixas" : " — com eletroduto entre as caixas"}`,
@@ -340,7 +341,28 @@ interface StoredPoint {
   /** Itens de teto: referência e altura (mm acima do piso). */
   teto?: { referencia: CeilingRef; alturaMm: number };
   /** Tomadas e interruptores: instalação, caixa e módulos. */
-  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean; outrasCaixas?: { caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; alturaMm: number; semTubulacao?: boolean }[] };
+  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean; circuitos?: (StoredWiring | null)[]; outrasCaixas?: { caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; alturaMm: number; semTubulacao?: boolean; circuitos?: (StoredWiring | null)[] }[] };
+}
+
+/** Circuito de um módulo no arquivo: circuito, comando (letra) e ordem (paralelos/intermediários). */
+interface StoredWiring {
+  circuito?: string;
+  comando?: string;
+  ordem?: number;
+}
+
+function storeWiring(w: DeviceAssembly["wiring"]): { circuitos?: (StoredWiring | null)[] } {
+  if (!w?.some((x) => x && (x.circuit || x.command || x.order))) return {};
+  return { circuitos: w.map((x) => (x && (x.circuit || x.command || x.order) ? { ...(x.circuit ? { circuito: x.circuit } : {}), ...(x.command ? { comando: x.command } : {}), ...(x.order ? { ordem: x.order } : {}) } : null)) };
+}
+
+/** Módulos conhecidos e o circuito de cada um (a mesma posição, mesmo quando algum módulo sai). */
+function readModules(mods: unknown, wiring: unknown): { modules: ModuleKind[]; wiring?: DeviceAssembly["wiring"] } {
+  const ms = Array.isArray(mods) ? (mods as ModuleKind[]) : [];
+  const ws = Array.isArray(wiring) ? (wiring as (StoredWiring | null)[]) : [];
+  const keep = ms.map((m, i) => [m, ws[i] ?? null] as const).filter(([m]) => m in MODULES);
+  const out = keep.map(([, w]) => (w ? { ...(w.circuito ? { circuit: String(w.circuito) } : {}), ...(w.comando ? { command: String(w.comando) } : {}), ...(Number(w.ordem) > 0 ? { order: Math.floor(Number(w.ordem)) } : {}) } : null));
+  return { modules: keep.map(([m]) => m), ...(out.some((x) => x) ? { wiring: out } : {}) };
 }
 
 export interface LocacaoFile {
@@ -376,7 +398,8 @@ export function serializePoints(points: PlacedPoint[], cs: CoordinateSystem, mod
               modulos: p.assembly.modules,
               ...(p.assembly.finish != null ? { acabamentoMm: p.assembly.finish } : {}),
               ...(p.assembly.weatherproof ? { provaDeTempo: true } : {}),
-              ...(p.assembly.extra?.length ? { outrasCaixas: p.assembly.extra.map((e) => ({ caixa: e.box, modulos: e.modules, alturaMm: e.height, ...(e.conduit === false ? { semTubulacao: true } : {}) })) } : {}),
+              ...storeWiring(p.assembly.wiring),
+              ...(p.assembly.extra?.length ? { outrasCaixas: p.assembly.extra.map((e) => ({ caixa: e.box, modulos: e.modules, alturaMm: e.height, ...(e.conduit === false ? { semTubulacao: true } : {}), ...storeWiring(e.wiring) })) } : {}),
             },
           } : {}),
     })),
@@ -415,14 +438,14 @@ export function deserializePoints(json: unknown, cs: CoordinateSystem): PlacedPo
             assembly: {
               install: s.montagem.instalacao === "aparente" ? ("aparente" as const) : ("embutida" as const),
               box: s.montagem.caixa === "4x4" ? ("4x4" as const) : s.montagem.caixa === "20x20" ? ("20x20" as const) : ("4x2" as const),
-              modules: (s.montagem.modulos ?? []).filter((m) => m in MODULES),
+              ...readModules(s.montagem.modulos, s.montagem.circuitos),
               ...(Number.isFinite(Number(s.montagem.acabamentoMm)) && s.montagem.acabamentoMm != null ? { finish: Number(s.montagem.acabamentoMm) } : {}),
               ...(s.montagem.provaDeTempo ? { weatherproof: true } : {}),
               ...(Array.isArray(s.montagem.outrasCaixas) && s.montagem.outrasCaixas.length
                 ? {
                     extra: s.montagem.outrasCaixas.map((e) => ({
                       box: e.caixa === "4x4" ? ("4x4" as const) : e.caixa === "20x20" ? ("20x20" as const) : ("4x2" as const),
-                      modules: (e.modulos ?? []).filter((m) => m in MODULES),
+                      ...readModules(e.modulos, e.circuitos),
                       height: Number(e.alturaMm) || 0,
                       ...(e.semTubulacao ? { conduit: false } : {}),
                     })),

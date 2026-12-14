@@ -16,7 +16,7 @@ import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
-import { assemblyKey } from "../devices";
+import { assemblyCircuitLabels, assemblyKey, hasModuleWiring } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
@@ -525,8 +525,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (labels.tags) parts.push(p.tag);
     const pot = p.params["Potência"];
     if (labels.power && pot !== undefined && pot !== "") parts.push(`${pot}${def.params.find((x) => x.name === "Potência")?.unit ?? ""}`);
-    const circ = p.params["Circuito"];
-    if (labels.circuits && circ) parts.push(String(circ));
+    // Circuito: por módulo quando a caixa tem circuitos próprios ("3, 1a, 1b1"); luminária com o comando ("1a").
+    const circ = String(p.params["Circuito"] ?? "");
+    const cmd = String(p.params["Comando"] ?? "").trim();
+    const circText = p.assembly && hasModuleWiring(p.assembly) ? assemblyCircuitLabels(p.assembly, circ).join(", ") : circ ? `${circ}${cmd}` : "";
+    if (labels.circuits && circText) parts.push(circText);
     // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
     const ident = String(p.params[IDENT_PARAM] ?? "").trim();
     if (parts.length || ident) {

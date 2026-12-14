@@ -17,7 +17,7 @@ import {
   type SurfaceHit,
 } from "../../../core/placement";
 import { floorLevelAt, makeCeilingResolver } from "./ceiling";
-import { assemblySize, componentForAssembly, defaultAssembly, HEIGHT_PRESETS, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
+import { assemblySize, componentForAssembly, defaultAssembly, HEIGHT_PRESETS, nextSwitchOrder, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "./AssemblyEditor";
 import {
   carryParams,
@@ -526,6 +526,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 value={assembly}
                 onChange={setAssembly}
                 heightMm={height}
+                suggestOrder={(c, cmd) => nextSwitchOrder(store.points.flatMap((p) => (p.assembly ? [{ assembly: p.assembly, pointCircuit: String(p.params.Circuito ?? "") }] : [])), c, cmd)}
                 mainRow={
                   caixa && (
                     <div className="assembly-row">
