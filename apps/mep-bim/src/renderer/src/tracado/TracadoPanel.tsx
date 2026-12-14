@@ -263,7 +263,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const install = fs == null && !L.install.external && !insideAt(x, z, floorY) ? { ...L.install, external: true } : L.install;
         return runElevation(L.type, install, floorY, slabAt(x, z, floorY), L.size, L.settings, fs);
       }
-      return runElevation(L.type, L.install, floorY, slabAt(x, z, floorY), L.size, L.settings);
+      // Tubulações no piso: na terra ou, com pavimento abaixo, no enchimento do piso.
+      return runElevation(L.type, L.install, floorY, slabAt(x, z, floorY), L.size, L.settings, L.install.mode === "piso" ? floorSlabAt(x, z, floorY) : undefined);
     },
     [slabAt, floorSlabAt, insideAt],
   );

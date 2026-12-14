@@ -143,7 +143,7 @@ export function allowedModes(t: RunType): InstallMode[] {
 export function modeLabel(t: RunType, mode: InstallMode): string {
   if (mode === "laje-aparente") return "aparente no teto (sob a laje)";
   if (familyOf(t) !== "eletrica" || !isConduitType(t)) {
-    if (mode === "piso") return "embutido na terra (sob o piso)";
+    if (mode === "piso") return "embutido no piso (terra ou enchimento)";
     if (mode === "laje") return "no contrapiso (gás em cobre)";
     if (mode === "alvenaria") return "embutido na parede";
     if (mode === "alvenaria-aparente") return "aparente na parede";
@@ -187,6 +187,9 @@ export function runElevation(
     case "laje-aparente":
       return slabUnderside - ((familyOf(t) === "hvac" ? n.tetoHvac : n.tetoHidraulica) + r) / 1000;
     case "piso":
+      // Com pavimento abaixo: embutido no enchimento do piso (como o gás no contrapiso); no
+      // térreo ou subsolo, na terra.
+      if (floorSlab != null) return floorY - (n.contrapiso + r) / 1000;
       return floorY - ((isGravity(t) ? n.terraEsgoto : n.terra) + r) / 1000;
     case "laje":
       return floorY - (n.contrapiso + r) / 1000;

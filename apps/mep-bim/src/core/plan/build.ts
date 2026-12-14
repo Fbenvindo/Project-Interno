@@ -24,7 +24,7 @@ import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, L
 import type { PlanRange } from "./levels";
 import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
 import { isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
-import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
+import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, modeLabel, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
 
@@ -638,10 +638,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Eletrodutos: o eixo igual ao do 3D (trechos recuados e as curvas com o raio da peça).
     const axis = hasConduitModel(run) ? conduitAxis(run) : null;
     /** Estilo de linha do eletroduto pela instalação (piso tracejado, laje contínuo, aparente traço-ponto). */
+    // Tubulações (hidráulica, incêndio, gás) seguem a elétrica; ar condicionado e bandejas não.
+    const styled = isConduit || (t.discipline !== "hvac" && !tray);
     const lineStyle = (meanY: number) => {
-      const mode = isConduit ? (run.install?.mode ?? null) : null;
-      const onFloor = isConduit && (mode ? INSTALL_ZONE[mode] === "piso" : meanY < level + 0.5);
-      return { mode, onFloor, dashdot: isApparent(mode ?? undefined), style: isConduit ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
+      const mode = styled ? (run.install?.mode ?? null) : null;
+      // Gás em cobre "na laje" fica no contrapiso: é rede de piso.
+      const floorMode = mode && (INSTALL_ZONE[mode] === "piso" || (mode === "laje" && !isConduit));
+      const onFloor = styled && (mode ? !!floorMode : meanY < level + 0.5);
+      return { mode, onFloor, dashdot: isApparent(mode ?? undefined), style: styled ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
     };
 
     segs.forEach((s, i) => {
@@ -732,7 +736,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (!labelSeg || len > labelSeg.len) labelSeg = { a, b, len };
       const key = `${t.id}-${style}${sysKey}`;
       if (!legend.has(key)) {
-        const where = mode ? ` — ${INSTALL_LABEL[mode]}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
+        const where = mode ? ` — ${isConduit ? INSTALL_LABEL[mode] : modeLabel(t, mode)}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
         const lp: SymbolPrim[] =
           t.profile === "retangular"
             ? [{ t: "poly", pts: [[-8, -0.8], [8, -0.8], [8, 0.8], [-8, 0.8]], closed: true }]
