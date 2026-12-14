@@ -136,6 +136,8 @@ export function exportDxf(drawing: PlanDrawing, opts: DxfOptions = {}): string {
       g(21, b[1]);
       g(31, 0);
     } else if (p.t === "poly") {
+      // Fundo translúcido (eletrocalha, área livre): o DXF R12 não tem transparência; fica de fora.
+      if (p.fill && p.opacity != null && p.opacity < 1) return;
       if (p.fill && p.closed && p.pts.length >= 3 && p.pts.length <= 4) {
         // SOLID: ordem 1, 2, 4, 3 (triângulo repete o último vértice).
         const q = p.pts.map(mm);

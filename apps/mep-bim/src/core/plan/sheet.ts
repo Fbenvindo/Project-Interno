@@ -416,6 +416,7 @@ function legendSymbol(prims: SymbolPrim[], color: string, cx: number, cy: number
       }
       if (s.t === "poly") {
         const pts = s.pts.map((q) => T(q).map(f2).join(",")).join(" ");
+        if (s.opacity != null) return `<polygon points="${pts}" fill="${color}" stroke="none" opacity="${s.opacity}"/>`;
         return `<${s.closed ? "polygon" : "polyline"} points="${pts}" fill="${s.fill ? color : "none"}" stroke="${color}" stroke-width="0.25"${dash}/>`;
       }
       if (s.t === "circle") {

@@ -22,7 +22,7 @@ import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
-import { isTray, trayPlan } from "./trayPlan";
+import { isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
 import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
@@ -661,7 +661,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         // Eletrocalha/perfilado: contorno com a linha de centro (como na planta) e as dimensões usadas.
         const sizes = (traySizes.get(key) ?? new Set<string>()).add(run.size.label);
         traySizes.set(key, sizes);
-        legend.set(key, { group: "infra", key, label: `${t.label} ${[...sizes].sort((x, y) => x.localeCompare(y, "pt-BR", { numeric: true })).join(", ")} mm`, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: trayLegend(run.typeId === "perfilado" ? 0.9 : 1.8) });
+        legend.set(key, { group: "infra", key, label: `${t.label} ${[...sizes].sort((x, y) => x.localeCompare(y, "pt-BR", { numeric: true })).join(", ")} mm`, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: trayLegend(run.typeId === "perfilado" ? 0.9 : 1.8, run.typeId !== "perfilado") });
         return;
       }
       const a0 = plan(axis ? axis[i].a : s.start);
@@ -1038,14 +1038,15 @@ function shiftSymbol(s: SymbolPrim, dy: number): SymbolPrim {
 }
 
 const LEGEND_ORDER = DISCIPLINES.map((d) => PRINT_COLOR[d.id]);
-/** Eletrocalha/perfilado na legenda (mm de papel): contorno e linha de centro em traço-ponto. */
-function trayLegend(half: number): SymbolPrim[] {
+/** Eletrocalha/perfilado na legenda (mm de papel): contorno e linha de centro em traço-ponto; a eletrocalha com fundo a 50%. */
+function trayLegend(half: number, filled: boolean): SymbolPrim[] {
   const centre: SymbolPrim[] = [];
   for (let x = -5; x < 5; x += 3) {
     centre.push({ t: "line", a: [x, 0], b: [Math.min(x + 1.8, 5), 0] });
     if (x + 2.4 < 5) centre.push({ t: "line", a: [x + 2.3, 0], b: [x + 2.5, 0] });
   }
-  return [{ t: "poly", pts: [[-5, -half], [5, -half], [5, half], [-5, half]], closed: true }, ...centre];
+  const rect: P2[] = [[-5, -half], [5, -half], [5, half], [-5, half]];
+  return [...(filled ? [{ t: "poly" as const, pts: rect, closed: true, opacity: TRAY_FILL_OPACITY }] : []), { t: "poly", pts: rect, closed: true }, ...centre];
 }
 
 function sortLegend(items: LegendItem[]): LegendItem[] {

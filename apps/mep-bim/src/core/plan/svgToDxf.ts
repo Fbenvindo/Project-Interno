@@ -255,6 +255,8 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
       const pts: P[] = [];
       for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i], v[i + 1]]);
       const filled = tag === "polygon" && attrs.fill && attrs.fill !== "none";
+      // Fundo translúcido (eletrocalha, área livre): sem transparência no DXF R12, fica de fora.
+      if (filled && attrs.opacity != null && Number(attrs.opacity) < 1) continue;
       if (filled && pts.length >= 3 && pts.length <= 4) solid(pts, f, aci(attrs.fill));
       else poly(pts, tag === "polygon", f, color, dash);
     } else if (tag === "circle") {

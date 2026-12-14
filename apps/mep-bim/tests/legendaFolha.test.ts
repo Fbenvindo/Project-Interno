@@ -146,5 +146,24 @@ describe("legenda de eletrocalha e perfilado", () => {
     expect(calha.label).toBe("Eletrocalha perfurada 100x50, 200x100 mm");
     expect(perf.label).toContain("38x38 mm");
     expect(calha.prims.length).toBeGreaterThan(1); // contorno + linha de centro
+    // Eletrocalha com fundo a 50% (planta e legenda); perfilado só o contorno.
+    expect(calha.prims.some((p) => p.t === "poly" && p.opacity === 0.5)).toBe(
+      true,
+    );
+    expect(perf.prims.some((p) => p.t === "poly" && p.opacity != null)).toBe(
+      false,
+    );
+    const fills = d.prims.filter(
+      (p) => p.t === "poly" && p.fill && p.opacity === 0.5,
+    );
+    expect(fills.length).toBe(2); // as duas eletrocalhas (separadas), nenhum perfilado
+    const { exportDxf } = await import("../src/core/plan/dxf");
+    const dxf = exportDxf(d);
+    expect(
+      (typeof dxf === "string"
+        ? dxf
+        : new TextDecoder().decode(dxf as Uint8Array)
+      ).includes("\nSOLID\n"),
+    ).toBe(false);
   });
 });

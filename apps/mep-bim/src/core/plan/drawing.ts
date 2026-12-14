@@ -37,7 +37,7 @@ export type Prim = Base &
 /** Primitivas de símbolo em milímetros de papel, num sistema local (Y para cima). */
 export type SymbolPrim =
   | { t: "line"; a: P2; b: P2 }
-  | { t: "poly"; pts: P2[]; closed: boolean; fill?: boolean }
+  | { t: "poly"; pts: P2[]; closed: boolean; fill?: boolean; /** Fundo translúcido (0–1), sem contorno. */ opacity?: number }
   | { t: "circle"; c: P2; r: number; fill?: boolean }
   | { t: "text"; p: P2; text: string; height: number };
 
