@@ -1,5 +1,6 @@
 // Desenho de uma vista (planta, ampliação ou corte) para a folha e o DXF, aplicando as regras
 // da seção: em Documentação, só as disciplinas do projeto e, em meio-tom, as de referência.
+import { withTextOffsets } from "./plan/textOffsets";
 import { sameFloor } from "./floors";
 import { flowPrims } from "./flow";
 import type { PullBox } from "./conduits";
@@ -77,7 +78,8 @@ function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
 }
 
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
-  return applyCrop(view, rawViewDrawing(view, full));
+  const d = rawViewDrawing(view, full);
+  return applyCrop(view, d && { ...d, prims: withTextOffsets(d.prims, view.textOffsets) });
 }
 
 function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {

@@ -1,6 +1,7 @@
 // Editor em planta 2D: mostra o pavimento cortado (IFC + pontos + trechos) e
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
+import { moveText, withTextOffsets } from "../../../core/plan/textOffsets";
 import { sameFloor } from "../../../core/floors";
 import { findSnap, orthoSnap, snapGeometry, stepSnap, trackSnap, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
 import { activeSnaps, useDrawAids } from "../desenho/drawAids";
@@ -145,7 +146,8 @@ function primsToSvg(prims: Prim[]): string {
       if (p.t === "circle") return `<circle cx="${f3(p.c[0])}" cy="${f3(-p.c[1])}" r="${f3(p.r)}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${id}/>`;
       const rot = p.angle ? ` transform="rotate(${f3((-p.angle * 180) / Math.PI)} ${f3(p.p[0])} ${f3(-p.p[1])})"` : "";
       const t = p.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      return `<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}>${t}</text>`;
+      const tk = p.tk ? ` data-tk="${p.tk.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : "";
+      return `<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}${tk}>${t}</text>`;
     })
     .join("");
 }
@@ -273,8 +275,16 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
-  const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);
-  const mep = useMemo(() => (crop ? { ...mepFull, prims: cropPrims(mepFull.prims, crop) } : mepFull), [mepFull, crop]);
+  // Textos arrastados nesta vista (mesma chave da folha).
+  const textOffsets = viewDef?.textOffsets;
+  const base = useMemo(() => {
+    const prims = withTextOffsets(baseFull.prims, textOffsets);
+    return { ...baseFull, prims: crop ? cropPrims(prims, crop) : prims };
+  }, [baseFull, crop, textOffsets]);
+  const mep = useMemo(() => {
+    const prims = withTextOffsets(mepFull.prims, textOffsets);
+    return { ...mepFull, prims: crop ? cropPrims(prims, crop) : prims };
+  }, [mepFull, crop, textOffsets]);
   const layersRef = useRef({ base: base.prims, mep: mep.prims, ready: false });
   layersRef.current = { base: base.prims, mep: mep.prims, ready: base.prims.length + mep.prims.length > 0 };
   const shownRef = useRef({ base: [] as typeof base.prims, mep: [] as typeof base.prims, T: displayTransform([0, 0], 0) });
@@ -700,6 +710,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   // ---- Ponteiro ---------------------------------------------------------------------------------
   const drag = useRef<{ x: number; y: number; vb: ViewBox; moved: boolean; box: boolean; start: P2 } | null>(null);
   const raf = useRef(0);
+  const textDragRef = useRef<{ tk: string; el: SVGTextElement; orig: string; x: number; y: number; a: P2; moved: boolean } | null>(null);
   // Selecionar (sem comando): clique seleciona, arrastar desenha a janela de seleção.
   // Botão do meio (ou, durante comandos de desenho/locação, o esquerdo) arrasta a vista.
   const selectMode = !planTool && !handler;
@@ -762,6 +773,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         return;
       }
     }
+    // Arrastar um texto (Selecionar): só vira movimento depois de alguns pixels; senão, é clique.
+    if (e.button === 0 && selectMode && viewDef && !zoomWin) {
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("text[data-tk]") as SVGTextElement | null;
+      if (el) {
+        textDragRef.current = { tk: el.getAttribute("data-tk")!, el, orig: el.getAttribute("transform") ?? "", x: e.clientX, y: e.clientY, a: toDisplay(e.clientX, e.clientY), moved: false };
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     // Zoom janela: dois cliques definem a área a ampliar.
     if (zoomWin && e.button === 0) {
       e.stopPropagation();
@@ -804,6 +824,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Coordenadas do projeto do cursor (para a barra de status), na cota do piso do pavimento.
     const pm = toModel(e.clientX, e.clientY);
     setCursor(isSection ? null : [pm[0], pm[1], cs.worldToIfc([0, level, 0])[2]]);
+    const td = textDragRef.current;
+    if (td && e.buttons & 1) {
+      if (!td.moved && Math.hypot(e.clientX - td.x, e.clientY - td.y) > 4) td.moved = true;
+      if (td.moved) {
+        const b = toDisplay(e.clientX, e.clientY);
+        td.el.setAttribute("transform", `translate(${b[0] - td.a[0]} ${-(b[1] - td.a[1])}) ${td.orig}`.trim());
+      }
+      return;
+    }
     if (gripRef.current && gripDraft) {
       const g = grips.find((x) => x.key === gripRef.current!.key);
       // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
@@ -843,6 +872,25 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     raf.current = requestAnimationFrame(updateHover);
   };
   const onPointerUp = (e: PointerEvent) => {
+    const td = textDragRef.current;
+    if (td) {
+      textDragRef.current = null;
+      if (td.moved && viewDef) {
+        const b = toDisplay(e.clientX, e.clientY);
+        const [p, q] = [T.from(td.a), T.from(b)];
+        const d: P2 = [q[0] - p[0], q[1] - p[1]];
+        const def = viewDef;
+        // Planta de pavimento ainda não gravada: entra na lista com o texto movido.
+        store.setViews((l) =>
+          l.some((v) => v.id === def.id) ? l.map((v) => (v.id === def.id ? { ...v, textOffsets: moveText(v.textOffsets, td.tk, d) } : v)) : [...l, { ...def, textOffsets: moveText(def.textOffsets, td.tk, d) }],
+        );
+        return;
+      }
+      td.el.setAttribute("transform", td.orig);
+      if (!td.orig) td.el.removeAttribute("transform");
+      if (e.button === 0) onPick(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.ctrlKey || e.metaKey || e.shiftKey);
+      return;
+    }
     if (gripRef.current) {
       const key = gripRef.current.key;
       gripRef.current = null;
@@ -1017,7 +1065,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (!editDraftText(e.clientX, e.clientY)) fit();
       }}
     >
-      <style>{highlight}</style>
+      <style>{highlight + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
       <svg id="editor-planta" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%">
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="#ffffff" />
         <g dangerouslySetInnerHTML={{ __html: baseSvg }} />

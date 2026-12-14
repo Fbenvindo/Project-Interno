@@ -68,6 +68,8 @@ export interface ViewDef {
   halftoneBackground?: boolean;
   /** Textos da planta. */
   labels?: PlanLabels;
+  /** Textos arrastados nesta vista: deslocamento (m, coordenadas do desenho) por chave do texto. */
+  textOffsets?: import("./plan/textOffsets").TextOffsets;
   /** Documentação: inclui também as anotações feitas na planta de trabalho. */
   workNotes?: boolean;
   /** Instalações em símbolos (padrão) ou nas dimensões reais (faixa translúcida e linha de centro). */

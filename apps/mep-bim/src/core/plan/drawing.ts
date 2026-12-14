@@ -11,6 +11,8 @@ interface Base {
   id?: number;
   /** Opacidade (0–1); ausente = opaco. */
   opacity?: number;
+  /** Textos: chave estável na vista (para o deslocamento feito pelo usuário). */
+  tk?: string;
 }
 
 export type Prim = Base &
