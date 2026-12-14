@@ -358,7 +358,8 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
       sym.push(...st.prims);
       top = Math.max(top, st.top);
     }
-    if (i < boxes.length - 1) sym.push({ t: "line", a: [0, yb], b: [0, top] });
+    // Caixa seguinte: o risco sai do meio dos símbolos da 4×4 (sem o trecho entre a barra e eles).
+    if (i < boxes.length - 1) sym.push({ t: "line", a: [0, y + haste], b: [0, top] });
     y = top;
   });
   prims.push(...shiftPrims(scalePrims(sym, k), out));

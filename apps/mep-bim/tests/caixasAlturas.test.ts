@@ -7,7 +7,7 @@ import {
   newExtraBox,
   type DeviceAssembly,
 } from "../src/core/devices";
-import { assemblySymbol } from "../src/core/plan/symbols";
+import { assemblySymbol, BOX_SYMBOL, SYMBOL_SIZE } from "../src/core/plan/symbols";
 import { assemblyMesh, stackedAssemblyMesh } from "../src/core/deviceModels";
 import { CoordinateSystem } from "../src/core/math";
 import {
@@ -98,6 +98,10 @@ describe("caixas do mesmo ponto em alturas diferentes", () => {
         p.t === "line" && Math.abs(p.a[0]) < 1e-9 && Math.abs(p.b[0]) < 1e-9,
     );
     expect(center.length).toBeGreaterThanOrEqual(3);
+    // Nada no meio entre a barra da 4×4 e a base dos símbolos.
+    const yb = (BOX_SYMBOL.haste / 2) * SYMBOL_SIZE;
+    const hasteK = BOX_SYMBOL.haste * SYMBOL_SIZE;
+    expect(center.some((p) => p.t === "line" && Math.min(p.a[1], p.b[1]) < hasteK - 1e-9 && Math.max(p.a[1], p.b[1]) > yb + 1e-9)).toBe(false);
   });
 
   it("legenda, quantitativo e problemas consideram as caixas adicionais", () => {
