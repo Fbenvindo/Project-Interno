@@ -487,8 +487,10 @@ export const HVAC_FAMILIES: HvacFamily[] = [
     // reboco): linha frigorífica, dreno e cabo de interligação junto à evaporadora. Medidas
     // L × A × P dos fabricantes (AC&A do Brasil e Joinsul); a Compac só tem medida de lojas.
     models: [
-      cxSplit("AC&A Top 3S, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "branco"),
-      cxSplit("AC&A Top 3S GR 38, 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "branco"),
+      cxSplit("AC&A Top 3S branca, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "branco"),
+      cxSplit("AC&A Top 3S preta, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "preto"),
+      cxSplit("AC&A Top 3S GR 38 branca (cód. 3558), 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "branco"),
+      cxSplit("AC&A Top 3S GR 38 preta (cód. 3559), 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "preto"),
       cxSplit("Joinsul Facilit JCP33P", 330, 180, 60, 1, "preto"),
       cxSplit("Joinsul Compac JCP30P (7.000–24.000 BTU/h; medida de lojas)", 300, 150, 60, 1, "preto"),
     ],
