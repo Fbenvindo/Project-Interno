@@ -228,7 +228,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-  }, [isIso, viewDef?.storey, viewDef?.name, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [isIso, viewDef?.storey, isIso ? viewDef?.name : null, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
   // Indicações (eixos, cortes, nomes dos ambientes): visibilidade geral e da vista.
   const shows = (k: AnnotationKind) => annotationShown(k, store.visibility, viewDef?.hidden);
   const showGrids = shows("eixos");
