@@ -26,7 +26,7 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
   const [edit, setEdit] = useState<{ id: number; left: number; top: number; value: string } | null>(null);
   /** Vista sendo arrastada e deslocamento atual (mm da folha). */
   const [dragVp, setDragVp] = useState<{ id: string; dx: number; dy: number } | null>(null);
-  const vpDrag = useRef<{ id: string; x: number; y: number } | null>(null);
+  const vpDrag = useRef<{ id: string; x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [vb, setVb] = useState<ViewBox>({ x: 0, y: 0, w: sheet.width, h: sheet.height });
   const drag = useRef<{ x: number; y: number; vb: ViewBox; moved: boolean; box?: boolean } | null>(null);
@@ -71,17 +71,18 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
   /** Título da vista sob o cursor (faixa logo abaixo do desenho): arrasta a vista mesmo fora do modo mover. */
   const captionAt = (clientX: number, clientY: number): string | null => {
     const p = toSheet(clientX, clientY);
-    const hit = viewports.find((v) => p.x >= v.x + v.w / 2 - 35 && p.x <= v.x + v.w / 2 + 35 && p.y >= v.y + v.h && p.y <= v.y + v.h + 12);
+    const hit = viewports.find((v) => p.x >= v.x - 2 && p.x <= v.x + v.w + 2 && p.y >= v.y + v.h && p.y <= v.y + v.h + 12);
     return hit?.id ?? null;
   };
   const [overCaption, setOverCaption] = useState(false);
   const onPointerDown = (e: PointerEvent) => {
-    if (e.button === 0 && (moveMode || captionAt(e.clientX, e.clientY))) {
-      const id = moveMode ? vpAt(e.clientX, e.clientY) : captionAt(e.clientX, e.clientY);
+    // Botão esquerdo sobre qualquer ponto de uma vista: segurar e arrastar leva a vista até onde
+    // o botão for solto; sem arrastar, é um clique (seleciona o elemento).
+    if (e.button === 0 && !edit) {
+      const id = vpAt(e.clientX, e.clientY);
       if (id) {
         const p = toSheet(e.clientX, e.clientY);
-        vpDrag.current = { id, x: p.x, y: p.y };
-        setDragVp({ id, dx: 0, dy: 0 });
+        vpDrag.current = { id, x: p.x, y: p.y, cx: e.clientX, cy: e.clientY, moved: false };
         (e.target as Element).setPointerCapture?.(e.pointerId);
         return;
       }
@@ -97,8 +98,11 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
       if (c !== overCaption) setOverCaption(c);
     }
     if (vpDrag.current) {
+      const g = vpDrag.current;
+      if (!g.moved && Math.hypot(e.clientX - g.cx, e.clientY - g.cy) > 4) g.moved = true;
+      if (!g.moved) return;
       const p = toSheet(e.clientX, e.clientY);
-      setDragVp({ id: vpDrag.current.id, dx: p.x - vpDrag.current.x, dy: p.y - vpDrag.current.y });
+      setDragVp({ id: g.id, dx: p.x - g.x, dy: p.y - g.y });
       return;
     }
     const d = drag.current;
@@ -120,9 +124,17 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
       const p = toSheet(e.clientX, e.clientY);
       const dx = p.x - vpDrag.current.x;
       const dy = p.y - vpDrag.current.y;
+      const moved = vpDrag.current.moved;
       vpDrag.current = null;
       setDragVp(null);
-      if (v && Math.hypot(dx, dy) > 0.5) onMoveViewport?.(v.id, [Math.round(v.x + v.w / 2 + dx), Math.round(v.y + v.h / 2 + dy)]);
+      if (moved) {
+        if (v && Math.hypot(dx, dy) > 0.5) onMoveViewport?.(v.id, [Math.round(v.x + v.w / 2 + dx), Math.round(v.y + v.h / 2 + dy)]);
+        return;
+      }
+      // Só clicou: seleciona o elemento debaixo do cursor.
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-id]");
+      const id = target ? Number(target.getAttribute("data-id")) : null;
+      onSelect(id != null && Number.isFinite(id) ? [id] : [], e.ctrlKey || e.metaKey || e.shiftKey);
       return;
     }
     const d = drag.current;
@@ -188,7 +200,7 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
       <style>
         {highlight}
         {dragVp ? `#prancha [data-vp="${dragVp.id.replace(/"/g, "")}"]{transform:translate(${dragVp.dx}px,${dragVp.dy}px);opacity:.75}` : ""}
-        {moveMode ? `#prancha [data-vp]{cursor:move}` : ""}
+        {`#prancha [data-vp]{cursor:move}`}
         {overCaption || dragVp ? `#prancha{cursor:move}` : ""}
       </style>
       <svg id="prancha" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%" dangerouslySetInnerHTML={{ __html: sheet.inner }} />
@@ -220,7 +232,7 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
       <div className="plan-hint">
         {moveMode
           ? "Arraste uma vista para reposicioná-la na folha"
-          : `Clique: selecionar · arrastar: janela de seleção · botão do meio: mover · roda: zoom · duplo clique: editar texto / ${viewports.length > 1 ? "abrir a vista / " : ""}enquadrar`}
+          : `Arrastar uma vista: movê-la na folha · clique: selecionar · arrastar fora das vistas: janela de seleção · botão do meio: mover · roda: zoom · duplo clique: editar texto / ${viewports.length > 1 ? "abrir a vista / " : ""}enquadrar`}
       </div>
     </div>
   );

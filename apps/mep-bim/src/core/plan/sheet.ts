@@ -124,13 +124,16 @@ export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: She
 const CAPTION = 11; // espaço do título abaixo de cada vista (mm)
 const GAP = 10;
 
+/** Lado do nome e da escala embaixo de cada vista na folha (padrão: à direita). */
+export type CaptionAlign = "esquerda" | "centro" | "direita";
+
 export function renderSheetViews(
   viewports: SheetViewport[],
   format: SheetFormat,
   info: SheetInfo,
   titleBlock: TitleBlock | null = null,
   northDeg: number | null = null,
-  opts: { folds?: boolean } = {},
+  opts: { folds?: boolean; caption?: CaptionAlign } = {},
 ): SheetResult & { viewports: PlacedViewport[] } {
   const sheet = SHEETS[format];
   const { w, h, margin } = sheet;
@@ -218,13 +221,16 @@ export function renderSheetViews(
       parts.push(`<rect x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" fill="none" stroke="#000" stroke-width="0.18"/>`);
     }
     // Título logo abaixo do desenho da vista (arrastar o título move a vista).
-    const tx = r.x + r.w / 2;
+    const align = opts.caption ?? "direita";
+    const tx = align === "esquerda" ? r.x : align === "centro" ? r.x + r.w / 2 : r.x + r.w;
+    const anchor = align === "esquerda" ? "start" : align === "centro" ? "middle" : "end";
     const ty = r.y + r.h + 6;
     parts.push(
-      `<text x="${f2(tx)}" y="${f2(ty)}" font-size="4" font-weight="bold" text-anchor="middle" ${FONT}>${esc(vp.title)}</text>`,
-      vp.subtitle ? `<text x="${f2(tx)}" y="${f2(ty + 4.5)}" font-size="2.5" text-anchor="middle" ${FONT}>${esc(vp.subtitle)}</text>` : "",
+      `<text x="${f2(tx)}" y="${f2(ty)}" font-size="4" font-weight="bold" text-anchor="${anchor}" ${FONT}>${esc(vp.title)}</text>`,
+      vp.subtitle ? `<text x="${f2(tx)}" y="${f2(ty + 4.5)}" font-size="2.5" text-anchor="${anchor}" ${FONT}>${esc(vp.subtitle)}</text>` : "",
     );
-    parts.push(`<line x1="${f2(tx - 25)}" y1="${f2(ty + 1)}" x2="${f2(tx + 25)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
+    const [l0, l1] = align === "esquerda" ? [tx, tx + 50] : align === "centro" ? [tx - 25, tx + 25] : [tx - 50, tx];
+    parts.push(`<line x1="${f2(l0)}" y1="${f2(ty + 1)}" x2="${f2(l1)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
     out.push(`<g id="${i === 0 ? "planta" : `vista-${i}`}" data-vp="${esc(vp.id)}">${parts.join("")}</g>`);
   });
   const drawings = viewports.map((v) => v.drawing).filter((d): d is PlanDrawing => !!d);

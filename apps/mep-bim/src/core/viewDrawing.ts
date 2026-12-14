@@ -212,6 +212,8 @@ export interface SheetDef {
   stamp?: import("./plan/titleLayout").SheetStamp;
   /** Marcas de dobra (NBR 16752) nas margens; padrão: sim. */
   folds?: boolean;
+  /** Lado do nome e da escala embaixo das vistas; padrão: à direita. */
+  caption?: import("./plan/sheet").CaptionAlign;
 }
 
 let sheetSeq = 0;
