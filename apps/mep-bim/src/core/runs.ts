@@ -300,6 +300,27 @@ export function perpendicularPath(from: Vec3, to: Vec3, elevation: number, nFrom
 }
 
 /**
+ * Caminho horizontal com curvas de 45°: um trecho reto (em X ou Z) e um a 45° chegando ao destino.
+ * Saindo de um ponto de parede (`nFrom`), se o reto correria ao longo da parede, sai a 45° e
+ * faz o reto no fim; com o destino atrás da parede de origem, volta ao caminho ortogonal.
+ */
+export function diagonalPath(from: Vec3, to: Vec3, elevation: number, nFrom: Vec3 | null, nTo: Vec3 | null = null): Vec3[] {
+  const a: Vec3 = [from[0], elevation, from[2]];
+  const b: Vec3 = [to[0], elevation, to[2]];
+  const dx = b[0] - a[0];
+  const dz = b[2] - a[2];
+  const m = Math.min(Math.abs(dx), Math.abs(dz));
+  if (nFrom && dx * nFrom[0] + dz * nFrom[2] < -1e-3) return perpendicularPath(from, to, elevation, nFrom, nTo);
+  if (m < 1e-3 || Math.abs(Math.abs(dx) - Math.abs(dz)) < 1e-3) return simplify([from, a, b, to]);
+  const straight: Vec3 = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx) * (Math.abs(dx) - m), 0, 0] : [0, 0, Math.sign(dz) * (Math.abs(dz) - m)];
+  const sl = Math.hypot(straight[0], straight[2]);
+  const along = (n: Vec3 | null) => !!n && Math.abs((straight[0] * n[0] + straight[2] * n[2]) / sl) < 0.5;
+  const diagFirst = along(nFrom) && !along(nTo);
+  const mid: Vec3 = diagFirst ? [a[0] + Math.sign(dx) * m, elevation, a[2] + Math.sign(dz) * m] : [a[0] + straight[0], elevation, a[2] + straight[2]];
+  return simplify([from, a, mid, b, to]);
+}
+
+/**
  * Chegada por uma face escolhida da caixa de destino (`n`: normal horizontal para fora da face):
  * o último trecho entra perpendicular à face. Com a origem do lado de trás da face, contorna
  * a caixa, passando a `clear` m da face.

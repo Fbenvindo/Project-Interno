@@ -38,6 +38,9 @@ export interface DimRef {
  * Cotas presas a pontos: ao mover o ponto, a ponta da cota acompanha (a linha de cota anda com a
  * média do deslocamento das pontas). Ponto apagado: a ponta fica onde está, solta. `plan` leva a posição do ponto (cena) para a planta.
  */
+/** Cota linear ou angular (some com a indicação "Cotas" oculta). */
+export const isDimensionDraft = (e: DraftEntity) => e.kind === "cota" || e.kind === "cota-angular";
+
 export function syncDims<V>(drafts: DraftEntity[], before: { id: number; position: V }[], after: { id: number; position: V }[], plan: (v: V) => P2): DraftEntity[] {
   if (before === after || !drafts.some((d) => d.kind === "cota" && d.refs)) return drafts;
   const old = new Map(before.map((p) => [p.id, p.position]));

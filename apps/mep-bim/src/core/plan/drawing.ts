@@ -22,7 +22,16 @@ export type Prim = Base &
     | { t: "line"; a: P2; b: P2; weight: number; dashed?: boolean; dashdot?: boolean }
     | { t: "poly"; pts: P2[]; closed: boolean; weight: number; fill?: string | null; dashed?: boolean; dashdot?: boolean }
     | { t: "circle"; c: P2; r: number; weight: number; fill?: string | null }
-    | { t: "text"; p: P2; text: string; height: number; anchor: "start" | "middle" | "end"; angle?: number }
+    | {
+        t: "text";
+        p: P2;
+        text: string;
+        height: number;
+        anchor: "start" | "middle" | "end";
+        angle?: number;
+        /** Rótulo de várias linhas: centro do rótulo. Na vista girada, gira só o centro e as linhas seguem empilhadas. */
+        stack?: P2;
+      }
   );
 
 /** Primitivas de símbolo em milímetros de papel, num sistema local (Y para cima). */

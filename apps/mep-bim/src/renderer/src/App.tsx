@@ -39,7 +39,7 @@ import { NO_SECTION, SectionTools, sectionToPlanes, type SectionState } from "./
 import { FolhaPanel } from "./planta/FolhaPanel";
 import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../core/plan/sheet";
 import { boundsOf } from "../../core/plan/build";
-import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
+import { displayTransform, transformPrims, turnsAngle, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
 import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
@@ -522,7 +522,7 @@ export function App() {
         let angle: number | null = null;
         // Plantas giradas (maior eixo na horizontal ou ângulo escolhido): a folha mostra igual à tela.
         if (d && (v.kind === "planta" || v.kind === "ampliacao")) {
-          const a = d.autoAngle != null && (v.rotation == null || v.rotation === "auto") ? d.autoAngle : viewAngle(v.rotation, d.prims);
+          const a = (d.autoAngle != null && (v.rotation == null || v.rotation === "auto") ? d.autoAngle : viewAngle(v.rotation, d.prims)) + turnsAngle(v.rotationTurns);
           if (a) {
             const prims = transformPrims(d.prims, displayTransform([0, 0], a));
             d = { ...d, prims, bounds: boundsOf(prims) };
@@ -2314,6 +2314,10 @@ export function App() {
             onOpenView={(id) => {
               const v = resolveView(id);
               if (v) openViewDef(v);
+            }}
+            onRotateView={(id, turns) => {
+              const v = resolveView(id);
+              if (v) updateView({ ...v, rotationTurns: (((v.rotationTurns ?? 0) + turns) % 4 + 4) % 4 || undefined });
             }}
             onRefreshImage={(id) =>
               setSnapshots((m) => {

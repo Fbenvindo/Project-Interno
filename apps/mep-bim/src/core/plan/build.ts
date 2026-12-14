@@ -610,7 +610,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   };
 
   // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
-  const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
+  const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m, 2 * PORT_OFFSET_MM * m) : input.runs;
   /** Eletrocalhas e perfilados: os trechos visíveis (desenhados juntos, com curvas, tês e cruzetas). */
   const trayParts: Run[] = [];
   for (const run of drawnRuns) {
@@ -825,8 +825,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const options = [0, -0.18, 0.18, -0.3, 0.3, -0.4, 0.4].map((k): P2 => [c[0], c[1] + k * H]);
       const best =
         options.find((o) => pointInPolygon(o, sp.polygon) && free(o[0] - halfW, o[1] - 1.6 * h, o[0] + halfW, o[1] + 1.6 * h)) ?? c;
-      prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333" });
-      prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555" });
+      prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333", stack: best });
+      prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555", stack: best });
     }
   }
 

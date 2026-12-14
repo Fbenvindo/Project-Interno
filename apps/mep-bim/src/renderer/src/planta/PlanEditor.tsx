@@ -26,7 +26,7 @@ import type { DoorOverride } from "../../../core/plan/build";
 import { segmentElementId } from "../../../core/runs";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { PointerContext, PreviewItem, Viewer } from "../viewer/Viewer";
-import { displayTransform, transformPrims, transformSnapGeometry, viewAngle } from "../../../core/plan/orient";
+import { displayTransform, transformPrims, transformSnapGeometry, turnsAngle, viewAngle } from "../../../core/plan/orient";
 import { draftDistance, isDraftId, type DimRef, type DraftEntity } from "../../../core/draft";
 import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, withCrop, type ViewDef } from "../../../core/views";
@@ -35,7 +35,7 @@ import { sectionGrids } from "../../../core/viewDrawing";
 import { buildIsometric } from "../../../core/plan/isometric";
 import { buildSection, sectionFrame, toSection } from "../../../core/plan/elevation";
 import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
-import { draftPrims } from "../../../core/draft";
+import { draftPrims, isDimensionDraft } from "../../../core/draft";
 import type { Discipline } from "../../../core/types";
 
 interface Props {
@@ -236,9 +236,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showCuts = shows("cortes");
   const showRooms = shows("ambientes");
   const showClearance = shows("area-livre");
+  const showDims = shows("cotas");
+  const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
   const mepFull = useMemo(() => {
     if (isSection) {
-      let prims = store.drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
+      let prims = drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
       if (showGrids) prims = [...prims, ...sectionGrids(model.grids, { cut: viewDef!.cut, scale: SCALE }, baseFull.prims)];
       return { prims, bounds: null, legend: [], scale: SCALE, storey, cutHeight };
     }
@@ -257,7 +259,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
         boxes: pullBoxes(runs, points, undefined, store.installSettings),
         installSettings: store.installSettings,
-        drafts: store.drafts,
+        drafts: drafts,
         draftView,
         range,
         mepStyle,
@@ -272,10 +274,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     if (showCuts && (!viewDef || viewDef.kind === "planta" || viewDef.kind === "ampliacao"))
       prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
-      prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
+      prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, baseFull]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   // Textos arrastados nesta vista (mesma chave da folha).
@@ -297,9 +299,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const T = useMemo(() => {
     const b = boundsOf(base.prims) ?? boundsOf(mep.prims);
     const o: P2 = b ? [Math.round((b.min[0] + b.max[0]) / 200) * 100, Math.round((b.min[1] + b.max[1]) / 200) * 100] : [0, 0];
-    return displayTransform(o, isSection ? 0 : viewAngle(viewDef?.rotation, baseFull.prims));
+    return displayTransform(o, isSection ? 0 : viewAngle(viewDef?.rotation, baseFull.prims) + turnsAngle(viewDef?.rotationTurns));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, isSection, viewDef?.rotation]);
+  }, [base, isSection, viewDef?.rotation, viewDef?.rotationTurns]);
   const baseShown = useMemo(() => transformPrims(base.prims, T), [base, T]);
   const mepShown = useMemo(() => transformPrims(mep.prims, T), [mep, T]);
   const baseSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(baseShown, filter), ghost)), [baseShown, filter, ghost]);
@@ -575,8 +577,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const storeRef = useRef(store);
   storeRef.current = store;
   const storeyDrafts = useMemo(
-    () => store.drafts.filter((d) => (d.view ?? null) === draftView && (isSection || sameFloor(model.storeyLevels, d.storey, storey))),
-    [store.drafts, storey, draftView, isSection],
+    () => drafts.filter((d) => (d.view ?? null) === draftView && (isSection || sameFloor(model.storeyLevels, d.storey, storey))),
+    [drafts, storey, draftView, isSection],
   );
   /** Extensão em planta de cada elemento (para a seleção por janela). */
   const idBounds = useMemo(() => {

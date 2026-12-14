@@ -211,6 +211,14 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
                   <option value="0">Norte do projeto (0°)</option>
                   <option value="custom">Ângulo escolhido</option>
                 </select>
+                <span className="btn-row">
+                  <button className="btn small-btn" title="Girar 90° no sentido anti-horário (na tela e na folha)" onClick={() => set({ rotationTurns: (((view.rotationTurns ?? 0) + 1) % 4) || undefined })}>
+                    ⟲ 90°
+                  </button>
+                  <button className="btn small-btn" title="Girar 90° no sentido horário (na tela e na folha)" onClick={() => set({ rotationTurns: (((view.rotationTurns ?? 0) + 3) % 4) || undefined })}>
+                    ⟳ 90°
+                  </button>
+                </span>
                 {typeof view.rotation === "number" && view.rotation !== 0 && (
                   <input
                     type="number"
