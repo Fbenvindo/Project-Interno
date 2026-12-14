@@ -11,7 +11,7 @@ import { boxVisualId, pointVisuals, runVisuals, visualMesh, type SceneMesh } fro
 import type { Discipline, ElementInfo, Vec3 } from "../types";
 import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type Prim, type SymbolPrim } from "./drawing";
 import { chainSegments, cutMesh, type P2 } from "./section";
-import { topSilhouette, visibleTopEdges } from "./projection";
+import { visibleTopEdges, visibleTopEdgesExact } from "./projection";
 import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
@@ -948,11 +948,7 @@ export function boundsOf(prims: Prim[]): PlanDrawing["bounds"] {
  */
 function projectRealMeshes(items: { id: number; mesh: SceneMesh; layer: string; color: string }[], plan: (v: Vec3) => P2): Prim[] {
   if (!items.length) return [];
-  const vis = visibleTopEdges(
-    items.map((it, i) => ({ id: i, positions: it.mesh.positions, indices: it.mesh.indices })),
-    Infinity,
-    topSilhouette,
-  );
+  const vis = visibleTopEdgesExact(items.map((it, i) => ({ id: i, positions: it.mesh.positions, indices: it.mesh.indices })));
   const out: Prim[] = [];
   items.forEach((it, i) => {
     // As bordas de cima e de baixo de um tubo caem no mesmo lugar em planta: uma só.
