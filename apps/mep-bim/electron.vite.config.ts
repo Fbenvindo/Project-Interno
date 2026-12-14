@@ -9,6 +9,8 @@ export default defineConfig({
     root: "src/renderer",
     base: "./",
     plugins: [react()],
+    // Identifica a versão do app (as plantas guardadas por outra versão são refeitas).
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
     // Worker do leitor IFC como módulo ES (usa import dinâmico do web-ifc).
     worker: { format: "es" },
     // web-ifc-api.js traz as classes de todo o schema IFC (~6 MB); carregado do disco.

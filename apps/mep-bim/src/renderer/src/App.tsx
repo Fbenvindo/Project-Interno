@@ -5,7 +5,8 @@ import { pointProperties, pointToElement, type PlacedPoint } from "../../core/po
 import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
 import type { LoadedModel } from "../../ifc/loadIfc";
-import { cancelIfcLoad, loadIfcModel, warmIfcWorker } from "./ifc/ifcLoader";
+import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from "./ifc/ifcLoader";
+import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
 import { addToRule, elementKey, ghostIds, hiddenIds, lockedIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
@@ -777,6 +778,12 @@ export function App() {
         const tail = note?.includes(" · ") && !info.fromCache ? note.slice(note.indexOf(" · ")) : "";
         return head + tail;
       });
+      // Plantas já desenhadas deste IFC (guardadas no disco): abrem sem recortar o modelo de novo.
+      setProgress("Lendo as plantas guardadas");
+      await new Promise((r) => setTimeout(r, 20));
+      enablePlanBaseStore(modelCacheEnabled());
+      const saved = modelCacheEnabled() ? await loadPlanBases(loaded.elements, loaded.meshes) : 0;
+      if (saved) setLoadNote((note) => `${note ?? ""} · ${saved} planta(s) guardada(s)`);
       setProgress("Montando a vista 3D");
       await new Promise((r) => setTimeout(r, 20));
       modelRef.current = loaded;
@@ -1246,8 +1253,9 @@ export function App() {
             if (!list.length) return window.alert("O cache de modelos está vazio.");
             const mb = list.reduce((t, e) => t + e.bytes, 0) / 1024 ** 2;
             const names = list.map((e) => `• ${e.name}`).join("\n");
-            if (!window.confirm(`Cache de modelos: ${list.length} IFC(s), cerca de ${mb.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} MB.\n\n${names}\n\nOs IFCs voltam a ser processados na próxima abertura. Limpar?`)) return;
+            if (!window.confirm(`Cache de modelos: ${list.length} IFC(s), cerca de ${mb.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} MB.\n\n${names}\n\nOs IFCs (e as plantas guardadas) voltam a ser processados na próxima abertura. Limpar?`)) return;
             await cacheClear();
+            await clearPlanBases();
             window.alert("Cache de modelos limpo.");
           })();
         case "desfazer":

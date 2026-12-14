@@ -143,10 +143,12 @@ export function topSilhouette(positions: Float32Array, indices: ArrayLike<number
 export function visibleTopEdgesExact(meshes: ProjMesh[], outline: (positions: Float32Array, indices: ArrayLike<number>) => CutSegment[] = topSilhouette): Map<number, CutSegment[]> {
   const out = new Map<number, CutSegment[]>();
   if (!meshes.length) return out;
-  // Triângulos (x, z, y) em baldes de 10 cm.
+  // Triângulos (x, y, z) em baldes de 10 cm (chave numérica), com a cota mais alta de cada balde.
   const B = 0.1;
   const tris: number[] = [];
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<number, number[]>();
+  const bucketTop = new Map<number, number>();
+  const bkey = (i: number, j: number) => i * 1048576 + j;
   for (const m of meshes) {
     const p = m.positions;
     const idx = m.indices;
@@ -156,35 +158,51 @@ export function visibleTopEdgesExact(meshes: ProjMesh[], outline: (positions: Fl
       if (Math.abs(den) < 1e-12) continue; // face vertical
       const k = tris.length / 9;
       tris.push(p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2]);
+      const ymax = Math.max(p[a + 1], p[b + 1], p[c + 1]);
       const i0 = Math.floor(Math.min(p[a], p[b], p[c]) / B), i1 = Math.floor(Math.max(p[a], p[b], p[c]) / B);
       const j0 = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / B), j1 = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / B);
       for (let i = i0; i <= i1; i++)
         for (let j = j0; j <= j1; j++) {
-          const key = `${i},${j}`;
+          const key = bkey(i, j);
           const l = buckets.get(key);
           if (l) l.push(k);
           else buckets.set(key, [k]);
+          if (!(ymax <= (bucketTop.get(key) ?? -Infinity))) bucketTop.set(key, ymax);
         }
     }
   }
+  const T = Float64Array.from(tris);
   const TOL = 0.002;
   /** Há face mais alta que `y` sobre (x, z)? */
   const covered = (x: number, y: number, z: number) => {
-    const l = buckets.get(`${Math.floor(x / B)},${Math.floor(z / B)}`);
-    if (!l) return false;
-    for (const k of l) {
-      const o = k * 9;
-      const [ax, ay, az, bx, by, bz, cx, cy, cz] = [tris[o], tris[o + 1], tris[o + 2], tris[o + 3], tris[o + 4], tris[o + 5], tris[o + 6], tris[o + 7], tris[o + 8]];
-      if (Math.max(ay, by, cy) <= y + TOL) continue;
+    const key = bkey(Math.floor(x / B), Math.floor(z / B));
+    if (!((bucketTop.get(key) ?? -Infinity) > y + TOL)) return false;
+    const l = buckets.get(key)!;
+    for (let n = 0; n < l.length; n++) {
+      const o = l[n] * 9;
+      const ay = T[o + 1], by = T[o + 4], cy = T[o + 7];
+      if (ay <= y + TOL && by <= y + TOL && cy <= y + TOL) continue;
+      const ax = T[o], az = T[o + 2], bx = T[o + 3], bz = T[o + 5], cx = T[o + 6], cz = T[o + 8];
       const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den;
+      if (l1 <= 1e-4) continue;
       const l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
+      if (l2 <= 1e-4) continue;
       const l3 = 1 - l1 - l2;
       // Por dentro do triângulo (a borda não esconde: a aresta da própria peça fica nela).
-      if (l1 <= 1e-4 || l2 <= 1e-4 || l3 <= 1e-4) continue;
+      if (l3 <= 1e-4) continue;
       if (l1 * ay + l2 * by + l3 * cy > y + TOL) return true;
     }
     return false;
+  };
+  /** Nada nos baldes que a aresta atravessa passa da cota mais baixa dela: a aresta toda fica. */
+  const clear = (e: CutSegment) => {
+    const y = Math.min(e.a[1], e.b[1]) + TOL;
+    const i0 = Math.floor(Math.min(e.a[0], e.b[0]) / B), i1 = Math.floor(Math.max(e.a[0], e.b[0]) / B);
+    const j0 = Math.floor(Math.min(e.a[2], e.b[2]) / B), j1 = Math.floor(Math.max(e.a[2], e.b[2]) / B);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) return false;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if ((bucketTop.get(bkey(i, j)) ?? -Infinity) > y) return false;
+    return true;
   };
   for (const m of meshes) {
     const segs: CutSegment[] = [];
@@ -192,6 +210,10 @@ export function visibleTopEdgesExact(meshes: ProjMesh[], outline: (positions: Fl
       const len = Math.hypot(e.b[0] - e.a[0], e.b[2] - e.a[2]);
       if (len < 1e-5) {
         // Aresta vertical: um ponto em planta; fica se o topo dela não estiver coberto.
+        continue;
+      }
+      if (clear(e)) {
+        segs.push({ a: e.a, b: e.b });
         continue;
       }
       const n = Math.max(1, Math.ceil(len / 0.004));

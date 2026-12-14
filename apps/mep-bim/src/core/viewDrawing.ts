@@ -9,7 +9,8 @@ import { draftPrims } from "./draft";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
 import type { TriangleMesh } from "./obb";
-import { boundsOf, buildPlan, type DoorOverride } from "./plan/build";
+import { boundsOf, buildPlan, mergePlanLayers, type DoorOverride } from "./plan/build";
+import { cachedBuildPlan } from "./plan/baseCache";
 import { applyGhost, type PlanDrawing } from "./plan/drawing";
 import { cropBounds, cropPrims, normalizeCrop } from "./plan/crop";
 import { buildSection } from "./plan/elevation";
@@ -121,32 +122,37 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
   if ((view.kind === "planta" || view.kind === "ampliacao") && view.storey) {
     // Fundo DWG no pavimento: ele é a referência e o modelo IFC não entra na planta.
     const noModel = underlayHidesModel(ctx.underlays, view.storey);
-    const d = buildPlan({
-      elements: noModel ? [] : ctx.elements,
-      meshes: ctx.meshes,
+    const common = {
       cs: ctx.cs,
       storeyLevels: ctx.storeyLevels,
       storey: view.storey,
       cutHeight: view.cutHeight ?? 1.2,
-      points: ctx.points,
-      runs: ctx.runs,
       scale: view.scale,
       disciplines: f.show,
       labels: view.labels ?? DEFAULT_LABELS,
       spaces: noModel ? [] : ctx.spaces,
+      range: planRangeOf(view, ctx.elements, ctx.storeyLevels),
+    };
+    // Modelo cortado (guardado enquanto o IFC não muda) e instalações, como no editor da planta.
+    const base = cachedBuildPlan({ ...common, elements: noModel ? [] : ctx.elements, meshes: ctx.meshes, points: [], runs: [], beams: beamOptions(view), doors: ctx.doors, roomLabels: false });
+    const mep = buildPlan({
+      ...common,
+      elements: [],
+      meshes: new Map(),
+      points: ctx.points,
+      runs: ctx.runs,
       boxes: ctx.boxes,
       installSettings: ctx.installSettings,
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
-      beams: beamOptions(view),
-      range: view.kind === "planta" || view.kind === "ampliacao" ? planRangeOf(view, ctx.elements, ctx.storeyLevels) : undefined,
-      doors: ctx.doors,
       mepStyle: view.mepStyle,
       realSymbols: view.realSymbols,
       roomLabels: show("ambientes"),
       grids: show("eixos") ? ctx.grids : undefined,
       clearance: show("area-livre"),
+      avoid: base.prims,
     });
+    const d = mergePlanLayers(base, mep);
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)

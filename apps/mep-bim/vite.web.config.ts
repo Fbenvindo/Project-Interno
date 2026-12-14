@@ -7,6 +7,7 @@ export default defineConfig({
   root: "src/renderer",
   base: "./",
   plugins: [react()],
+  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   worker: { format: "es" },
   server: { port: 5180 },
 });

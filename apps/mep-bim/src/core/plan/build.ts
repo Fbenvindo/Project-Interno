@@ -85,6 +85,8 @@ export interface PlanInput {
   clearance?: boolean;
   /** Ajustes de instalação (cobrimento das caixas de piso no modelo real). */
   installSettings?: InstallSettings;
+  /** Desenho do modelo feito à parte (camada base): os nomes dos ambientes também desviam dele. */
+  avoid?: Prim[];
 }
 
 export type MepStyle = "simbolica" | "real";
@@ -801,7 +803,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   // ---- Ambientes: número/nome e área (posição livre de instalações, se possível) -------------
   if (input.disciplines.has("arquitetura")) {
-    const mepBoxes = prims
+    const mepBoxes = (input.avoid?.length ? [...input.avoid, ...prims] : prims)
       .filter((p) => !/^(ARQ|EST|OUT)-/.test(p.layer))
       .map((p) => boundsOf([p]))
       .filter((b): b is NonNullable<typeof b> => b != null);
@@ -874,11 +876,27 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // ---- Eixos do projeto (IfcGrid) ------------------------------------------------------------
   if (input.grids?.length) prims.push(...gridPlanPrims(input.grids, scale));
 
-  // Ordem de desenho: modelo, trechos, símbolos e, por cima, os textos.
-  const rank = (layer: string) => (layer.endsWith("-TEXTOS") ? 3 : layer.endsWith("-PONTOS") || layer.endsWith("-CAIXAS") ? 2 : layer.endsWith("-TRECHOS") ? 1 : 0);
-  prims.sort((a, b) => rank(a.layer) - rank(b.layer));
+  sortByLayer(prims);
 
   return { prims, bounds: boundsOf(prims), legend: sortLegend([...legend.values()]), scale, storey, cutHeight: input.cutHeight };
+}
+
+/** Ordem de desenho: modelo, trechos, símbolos e, por cima, os textos. */
+function sortByLayer(prims: Prim[]) {
+  const rank = (layer: string) => (layer.endsWith("-TEXTOS") ? 3 : layer.endsWith("-PONTOS") || layer.endsWith("-CAIXAS") ? 2 : layer.endsWith("-TRECHOS") ? 1 : 0);
+  prims.sort((a, b) => rank(a.layer) - rank(b.layer));
+}
+
+/**
+ * Junta a planta do modelo (base) com a das instalações, como se fosse uma só: mesma ordem de
+ * desenho e legenda única.
+ */
+export function mergePlanLayers(base: PlanDrawing, mep: PlanDrawing): PlanDrawing {
+  const prims = [...base.prims, ...mep.prims];
+  sortByLayer(prims);
+  const legend = new Map(base.legend.map((l) => [l.key, l]));
+  for (const l of mep.legend) if (!legend.has(l.key)) legend.set(l.key, l);
+  return { ...mep, prims, bounds: boundsOf(prims), legend: sortLegend([...legend.values()]) };
 }
 
 /**
