@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DISCIPLINE_BY_ID, DISCIPLINES, getTypeLabel } from "../../core/disciplines";
-import { COMPONENT_BY_ID, type ComponentMesh } from "../../core/library";
-import { sizeMeters } from "../../core/placement";
-import { pointProperties, pointSize, pointToElement, type PlacedPoint } from "../../core/points";
+import { COMPONENT_BY_ID } from "../../core/library";
+import { pointProperties, pointToElement, type PlacedPoint } from "../../core/points";
 import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
 import type { LoadedModel } from "../../ifc/loadIfc";
@@ -49,32 +48,17 @@ import { newDraftId, setDimProjector } from "../../core/draft";
 import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
-import { connectedPairs, runElements, runFittings, runIdOfElement, segmentIndexOf, runProperties, runSegments, RUN_TYPE_BY_ID, segmentElementId, fittingElementId } from "../../core/runs";
+import { connectedPairs, runElements, runIdOfElement, segmentIndexOf, runProperties } from "../../core/runs";
 import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
-import { cachedBoxMesh, ceilingBoxMesh } from "../../core/boxModels";
-import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "../../core/conduit3d";
-import { isTrayRun, trayModels } from "../../core/tray3d";
-import { buswayModels, isBuswayRun } from "../../core/busway3d";
-import { frigoModels } from "../../core/frigo3d";
-import { isFrigoRun } from "../../core/frigoCatalog";
-import { cachedCofreMesh, cachedMecMesh, COFRE_ID, mecModelOf } from "../../core/mec";
-import { QGBT_ID } from "../../core/qgbt";
-import { cachedHvacMesh } from "../../core/hvac3d";
-import { cachedHidrMesh } from "../../core/hidr/catalogo";
-import { cachedQgbtMesh } from "../../core/qgbt3d";
-import { QD_ID } from "../../core/qdTerminal";
-import { cachedQdMesh } from "../../core/qdTerminal3d";
-import type { PointVisual } from "./viewer/Viewer";
-import { supportsAssembly } from "../../core/devices";
-import { cachedAssemblyMesh, cachedIndustrialMesh, industrialPins } from "../../core/deviceModels";
-import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, realRuns, runFloorProbeY, type InstallMode } from "../../core/conduits";
+import { pointVisuals, runVisuals } from "../../core/mepScene";
+import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useOfficeLogo, useTitleBlocks } from "./planta/titleBlocks";
-import { stampValues } from "../../core/plan/titleLayout";
+import { DEFAULT_TITLE_BLOCK, stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
@@ -480,6 +464,7 @@ export function App() {
       runs: store.runs,
       spaces: model.spaces,
       boxes,
+      installSettings: store.installSettings,
       drafts: store.drafts,
       views: store.views,
       projectDisciplines: store.disciplines,
@@ -525,13 +510,22 @@ export function App() {
     // Carimbo padronizado: globais do projeto + folha; escala pelas vistas (na montagem da folha).
     const revs = sheet.stamp?.revisoes ?? [];
     const stamp = {
-      values: stampValues(store.stamp, sheet.stamp ?? {}, { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined }),
+      values: (() => {
+        // Folhas antigas (campos Projeto/Conteúdo/Folha…): servem de padrão para o carimbo com campos.
+        const s0 = sheet.stamp ?? {};
+        const v = stampValues(
+          { ...store.stamp, empreendimento: store.stamp.empreendimento || sheet.info.projeto || undefined },
+          { ...s0, titulo1: s0.titulo1 || info.conteudo, folha: s0.folha || sheet.info.folha || undefined, responsavel: s0.responsavel || sheet.info.responsavel || undefined },
+          { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined },
+        );
+        return { ...v, revisao: v.revisao || info.revisao || "" };
+      })(),
       revisions: revs,
       logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
     };
-    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds });
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo]);
+  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo, store.installSettings]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
@@ -647,110 +641,12 @@ export function App() {
 
   // Pontos locados na cena (recriados também após abrir outro modelo).
   useEffect(() => {
-    viewerRef.current?.setPoints(
-      store.points.map((p) => {
-        const def = COMPONENT_BY_ID[p.componentId];
-        // Caixa do teto: octogonal (cilindro) na laje; 4×4 ou condulete, quadrada.
-        const ceil = ceilingBoxKind(p, store.runs);
-        const shape = ceil ? (ceil === "octogonal" ? "cilindro" : "caixa") : def.shape;
-        // Modelo 3D próprio: placa/condulete com os módulos, caixa do ponto de força, tomada industrial.
-        const own =
-          def.mesh ??
-          (ceil ? ceilingBoxMesh(ceil) : def.id === "caixa-octogonal-laje" ? ceilingBoxMesh("octogonal") : undefined) ??
-          (p.assembly && supportsAssembly(def)
-            ? cachedAssemblyMesh(p.assembly)
-            : def.id === "tomada-industrial"
-              ? cachedIndustrialMesh(industrialPins(p.params["Polos"] ?? "2P+T"), Number(p.params["Corrente"]) || 32)
-              : mecModelOf(def.id)
-                ? cachedMecMesh(mecModelOf(def.id)!, p.params)
-                : def.id === COFRE_ID
-                  ? cachedCofreMesh()
-                  : def.id === QGBT_ID
-                    ? cachedQgbtMesh(p.params)
-                    : def.id === QD_ID
-                      ? cachedQdMesh(p.params)
-                      : (cachedHvacMesh(def.id, p.params) ?? cachedHidrMesh(def.id, p.params)));
-        return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
-      }),
-    );
+    viewerRef.current?.setPoints(pointVisuals(store.points, store.runs));
   }, [store.points, store.runs, model, libraryVersion]);
 
   // Trechos na cena: segmentos e conexões.
   useEffect(() => {
-    // Dois eletrodutos pelo mesmo lado da caixa: lado a lado, como na planta (sem colidir).
-    const shown = realRuns(store.runs, boxes, store.points);
-    // Eletrocalhas e perfilados: chapa, furação, emendas, curvas e tês; eletrodutos terminam na parede delas.
-    const trays = trayModels(shown);
-    // Barramento blindado: invólucro, junções, janelas plug-in, suportes, cotovelos e tês.
-    const busways = buswayModels(shown);
-    // Linha frigorífica: par de cobre isolado, curvas e juntas refnet.
-    const frigos = frigoModels(shown);
-    const visuals = shown.flatMap((r0) => {
-      const r = trays.conduits.get(r0.id) ?? r0;
-      const t = RUN_TYPE_BY_ID[r.typeId];
-      const color = DISCIPLINE_BY_ID[t.discipline].color;
-      const w = r.size.width / 1000;
-      const h = r.size.height / 1000;
-      const piece = (pc: { kind: string; index: number; position: Vec3; mesh: ComponentMesh }): PointVisual => ({
-        id: pc.kind === "reta" ? segmentElementId(r.id, pc.index) : fittingElementId(r.id, pc.index),
-        shape: "caixa",
-        size: [w, h, w],
-        position: pc.position,
-        rotation: 0,
-        color,
-        mesh: pc.mesh,
-      });
-      const extra = (trays.pieces.get(r.id) ?? []).map(piece);
-      if (isTrayRun(r)) return extra;
-      if (isBuswayRun(r)) return (busways.pieces.get(r.id) ?? []).map(piece);
-      if (isFrigoRun(r)) return (frigos.pieces.get(r.id) ?? []).map(piece);
-      // Eletrodutos: modelo próprio (curvas com raio, luvas, corrugado), no lugar de cilindros e esferas.
-      if (hasConduitModel(r)) return [...conduitPieces(r).map(piece), ...extra];
-      return [...extra, ...runSegments(r).map((sg): PointVisual => ({
-        id: segmentElementId(r.id, sg.index),
-        kind: "segmento" as const,
-        profile: t.profile,
-        width: w,
-        height: h,
-        start: sg.start,
-        end: sg.end,
-        color,
-        ifcColor: RUN_MATERIAL_COLOR[r.typeId],
-      }))];
-    });
-    const byRun = new Map(shown.map((r) => [r.id, r]));
-    const fittings = runFittings(shown).flatMap((f): PointVisual[] => {
-      if (trays.handled.has(`${f.runId}:${f.index}`) || busways.handled.has(`${f.runId}:${f.index}`) || frigos.handled.has(`${f.runId}:${f.index}`)) return [];
-      if (f.kind === "curva" && hasConduitModel(byRun.get(f.runId)!)) return [];
-      const t = RUN_TYPE_BY_ID[f.typeId];
-      return [{
-        id: fittingElementId(f.runId, f.index),
-        kind: "no" as const,
-        profile: t.profile,
-        width: f.size.width / 1000,
-        height: f.size.height / 1000,
-        position: f.position,
-        color: DISCIPLINE_BY_ID[t.discipline].color,
-        ifcColor: RUN_MATERIAL_COLOR[f.typeId],
-      }];
-    });
-    // Caixas de passagem dos eletrodutos, alinhadas ao eletroduto principal.
-    // Modelo 3D próprio de cada tipo (cores reais no modo de cor original).
-    const S = store.installSettings;
-    const boxVisuals = boxes.map((b) => {
-      const r = Math.max(0, ...store.runs.filter((x) => b.runIds.includes(x.id)).map((x) => x.size.width / 2));
-      const cover = (b.install.mode === "canaleta" ? S.canaleta.profundidade : b.install.external ? S.piso.externa : S.piso.profundidade) + r;
-      return {
-        id: -(900_000 + b.index),
-        shape: "caixa" as const,
-        size: [b.spec.dims[0] / 1000, b.spec.dims[1] / 1000, b.spec.dims[2] / 1000] as Vec3,
-        position: b.position,
-        rotation: Math.atan2(-b.dir[2], b.dir[0]),
-        color: "#B45309",
-        mesh: cachedBoxMesh(b.spec, b.install.mode, cover),
-      };
-    });
-    viewerRef.current?.setExtras("runs", [...visuals, ...fittings, ...boxVisuals]);
+    viewerRef.current?.setExtras("runs", runVisuals(store.runs, store.points, boxes, store.installSettings));
   }, [store.runs, store.points, model, boxes, store.installSettings]);
 
   // Arquitetura e estrutura na cena: como malhas de modelo (blocos, seleção, cores, cortes).

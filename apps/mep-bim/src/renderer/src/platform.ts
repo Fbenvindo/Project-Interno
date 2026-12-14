@@ -89,6 +89,12 @@ export async function openTextFile(filters: FileFilter[]): Promise<OpenedTextFil
 }
 
 /** PDF da prancha: no app desktop, gerado direto; no navegador, pela janela de impressão. */
+/** DWG só no app desktop (conversor ODA instalado); no navegador, devolve o aviso. */
+export async function saveDwg(req: { defaultName: string; dxf: string }): Promise<string | null | { error: string }> {
+  if (desktop) return desktop.saveDwg(req);
+  return { error: "DWG só no app instalado (com o ODA File Converter). No navegador, use Exportar DXF: o AutoCAD abre e salva como DWG." };
+}
+
 export async function savePdf(req: PdfRequest): Promise<string | null> {
   if (desktop) return desktop.savePdf(req);
   const w = window.open("", "_blank");

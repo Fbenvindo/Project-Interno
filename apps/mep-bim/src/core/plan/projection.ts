@@ -13,7 +13,7 @@ export interface ProjMesh {
 }
 
 /** Arestas visíveis de cima, por elemento. `top`: nada acima desta cota conta (plano de corte). */
-export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number, CutSegment[]> {
+export function visibleTopEdges(meshes: ProjMesh[], top = Infinity, outline: (positions: Float32Array, indices: ArrayLike<number>) => CutSegment[] = topOutline): Map<number, CutSegment[]> {
   const out = new Map<number, CutSegment[]>();
   if (!meshes.length) return out;
   // Limites em planta (x, z da cena).
@@ -78,7 +78,7 @@ export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number,
   const TOL = 0.025;
   for (const m of meshes) {
     const segs: CutSegment[] = [];
-    for (const e of topOutline(m.positions, m.indices)) {
+    for (const e of outline(m.positions, m.indices)) {
       const len = Math.hypot(e.b[0] - e.a[0], e.b[2] - e.a[2]);
       if (len < 1e-4) continue;
       const n = Math.max(1, Math.ceil(len / (cell * 0.75)));
@@ -92,6 +92,118 @@ export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number,
         if (vis && start == null) start = s;
         if ((!vis || k === n) && start != null) {
           const end = vis ? s : (k - 1) / n;
+          if (end > start) segs.push({ a: at(start), b: at(end) });
+          start = null;
+        }
+      }
+    }
+    out.set(m.id, segs);
+  }
+  return out;
+}
+
+/**
+ * Contorno exato visto de cima de uma malha fechada: arestas entre uma face voltada para cima e
+ * outra voltada para baixo (ou de lado), mais as bordas soltas. Num tubo, as geratrizes extremas
+ * (no diâmetro real), não a borda da faixa de faces quase horizontais.
+ */
+export function topSilhouette(positions: Float32Array, indices: ArrayLike<number>): CutSegment[] {
+  const key = (i: number) => `${Math.round(positions[i * 3] * 1e4)},${Math.round(positions[i * 3 + 1] * 1e4)},${Math.round(positions[i * 3 + 2] * 1e4)}`;
+  const edges = new Map<string, { a: number; b: number; up: number; down: number }>();
+  for (let t = 0; t < indices.length; t += 3) {
+    const i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+    const ax = positions[i1 * 3] - positions[i0 * 3], ay = positions[i1 * 3 + 1] - positions[i0 * 3 + 1], az = positions[i1 * 3 + 2] - positions[i0 * 3 + 2];
+    const bx = positions[i2 * 3] - positions[i0 * 3], by = positions[i2 * 3 + 1] - positions[i0 * 3 + 1], bz = positions[i2 * 3 + 2] - positions[i0 * 3 + 2];
+    const ny = az * bx - ax * bz;
+    const nx = ay * bz - az * by, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (!len) continue;
+    const up = ny / len > 1e-3;
+    for (const [p, q] of [[i0, i1], [i1, i2], [i2, i0]]) {
+      const kp = key(p), kq = key(q);
+      if (kp === kq) continue;
+      const k = kp < kq ? `${kp}|${kq}` : `${kq}|${kp}`;
+      let e = edges.get(k);
+      if (!e) edges.set(k, (e = { a: p, b: q, up: 0, down: 0 }));
+      if (up) e.up++;
+      else e.down++;
+    }
+  }
+  const v = (i: number): Vec3 => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+  const out: CutSegment[] = [];
+  for (const e of edges.values()) if ((e.up > 0 && e.down > 0) || (e.up === 1 && e.down === 0)) out.push({ a: v(e.a), b: v(e.b) });
+  return out;
+}
+
+/**
+ * Arestas visíveis de cima com teste exato (sem grade): um trecho da aresta some só onde algum
+ * triângulo passa por cima dele. Para as peças das instalações (tubos finos encostados em caixas),
+ * em que a grade de alturas esconderia as pontas junto das peças mais altas.
+ */
+export function visibleTopEdgesExact(meshes: ProjMesh[], outline: (positions: Float32Array, indices: ArrayLike<number>) => CutSegment[] = topSilhouette): Map<number, CutSegment[]> {
+  const out = new Map<number, CutSegment[]>();
+  if (!meshes.length) return out;
+  // Triângulos (x, z, y) em baldes de 10 cm.
+  const B = 0.1;
+  const tris: number[] = [];
+  const buckets = new Map<string, number[]>();
+  for (const m of meshes) {
+    const p = m.positions;
+    const idx = m.indices;
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+      const den = (p[b + 2] - p[c + 2]) * (p[a] - p[c]) + (p[c] - p[b]) * (p[a + 2] - p[c + 2]);
+      if (Math.abs(den) < 1e-12) continue; // face vertical
+      const k = tris.length / 9;
+      tris.push(p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2]);
+      const i0 = Math.floor(Math.min(p[a], p[b], p[c]) / B), i1 = Math.floor(Math.max(p[a], p[b], p[c]) / B);
+      const j0 = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / B), j1 = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / B);
+      for (let i = i0; i <= i1; i++)
+        for (let j = j0; j <= j1; j++) {
+          const key = `${i},${j}`;
+          const l = buckets.get(key);
+          if (l) l.push(k);
+          else buckets.set(key, [k]);
+        }
+    }
+  }
+  const TOL = 0.002;
+  /** Há face mais alta que `y` sobre (x, z)? */
+  const covered = (x: number, y: number, z: number) => {
+    const l = buckets.get(`${Math.floor(x / B)},${Math.floor(z / B)}`);
+    if (!l) return false;
+    for (const k of l) {
+      const o = k * 9;
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = [tris[o], tris[o + 1], tris[o + 2], tris[o + 3], tris[o + 4], tris[o + 5], tris[o + 6], tris[o + 7], tris[o + 8]];
+      if (Math.max(ay, by, cy) <= y + TOL) continue;
+      const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den;
+      const l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
+      const l3 = 1 - l1 - l2;
+      // Por dentro do triângulo (a borda não esconde: a aresta da própria peça fica nela).
+      if (l1 <= 1e-4 || l2 <= 1e-4 || l3 <= 1e-4) continue;
+      if (l1 * ay + l2 * by + l3 * cy > y + TOL) return true;
+    }
+    return false;
+  };
+  for (const m of meshes) {
+    const segs: CutSegment[] = [];
+    for (const e of outline(m.positions, m.indices)) {
+      const len = Math.hypot(e.b[0] - e.a[0], e.b[2] - e.a[2]);
+      if (len < 1e-5) {
+        // Aresta vertical: um ponto em planta; fica se o topo dela não estiver coberto.
+        continue;
+      }
+      const n = Math.max(1, Math.ceil(len / 0.004));
+      const at = (s: number): Vec3 => [e.a[0] + (e.b[0] - e.a[0]) * s, e.a[1] + (e.b[1] - e.a[1]) * s, e.a[2] + (e.b[2] - e.a[2]) * s];
+      let start: number | null = null;
+      for (let k = 0; k <= n; k++) {
+        const s = k / n;
+        const q = at(s);
+        const vis = !covered(q[0], q[1], q[2]);
+        if (vis && start == null) start = s;
+        if ((!vis || k === n) && start != null) {
+          const end = vis ? s : Math.max(start, (k - 0.5) / n);
           if (end > start) segs.push({ a: at(start), b: at(end) });
           start = null;
         }

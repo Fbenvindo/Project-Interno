@@ -1,7 +1,7 @@
 // Biblioteca de carimbos do usuário, guardada neste computador (localStorage).
 import { useSyncExternalStore } from "react";
-import { parseDxfTemplate, parseSvgTemplate, type TitleBlock } from "../../../core/plan/titleBlock";
-import { parseTitleLayout } from "../../../core/plan/titleLayout";
+import { binaryDxfToText, isBinaryDxf, parseDxfTemplate, parseSvgTemplate, type TitleBlock } from "../../../core/plan/titleBlock";
+import { layoutFromSvgTemplate, parseTitleLayout } from "../../../core/plan/titleLayout";
 
 const KEY = "smarteasybim.carimbos";
 const DEFAULT_KEY = "smarteasybim.carimbo.padrao";
@@ -86,7 +86,7 @@ const imageSize = (url: string) =>
     img.src = url;
   });
 
-/** Lê um arquivo de carimbo: SVG, DXF (ASCII) ou imagem PNG/JPG. */
+/** Lê um arquivo de carimbo: modelo (.json), SVG, DXF (ASCII ou binário) ou imagem PNG/JPG. */
 export async function importTitleBlock(file: File): Promise<TitleBlock> {
   const name = file.name.replace(/\.[^.]+$/, "");
   const id = `tb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -95,8 +95,19 @@ export async function importTitleBlock(file: File): Promise<TitleBlock> {
     const { name: n, layout } = parseTitleLayout(await readAs(file, "text"));
     return { id, name: n || name, kind: "layout", layout, content: "", viewBox: [0, 0, layout.width, layout.height], width: layout.width, height: layout.height };
   }
-  if (ext === "svg") return { id, name, kind: "svg", ...parseSvgTemplate(await readAs(file, "text")) };
-  if (ext === "dxf") return { id, name, kind: "svg", ...parseDxfTemplate(await readAs(file, "text")) };
+  if (ext === "svg" || ext === "dxf") {
+    let svg: ReturnType<typeof parseSvgTemplate>;
+    if (ext === "svg") svg = parseSvgTemplate(await readAs(file, "text"));
+    else {
+      // DXF ASCII ou binário (Salvar como › DXF › Binário, no AutoCAD).
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      svg = parseDxfTemplate(isBinaryDxf(bytes) ? binaryDxfToText(bytes) : await readAs(file, "text"));
+    }
+    // Desenhado com os nomes dos campos (CLIENTE, TÍTULO 1, FOLHA…): vira carimbo padronizado.
+    const layout = layoutFromSvgTemplate(svg.content, svg.viewBox);
+    if (layout) return { id, name, kind: "layout", layout, content: "", viewBox: [0, 0, layout.width, layout.height], width: layout.width, height: layout.height };
+    return { id, name, kind: "svg", ...svg };
+  }
   if (ext === "dwg") throw new Error("DWG não é suportado: no AutoCAD, salve o carimbo como DXF (Salvar como › DXF).");
   if (ext === "png" || ext === "jpg" || ext === "jpeg") {
     const url = await readAs(file, "dataUrl");

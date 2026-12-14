@@ -6,23 +6,23 @@ import { COMPONENT_BY_ID } from "../library";
 import type { CoordinateSystem } from "../math";
 import type { TriangleMesh } from "../obb";
 import type { PlacedPoint, StoreyLevel } from "../points";
-import { runFittings, runSegments, RUN_TYPE_BY_ID, segmentElementId, storeyProbeY, type Run } from "../runs";
+import { runFittings, runIdOfElement, runSegments, RUN_TYPE_BY_ID, segmentElementId, storeyProbeY, type Run } from "../runs";
+import { boxVisualId, pointVisuals, runVisuals, visualMesh, type SceneMesh } from "../mepScene";
 import type { Discipline, ElementInfo, Vec3 } from "../types";
 import { LAYER_PREFIX, PEN, PRINT_COLOR, type LegendItem, type PlanDrawing, type Prim, type SymbolPrim } from "./drawing";
 import { chainSegments, cutMesh, type P2 } from "./section";
-import { visibleTopEdges } from "./projection";
+import { visibleTopEdges, visibleTopEdgesExact } from "./projection";
 import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
-import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
+import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
-import { bandOutline, rectAt, REAL_EQUIP_OPACITY, REAL_FILL_OPACITY } from "./realShape";
 import { conduitAxis, hasConduitModel } from "../conduit3d";
-import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, type BoxKind, type PullBox } from "../conduits";
+import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
 
@@ -82,6 +82,8 @@ export interface PlanInput {
   realSymbols?: boolean;
   /** Área livre mínima em volta dos quadros (1,5 m na frente; 0,8 m nas laterais e no fundo). */
   clearance?: boolean;
+  /** Ajustes de instalação (cobrimento das caixas de piso no modelo real). */
+  installSettings?: InstallSettings;
 }
 
 export type MepStyle = "simbolica" | "real";
@@ -235,17 +237,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   const prims: Prim[] = [];
   const legend = new Map<string, LegendItem>();
   const real = input.mepStyle === "real";
-  /** Representação real: contorno opaco e preenchimento translúcido na cor da rede. */
-  const pushReal = (shape: { pts: P2[] } | { c: P2; r: number }, layer: string, color: string, opacity: number, id?: number) => {
-    if ("pts" in shape) {
-      if (shape.pts.length < 3) return;
-      prims.push({ t: "poly", pts: shape.pts, closed: true, weight: 0.01, fill: color, opacity, layer, color, id });
-      prims.push({ t: "poly", pts: shape.pts, closed: true, weight: PEN.fino, layer, color, id });
-    } else {
-      prims.push({ t: "circle", c: shape.c, r: shape.r, weight: 0.01, fill: color, opacity, layer, color, id });
-      prims.push({ t: "circle", c: shape.c, r: shape.r, weight: PEN.fino, layer, color, id });
-    }
-  };
+  /**
+   * Real: as mesmas peças do 3D (eletrodutos com curvas e luvas, conexões, caixas, equipamentos),
+   * projetadas de cima no fim, com as linhas ocultas removidas entre elas.
+   */
+  const realMeshes: { id: number; mesh: SceneMesh; layer: string; color: string }[] = [];
+  /** Real: contornos das caixas de passagem (a linha de centro dos eletrodutos para na borda). */
+  /** Real: contornos (vistos de cima) de caixas, peças e equipamentos onde a linha de centro para. */
+  const stopFootprints: P2[][] = [];
+  const realRunVis = real ? runVisuals(input.runs, input.points, input.boxes ?? [], input.installSettings) : [];
   const bo = input.beams;
 
   // ---- Modelo IFC cortado ---------------------------------------------------------
@@ -476,12 +476,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const own = def.planLines?.length ? def.planLines : null;
     if (real && !own) {
       // Real: a peça no tamanho real (caixa da tomada, luminária, louça, equipamento).
-      const [w, d] = [size[0] / 1000, size[1] / 1000];
-      if (shape === "cilindro") pushReal({ c: center, r: w / 2 }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
-      else pushReal({ pts: rectAt(center, r, f, w, d) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
-      // Caixa embutida: face na alvenaria sem acabamento, atrás da placa (o vão entre elas fica vazio).
-      const box = wall ? embeddedBox(p) : null;
-      if (box) pushReal({ pts: rectAt(plan(box.center), r, f, box.size[0], box.size[2]) }, `${prefix}-PONTOS`, color, REAL_EQUIP_OPACITY, p.id);
+      // A peça do 3D (placa, caixa, luminária, equipamento), vista de cima.
+      const mesh = visualMesh(pointVisuals([p], input.runs)[0]);
+      realMeshes.push({ id: p.id, mesh, layer: `${prefix}-PONTOS`, color });
+      const hull = meshFootprint(mesh, plan);
+      if (hull) stopFootprints.push(hull);
     } else if (own) {
       const at = ([x, z]: [number, number]): P2 => [center[0] + (r[0] * x + f[0] * z) / 1000, center[1] + (r[1] * x + f[1] * z) / 1000];
       for (const l of own) prims.push({ t: "poly", pts: l.map(at), closed: false, weight: PEN.simbolo, layer: `${prefix}-PONTOS`, color, id: p.id });
@@ -599,7 +598,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   };
 
   // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
-  const drawnRuns = input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
+  const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
   for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
@@ -610,7 +609,6 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     let labelSeg: { a: P2; b: P2; len: number } | null = null;
     /** Real: trechos horizontais contínuos (cada um vira uma faixa da largura real). */
     const chains: { pts: P2[]; id: number }[] = [];
-    const realW = Math.max(run.size.width, 1) / 1000;
     // Eletrodutos: o eixo igual ao do 3D (trechos recuados e as curvas com o raio da peça).
     const axis = hasConduitModel(run) ? conduitAxis(run) : null;
     /** Estilo de linha do eletroduto pela instalação (piso tracejado, laje contínuo, aparente traço-ponto). */
@@ -622,7 +620,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
     segs.forEach((s, i) => {
       const lowY = Math.min(s.start[1], s.end[1]);
-      if (R ? !inMepRange(lowY, Math.max(s.start[1], s.end[1])) : !inStorey(storeyProbeY(run, lowY))) return;
+      const hiY = Math.max(s.start[1], s.end[1]);
+      // Prumada: o trecho vertical aparece em todos os pavimentos por onde passa.
+      const vertical = Math.hypot(s.end[0] - s.start[0], s.end[2] - s.start[2]) < 0.001;
+      const crosses = vertical && hiY > level + 0.05 && lowY < nextLevel - 0.05;
+      if (R ? !inMepRange(lowY, hiY) : !inStorey(storeyProbeY(run, lowY)) && !crosses) return;
       const a0 = plan(axis ? axis[i].a : s.start);
       const b0 = plan(axis ? axis[i].b : s.end);
       const arc = axis ? axis[i].arc.map(plan) : [];
@@ -630,11 +632,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const id = segmentElementId(run.id, i);
       if (real) {
         if (len0 < 0.001) {
-          // Vertical: o tubo visto de cima (círculo ou retângulo da seção).
-          if (t.profile === "retangular") pushReal({ pts: rectAt(a0, [1, 0], [0, 1], realW, Math.max(run.size.height, 1) / 1000) }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
-          else pushReal({ c: a0, r: realW / 2 }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, id);
-          // Curva da subida/descida para o trecho seguinte: começa a faixa.
+          // Vertical: o tubo aparece pela peça do 3D. Curva da subida/descida para o trecho seguinte: começa a faixa.
           if (arc.length) chains.push({ pts: [b0, ...arc], id });
+          if (!labelSeg) labelSeg = { a: [a0[0] - 1e-3, a0[1]], b: [a0[0] + 1e-3, a0[1]], len: 0 };
           return;
         }
         const last = chains[chains.length - 1];
@@ -663,10 +663,17 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const shared = neighbor ? (neighbor === segs[i - 1] ? s.start : s.end) : s.start;
         const other = shared === s.start ? s.end : s.start;
         if (atDevice(other) || atDevice(shared)) return;
-        const up = other[1] > shared[1];
-        pushSymbol(up ? RISER_UP : RISER_DOWN, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
-        const key = `riser-${up ? "up" : "down"}`;
-        if (!legend.has(key)) legend.set(key, { key, label: up ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: up ? RISER_UP : RISER_DOWN });
+        // Prumada sem trecho horizontal neste pavimento: sobe, desce ou passa, em relação a ele.
+        const lo0 = R ? mepLo : level;
+        const hi0 = R ? mepHi : nextLevel;
+        const below = !neighbor && lowY < lo0 - 0.05;
+        const above = !neighbor && hiY > hi0 - 0.05;
+        const kind = below && above ? "pass" : below ? "down" : neighbor ? (other[1] > shared[1] ? "up" : "down") : "up";
+        const sym = kind === "pass" ? RISER_PASS : kind === "up" ? RISER_UP : RISER_DOWN;
+        pushSymbol(sym, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
+        if (!neighbor && !labelSeg) labelSeg = { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 };
+        const key = `riser-${kind}`;
+        if (!legend.has(key)) legend.set(key, { key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
@@ -690,8 +697,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     });
 
     for (const ch of chains) {
-      pushReal({ pts: bandOutline(ch.pts, realW) }, `${prefix}-TRECHOS`, color, REAL_FILL_OPACITY, ch.id);
-      // Linha de centro fina, traço-ponto.
+      // Linha de centro fina, traço-ponto (o tubo vem das peças do 3D).
       prims.push({ t: "poly", pts: ch.pts, closed: false, weight: PEN.fino, dashdot: true, layer: `${prefix}-EIXOS`, color, id: ch.id });
     }
 
@@ -728,7 +734,16 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const { r, f } = boxFrame(b);
       const at = plan(b.position);
       const id = -(900_000 + b.index);
-      if (real) pushReal({ pts: b.spec.kind === "octogonal-pvc" ? Array.from({ length: 8 }, (_, i): P2 => [at[0] + (b.spec.dims[0] / 2000) * Math.cos(((i + 0.5) * Math.PI) / 4), at[1] + (b.spec.dims[0] / 2000) * Math.sin(((i + 0.5) * Math.PI) / 4)]) : rectAt(at, r, f, b.spec.dims[0] / 1000, b.spec.dims[1] / 1000) }, "ELE-CAIXAS", color, REAL_EQUIP_OPACITY, id);
+      if (real) {
+        const v = realRunVis.find((x) => x.id === boxVisualId(b));
+        if (v) realMeshes.push({ id, mesh: visualMesh(v), layer: "ELE-CAIXAS", color });
+        // Contorno da caixa vista de cima: a linha de centro dos eletrodutos para nele.
+        const [hw, hd] = [b.spec.dims[0] / 2000, b.spec.dims[1] / 2000];
+        stopFootprints.push([-1, 1, 1, -1].map((su, i): P2 => {
+          const sv = i < 2 ? -1 : 1;
+          return [at[0] + r[0] * su * hw + f[0] * sv * hd, at[1] + r[1] * su * hw + f[1] * sv * hd];
+        }));
+      }
       else pushSymbol(BOX_SYMBOL[b.spec.kind], at, r, f, "ELE-CAIXAS", color, id);
       if (labels.tags) {
         prims.push({ t: "text", p: [at[0] + f[0] * 3.6 * m, at[1] + f[1] * 3.6 * m], text: b.tag, height: 1.5 * m, anchor: "middle", layer: "ELE-TEXTOS", color, id });
@@ -765,6 +780,44 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         options.find((o) => pointInPolygon(o, sp.polygon) && free(o[0] - halfW, o[1] - 1.6 * h, o[0] + halfW, o[1] + 1.6 * h)) ?? c;
       prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333" });
       prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555" });
+    }
+  }
+
+  // ---- Real: peças dos trechos e projeção de todas as peças -------------------------------------
+  if (real) {
+    const runById = new Map(input.runs.map((r) => [r.id, r]));
+    for (const v of realRunVis) {
+      const rid = runIdOfElement(v.id);
+      const run = rid != null ? runById.get(rid) : undefined;
+      if (!run) continue;
+      const t = RUN_TYPE_BY_ID[run.typeId];
+      if (!input.disciplines.has(t.discipline)) continue;
+      const mesh = visualMesh(v);
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = 1; i < mesh.positions.length; i += 3) (lo = Math.min(lo, mesh.positions[i])), (hi = Math.max(hi, mesh.positions[i]));
+      if (R ? !inMepRange(lo, hi) : !inStorey(storeyProbeY(run, lo)) && !(hi - lo > 0.5 && hi > level + 0.05 && lo < nextLevel - 0.05)) continue;
+      realMeshes.push({ id: v.id, mesh, layer: `${LAYER_PREFIX[t.discipline]}-TRECHOS`, color: PRINT_COLOR[t.discipline] });
+    }
+    prims.push(...projectRealMeshes(realMeshes, plan));
+    if (stopFootprints.length) {
+      // Em todas as instalações: a linha de centro para na borda da peça em que o trecho chega
+      // (tem um vértice dentro dela); a que só passa por cima/baixo de outra peça segue inteira.
+      const clipped: Prim[] = [];
+      for (const q of prims) {
+        if (!q.layer.endsWith("-EIXOS") || q.t !== "poly") {
+          clipped.push(q);
+          continue;
+        }
+        const hit = stopFootprints.filter((f) => q.pts.some((v) => nearPolygon(v, f, 0.01)));
+        if (!hit.length) {
+          clipped.push(q);
+          continue;
+        }
+        for (const pts of clipOutside(q.pts, hit)) clipped.push({ ...q, pts, closed: false });
+      }
+      prims.length = 0;
+      prims.push(...clipped);
     }
   }
 
@@ -930,4 +983,116 @@ export function boundsOf(prims: Prim[]): PlanDrawing["bounds"] {
     else add(p.p, p.height);
   }
   return Number.isFinite(minX) ? { min: [minX, minY], max: [maxX, maxY] } : null;
+}
+
+/**
+ * Peças do 3D vistas de cima: arestas visíveis (linhas ocultas removidas entre as peças), em
+ * contornos na cor da rede.
+ */
+function projectRealMeshes(items: { id: number; mesh: SceneMesh; layer: string; color: string }[], plan: (v: Vec3) => P2): Prim[] {
+  if (!items.length) return [];
+  const vis = visibleTopEdgesExact(items.map((it, i) => ({ id: i, positions: it.mesh.positions, indices: it.mesh.indices })));
+  const out: Prim[] = [];
+  items.forEach((it, i) => {
+    // As bordas de cima e de baixo de um tubo caem no mesmo lugar em planta: uma só.
+    const seen = new Set<string>();
+    const segs: [P2, P2][] = [];
+    const k = (p: P2) => `${Math.round(p[0] * 2000)},${Math.round(p[1] * 2000)}`;
+    for (const { a, b } of vis.get(i) ?? []) {
+      const pa = plan(a);
+      const pb = plan(b);
+      const ka = k(pa);
+      const kb = k(pb);
+      if (ka === kb) continue;
+      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      segs.push([pa, pb]);
+    }
+    for (const ch of chainSegments(segs, 5e-4)) {
+      out.push({ t: "poly", pts: ch.points, closed: ch.closed, weight: PEN.fino, layer: it.layer, color: it.color, id: it.id });
+    }
+  });
+  return out;
+}
+
+/** Partes da polilinha fora de todos os polígonos (convexos), cortadas nas bordas. */
+function clipOutside(pts: P2[], polys: P2[][]): P2[][] {
+  const inside = (p: P2) => polys.some((poly) => pointInPolygon(p, poly));
+  const out: P2[][] = [];
+  let cur: P2[] = [];
+  const flush = () => {
+    if (cur.length >= 2) out.push(cur);
+    cur = [];
+  };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    // Parâmetros dos cruzamentos com as bordas.
+    const ts = [0, 1];
+    for (const poly of polys)
+      for (let k = 0; k < poly.length; k++) {
+        const c = poly[k];
+        const d = poly[(k + 1) % poly.length];
+        const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]);
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den;
+        const u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push(t);
+      }
+    ts.sort((x, y) => x - y);
+    const at = (t: number): P2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    for (let j = 0; j + 1 < ts.length; j++) {
+      if (ts[j + 1] - ts[j] < 1e-9) continue;
+      const p0 = at(ts[j]);
+      const p1 = at(ts[j + 1]);
+      if (inside(at((ts[j] + ts[j + 1]) / 2))) {
+        flush();
+        continue;
+      }
+      const last = cur[cur.length - 1];
+      if (!last || Math.hypot(last[0] - p0[0], last[1] - p0[1]) > 1e-9) {
+        flush();
+        cur.push(p0);
+      }
+      cur.push(p1);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** Contorno convexo, visto de cima, de uma peça do 3D (metros da planta). */
+function meshFootprint(mesh: SceneMesh, plan: (v: Vec3) => P2): P2[] | null {
+  const pts: P2[] = [];
+  const pos = mesh.positions;
+  for (let i = 0; i + 2 < pos.length; i += 3) pts.push(plan([pos[i], pos[i + 1], pos[i + 2]]));
+  if (pts.length < 3) return null;
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list: P2[]) => {
+    const h: P2[] = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 1e-12) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  const hull = [...half(pts), ...half([...pts].reverse())];
+  return hull.length >= 3 ? hull : null;
+}
+
+/** Ponto dentro do polígono ou a menos de `tol` da borda. */
+function nearPolygon(p: P2, poly: P2[], tol: number): boolean {
+  if (pointInPolygon(p, poly)) return true;
+  for (let k = 0; k < poly.length; k++) {
+    const a = poly[k];
+    const b = poly[(k + 1) % poly.length];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < tol) return true;
+  }
+  return false;
 }

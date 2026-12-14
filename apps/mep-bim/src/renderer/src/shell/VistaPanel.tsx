@@ -385,6 +385,17 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
         </>
       )}
 
+      {view.textOffsets && (
+        <div className="inline-row small">
+          <span className="muted">
+            {Object.keys(view.textOffsets).length} texto(s) movido(s) nesta vista (arraste um texto para movê-lo).
+          </span>
+          <button className="link" onClick={() => set({ textOffsets: undefined })} title="Volta todos os textos desta vista à posição automática">
+            Restaurar posições
+          </button>
+        </div>
+      )}
+
       <div className="btn-row wrap tight">
         {view.kind === "corte" && onShow3D && (
           <button className="btn small" onClick={onShow3D}>

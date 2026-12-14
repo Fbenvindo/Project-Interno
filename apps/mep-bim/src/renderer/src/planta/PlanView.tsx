@@ -68,9 +68,16 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
     const hit = viewports.find((v) => p.x >= v.x - 2 && p.x <= v.x + v.w + 2 && p.y >= v.y - 2 && p.y <= v.y + v.h + 12);
     return hit?.id ?? null;
   };
+  /** Título da vista sob o cursor (faixa logo abaixo do desenho): arrasta a vista mesmo fora do modo mover. */
+  const captionAt = (clientX: number, clientY: number): string | null => {
+    const p = toSheet(clientX, clientY);
+    const hit = viewports.find((v) => p.x >= v.x + v.w / 2 - 35 && p.x <= v.x + v.w / 2 + 35 && p.y >= v.y + v.h && p.y <= v.y + v.h + 12);
+    return hit?.id ?? null;
+  };
+  const [overCaption, setOverCaption] = useState(false);
   const onPointerDown = (e: PointerEvent) => {
-    if (moveMode && e.button === 0) {
-      const id = vpAt(e.clientX, e.clientY);
+    if (e.button === 0 && (moveMode || captionAt(e.clientX, e.clientY))) {
+      const id = moveMode ? vpAt(e.clientX, e.clientY) : captionAt(e.clientX, e.clientY);
       if (id) {
         const p = toSheet(e.clientX, e.clientY);
         vpDrag.current = { id, x: p.x, y: p.y };
@@ -85,6 +92,10 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
     (e.target as Element).setPointerCapture?.(e.pointerId);
   };
   const onPointerMove = (e: PointerEvent) => {
+    if (!vpDrag.current && !drag.current) {
+      const c = !!captionAt(e.clientX, e.clientY);
+      if (c !== overCaption) setOverCaption(c);
+    }
     if (vpDrag.current) {
       const p = toSheet(e.clientX, e.clientY);
       setDragVp({ id: vpDrag.current.id, dx: p.x - vpDrag.current.x, dy: p.y - vpDrag.current.y });
@@ -178,6 +189,7 @@ export function PlanView({ sheet, selection, onSelect, fitSignal, moveMode, view
         {highlight}
         {dragVp ? `#prancha [data-vp="${dragVp.id.replace(/"/g, "")}"]{transform:translate(${dragVp.dx}px,${dragVp.dy}px);opacity:.75}` : ""}
         {moveMode ? `#prancha [data-vp]{cursor:move}` : ""}
+        {overCaption || dragVp ? `#prancha{cursor:move}` : ""}
       </style>
       <svg id="prancha" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%" dangerouslySetInnerHTML={{ __html: sheet.inner }} />
       {box && <div className={`plan-view-box ${box.x1 < box.x0 ? "crossing" : ""}`} style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}

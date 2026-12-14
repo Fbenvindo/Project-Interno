@@ -150,3 +150,220 @@ export function parseTitleLayout(text: string): { name: string; layout: TitleLay
   if (!(L.width > 0 && L.height > 0) || !Array.isArray(L.lines) || !Array.isArray(L.fields)) throw new Error("Modelo de carimbo inválido (faltam largura, altura, linhas ou campos).");
   return { name: j.nome ?? j.name ?? "Carimbo", layout: { ...L, labels: L.labels ?? [], logos: L.logos ?? [] } };
 }
+
+// ---- Carimbo padronizado a partir de um DXF/SVG desenhado com os textos de exemplo ----------
+// O escritório desenha o carimbo no CAD escrevendo o nome do campo no lugar do valor (CLIENTE,
+// TÍTULO 1, FOLHA, REVISÃO…), "LOGO DO CLIENTE"/"LOGO DA …" no lugar dos logos e uma linha de
+// exemplo na tabela de revisões (R00, data, descrição). O app reconhece esses textos e monta o
+// modelo: os rótulos (textos menores com o mesmo nome) continuam fixos.
+
+const FIELD_NAMES: [StampFieldKey, string[]][] = [
+  ["cliente", ["CLIENTE"]],
+  ["empreendimento", ["EMPREENDIMENTO"]],
+  ["endereco", ["ENDERECO"]],
+  ["codigo", ["CODIGO", "COD"]],
+  ["instalacoes", ["INSTALACOES", "DISCIPLINA"]],
+  ["fase", ["FASE"]],
+  ["titulo1", ["TITULO 1", "TITULO1"]],
+  ["titulo2", ["TITULO 2", "TITULO2"]],
+  ["titulo3", ["TITULO 3", "TITULO3"]],
+  ["folha", ["FOLHA"]],
+  ["arquivo", ["ARQUIVO", "NOME DO ARQUIVO"]],
+  ["responsavel", ["RESPONSAVEL"]],
+  ["coordenador", ["COORDENADOR"]],
+  ["desenhista", ["DESENHISTA"]],
+  ["revisao", ["REVISAO", "REV"]],
+  ["escala", ["ESCALA"]],
+];
+const normName = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/[.:]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+const unescXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+interface SvgText {
+  x: number;
+  y: number;
+  size: number;
+  anchor: Anchor;
+  text: string;
+}
+
+/**
+ * Monta o carimbo padronizado a partir do SVG de um carimbo importado (DXF convertido ou SVG),
+ * reconhecendo os textos de exemplo. Null se não houver campos reconhecíveis (fica como desenho).
+ */
+export function layoutFromSvgTemplate(content: string, viewBox: [number, number, number, number]): TitleLayout | null {
+  const [ox, oy, W, H] = viewBox;
+  const num = (s: string | undefined) => Number(s ?? 0);
+  const lines: [number, number, number, number, number?][] = [];
+  for (const m of content.matchAll(/<line x1="([-\d.e]+)" y1="([-\d.e]+)" x2="([-\d.e]+)" y2="([-\d.e]+)"[^>]*stroke-width="([\d.e]+)"/g))
+    lines.push([num(m[1]) - ox, num(m[2]) - oy, num(m[3]) - ox, num(m[4]) - oy, num(m[5])]);
+  for (const m of content.matchAll(/<(polyline|polygon) points="([^"]+)"[^>]*stroke-width="([\d.e]+)"/g)) {
+    const pts = m[2].split(" ").map((p) => p.split(",").map(Number) as [number, number]);
+    if (m[1] === "polygon") pts.push(pts[0]);
+    for (let i = 0; i + 1 < pts.length; i++) lines.push([pts[i][0] - ox, pts[i][1] - oy, pts[i + 1][0] - ox, pts[i + 1][1] - oy, num(m[3])]);
+  }
+  const texts: SvgText[] = [];
+  for (const m of content.matchAll(/<text x="([-\d.e]+)" y="([-\d.e]+)" font-size="([\d.e]+)" text-anchor="(\w+)" dominant-baseline="(\w+)"[^>]*>([\s\S]*?)<\/text>/g)) {
+    if (/transform=/.test(m[0].slice(0, m[0].indexOf(">")))) continue; // texto girado: fica como desenho
+    const size = num(m[3]);
+    const cap = size / 1.4;
+    const y = num(m[2]) - oy + (m[5] === "hanging" ? cap : m[5] === "central" ? cap / 2 : 0);
+    const text = unescXml([...m[6].matchAll(/<tspan[^>]*>([\s\S]*?)<\/tspan>/g)].map((t) => t[1]).join(" ") || m[6]).trim();
+    if (text) texts.push({ x: num(m[1]) - ox, y, size, anchor: m[4] as Anchor, text });
+  }
+  if (!lines.length || !texts.length) return null;
+
+  const horiz = lines.filter((l) => Math.abs(l[1] - l[3]) < 0.01).map((l) => ({ y: l[1], x0: Math.min(l[0], l[2]), x1: Math.max(l[0], l[2]) }));
+  const vert = lines.filter((l) => Math.abs(l[0] - l[2]) < 0.01).map((l) => ({ x: l[0], y0: Math.min(l[1], l[3]), y1: Math.max(l[1], l[3]) }));
+  /** Célula que contém o ponto: linhas mais próximas em volta. */
+  const cell = (x: number, y: number) => {
+    const up = Math.max(0, ...horiz.filter((h) => h.y < y - 0.01 && h.x0 <= x && h.x1 >= x).map((h) => h.y));
+    const down = Math.min(H, ...horiz.filter((h) => h.y > y + 0.01 && h.x0 <= x && h.x1 >= x).map((h) => h.y));
+    const left = Math.max(0, ...vert.filter((v) => v.x < x - 0.01 && v.y0 <= y && v.y1 >= y).map((v) => v.x));
+    const right = Math.min(W, ...vert.filter((v) => v.x > x + 0.01 && v.y0 <= y && v.y1 >= y).map((v) => v.x));
+    return { up, down, left, right };
+  };
+  const tw = (t: SvgText) => textWidth(t.text, t.size);
+  const center = (t: SvgText) => t.x + (t.anchor === "start" ? tw(t) / 2 : t.anchor === "end" ? -tw(t) / 2 : 0);
+
+  const used = new Set<SvgText>();
+  const fields: TitleLayout["fields"] = [];
+  const logos: TitleLayout["logos"] = [];
+  // Logos.
+  for (const t of texts) {
+    const k = normName(t.text);
+    if (!k.startsWith("LOGO")) continue;
+    used.add(t);
+    const cx = center(t);
+    const cy = t.y - t.size / 2.8;
+    const c = cell(cx, cy);
+    const half = Math.min(cx - c.left, c.right - cx) - 2;
+    const h = c.down - c.up - 4;
+    logos.push({ key: /CLIENTE/.test(k) ? "logoCliente" : "logoEscritorio", x: cx - half, y: c.up + 2, w: 2 * half, h });
+  }
+  // Campos: entre os textos com o nome do campo, o maior é o valor (os menores, rótulos).
+  for (const [key, names] of FIELD_NAMES) {
+    const hits = texts.filter((t) => !used.has(t) && names.includes(normName(t.text)));
+    if (!hits.length) continue;
+    const big = hits.reduce((a, b) => (b.size > a.size ? b : a));
+    if (hits.length > 1 && hits.every((h) => Math.abs(h.size - big.size) < 0.05)) continue; // ambíguo: só rótulos
+    used.add(big);
+    const c = cell(center(big), big.y - big.size / 2.8);
+    const maxW = big.anchor === "start" ? c.right - big.x - 1 : big.anchor === "end" ? big.x - c.left - 1 : 2 * Math.min(big.x - c.left, c.right - big.x) - 2;
+    fields.push({ key, x: big.x, y: big.y, size: big.size, anchor: big.anchor, maxW: Math.max(5, maxW) });
+  }
+  if (fields.length < 3) return null;
+  // Tabela de revisões: linha de exemplo (R00, data, descrição).
+  let revisions: TitleLayout["revisions"];
+  const r0 = texts.find((t) => !used.has(t) && /^R\d{1,3}$/.test(t.text.trim()));
+  if (r0) {
+    const row = texts.filter((t) => !used.has(t) && Math.abs(t.y - r0.y) < r0.size * 0.6);
+    const c = cell(center(r0), r0.y - r0.size / 2.8);
+    const rowH = c.down - c.up;
+    if (rowH > 1) {
+      // Linhas iguais acima da de exemplo (o mesmo passo) até a borda da tabela.
+      let rows = 1;
+      const ys = [...new Set(horiz.filter((h) => h.x0 <= center(r0) && h.x1 >= center(r0)).map((h) => Math.round(h.y * 100) / 100))].sort((a, b) => b - a);
+      let y = c.up;
+      while (ys.some((v) => Math.abs(v - (y - rowH)) < rowH * 0.15)) {
+        rows++;
+        y -= rowH;
+      }
+      const cols: NonNullable<TitleLayout["revisions"]>["cols"] = [];
+      for (const t of row) {
+        used.add(t);
+        const key: keyof StampRevision = t === r0 ? "rev" : /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(t.text.trim()) ? "data" : "descricao";
+        const cc = cell(center(t), t.y - t.size / 2.8);
+        const maxW = t.anchor === "start" ? cc.right - t.x - 1 : t.anchor === "end" ? t.x - cc.left - 1 : cc.right - cc.left - 2;
+        cols.push({ key, x: t.x, anchor: t.anchor, maxW });
+      }
+      revisions = { bottom: c.down, rowH, rows, size: r0.size, cols };
+    }
+  }
+  const labels = texts.filter((t) => !used.has(t)).map((t) => ({ x: t.x, y: t.y, text: t.text, size: t.size, anchor: t.anchor }));
+  return { width: W, height: H, lines, labels, fields, logos, revisions };
+}
+
+// ---- Carimbo padrão do SmartEasyBIM ------------------------------------------------------------
+// Modelo próprio do app (175 × 100 mm): sem carimbo importado, a folha usa este, com os mesmos
+// campos do projeto, da folha, as revisões e os dois logos.
+function buildDefaultLayout(): TitleLayout {
+  const W = 175;
+  const lines: TitleLayout["lines"] = [];
+  const labels: TitleLayout["labels"] = [];
+  const fields: TitleLayout["fields"] = [];
+  const h = (y: number, x1 = 0, x2 = W, w?: number) => lines.push(w ? [x1, y, x2, y, w] : [x1, y, x2, y]);
+  const v = (x: number, y1: number, y2: number) => lines.push([x, y1, x, y2]);
+  /** Célula com rótulo no alto e o campo na base. */
+  const cell = (x: number, y: number, w: number, hh: number, label: string, key: StampFieldKey, size = 3, anchor: "start" | "middle" = "start") => {
+    labels.push({ x: x + 1.2, y: y + 2.4, text: label, size: 1.7 });
+    fields.push({ key, x: anchor === "middle" ? x + w / 2 : x + 1.5, y: y + hh - 2, size, anchor, maxW: w - 3 });
+  };
+  // Revisões (4 linhas, a mais nova em cima) e o cabeçalho.
+  for (let y = 5; y <= 20; y += 5) h(y, 0, W, 0.13);
+  v(14, 0, 25);
+  v(34, 0, 25);
+  labels.push({ x: 7, y: 23.4, text: "REV.", size: 2, anchor: "middle" }, { x: 24, y: 23.4, text: "DATA", size: 2, anchor: "middle" }, { x: 36, y: 23.4, text: "DESCRIÇÃO DA MODIFICAÇÃO", size: 2 });
+  h(25, 0, W, 0.35);
+  // Projeto (todas as folhas) e logos.
+  cell(0, 25, 120, 12, "CLIENTE", "cliente", 3.5);
+  h(37, 0, 120);
+  cell(0, 37, 120, 12, "EMPREENDIMENTO", "empreendimento", 3.5);
+  v(120, 25, 66);
+  h(37, 120, W, 0.13);
+  h(49);
+  cell(0, 49, 120, 9, "ENDEREÇO", "endereco", 2.6);
+  cell(120, 49, 55, 9, "CÓDIGO DO EMPREENDIMENTO", "codigo", 2.6);
+  h(58);
+  cell(0, 58, 120, 8, "INSTALAÇÕES", "instalacoes", 2.8);
+  cell(120, 58, 55, 8, "FASE", "fase", 2.8);
+  h(66, 0, W, 0.35);
+  // Esta folha.
+  labels.push({ x: 1.2, y: 68.4, text: "TÍTULO DO DESENHO", size: 1.7 });
+  fields.push({ key: "titulo1", x: 1.5, y: 72.6, size: 3.2, maxW: 116 }, { key: "titulo2", x: 1.5, y: 77.4, size: 3.2, maxW: 116 }, { key: "titulo3", x: 1.5, y: 82.2, size: 3.2, maxW: 116 });
+  v(120, 66, 100);
+  cell(120, 66, 27.5, 18, "FOLHA", "folha", 5, "middle");
+  v(147.5, 66, 84);
+  cell(147.5, 66, 27.5, 18, "REVISÃO", "revisao", 5, "middle");
+  h(84);
+  cell(0, 84, 60, 8, "RESPONSÁVEL TÉCNICO", "responsavel", 2.6);
+  v(60, 84, 100);
+  cell(60, 84, 60, 8, "COORDENADOR", "coordenador", 2.6);
+  cell(120, 84, 55, 16, "ESCALA", "escala", 4, "middle");
+  h(92, 0, 120);
+  cell(0, 92, 60, 8, "DESENHISTA", "desenhista", 2.6);
+  cell(60, 92, 60, 8, "ARQUIVO", "arquivo", 2.4);
+  // Contorno.
+  lines.push([0, 0, W, 0, 0.5], [0, 100, W, 100, 0.5], [0, 0, 0, 100, 0.5], [W, 0, W, 100, 0.5]);
+  return {
+    width: W,
+    height: 100,
+    lines,
+    labels,
+    fields,
+    logos: [
+      { key: "logoCliente", x: 122, y: 26, w: 51, h: 10 },
+      { key: "logoEscritorio", x: 122, y: 38, w: 51, h: 10 },
+    ],
+    revisions: { bottom: 20, rowH: 5, rows: 4, size: 2.4, cols: [{ key: "rev", x: 7, anchor: "middle" }, { key: "data", x: 24, anchor: "middle" }, { key: "descricao", x: 36, maxW: 137 }] },
+  };
+}
+export const DEFAULT_LAYOUT: TitleLayout = buildDefaultLayout();
+
+/** Carimbo usado quando a folha não tem um modelo importado. */
+export const DEFAULT_TITLE_BLOCK: import("./titleBlock").TitleBlock = {
+  id: "",
+  name: "Padrão do SmartEasyBIM",
+  kind: "layout",
+  layout: DEFAULT_LAYOUT,
+  content: "",
+  viewBox: [0, 0, DEFAULT_LAYOUT.width, DEFAULT_LAYOUT.height],
+  width: DEFAULT_LAYOUT.width,
+  height: DEFAULT_LAYOUT.height,
+};

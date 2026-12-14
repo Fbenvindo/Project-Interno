@@ -1,6 +1,7 @@
 // Editor em planta 2D: mostra o pavimento cortado (IFC + pontos + trechos) e
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
+import { moveText, withTextOffsets } from "../../../core/plan/textOffsets";
 import { sameFloor } from "../../../core/floors";
 import { findSnap, orthoSnap, snapGeometry, stepSnap, trackSnap, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
 import { activeSnaps, useDrawAids } from "../desenho/drawAids";
@@ -31,7 +32,7 @@ import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../c
 import { annotationShown, type AnnotationKind } from "../../../core/visibility";
 import { sectionGrids } from "../../../core/viewDrawing";
 import { buildIsometric } from "../../../core/plan/isometric";
-import { buildSection } from "../../../core/plan/elevation";
+import { buildSection, sectionFrame, toSection } from "../../../core/plan/elevation";
 import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
 import { draftPrims } from "../../../core/draft";
 import type { Discipline } from "../../../core/types";
@@ -145,7 +146,8 @@ function primsToSvg(prims: Prim[]): string {
       if (p.t === "circle") return `<circle cx="${f3(p.c[0])}" cy="${f3(-p.c[1])}" r="${f3(p.r)}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${id}/>`;
       const rot = p.angle ? ` transform="rotate(${f3((-p.angle * 180) / Math.PI)} ${f3(p.p[0])} ${f3(-p.p[1])})"` : "";
       const t = p.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      return `<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}>${t}</text>`;
+      const tk = p.tk ? ` data-tk="${p.tk.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : "";
+      return `<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}${tk}>${t}</text>`;
     })
     .join("");
 }
@@ -253,6 +255,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         labels,
         spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
         boxes: pullBoxes(runs, points, undefined, store.installSettings),
+        installSettings: store.installSettings,
         drafts: store.drafts,
         draftView,
         range,
@@ -273,8 +276,16 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
-  const base = useMemo(() => (crop ? { ...baseFull, prims: cropPrims(baseFull.prims, crop) } : baseFull), [baseFull, crop]);
-  const mep = useMemo(() => (crop ? { ...mepFull, prims: cropPrims(mepFull.prims, crop) } : mepFull), [mepFull, crop]);
+  // Textos arrastados nesta vista (mesma chave da folha).
+  const textOffsets = viewDef?.textOffsets;
+  const base = useMemo(() => {
+    const prims = withTextOffsets(baseFull.prims, textOffsets);
+    return { ...baseFull, prims: crop ? cropPrims(prims, crop) : prims };
+  }, [baseFull, crop, textOffsets]);
+  const mep = useMemo(() => {
+    const prims = withTextOffsets(mepFull.prims, textOffsets);
+    return { ...mepFull, prims: crop ? cropPrims(prims, crop) : prims };
+  }, [mepFull, crop, textOffsets]);
   const layersRef = useRef({ base: base.prims, mep: mep.prims, ready: false });
   layersRef.current = { base: base.prims, mep: mep.prims, ready: base.prims.length + mep.prims.length > 0 };
   const shownRef = useRef({ base: [] as typeof base.prims, mep: [] as typeof base.prims, T: displayTransform([0, 0], 0) });
@@ -353,6 +364,24 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return [p[0], p[1]];
   }, [cs]);
 
+  // ---- Corte: desenho no plano da vista ------------------------------------------------------
+  /** Referencial do corte (u ao longo do corte, w para dentro da vista, v = cota). */
+  const secFrame = useMemo(() => (viewDef?.kind === "corte" && viewDef.cut ? sectionFrame(cs, viewDef.cut) : null), [cs, viewDef?.kind, viewDef?.cut]);
+  /** Profundidade (w) em que se desenha no corte: a do último objeto apontado (0 = plano de corte). */
+  const secDepth = useRef(0);
+  useEffect(() => {
+    secDepth.current = 0;
+  }, [secFrame]);
+  /** Ponto da cena no desenho desta vista (planta ou corte). */
+  const proj = useCallback(
+    (v: Vec3): P2 => {
+      if (!secFrame) return toPlan(v);
+      const s = toSection(secFrame, v);
+      return [s.u, s.v];
+    },
+    [secFrame, toPlan],
+  );
+
   // ---- Modo de edição (o mesmo da vista 3D) --------------------------------------------------
   const [, force] = useState(0);
   useEffect(() => viewer.onPlacementChange(() => force((n) => n + 1)), [viewer]);
@@ -368,12 +397,82 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [!!zoomWin]);
   const lastPointer = useRef<{ x: number; y: number; shift: boolean } | null>(null);
 
+  /**
+   * Corte: o cursor (u, cota) vira um ponto da cena na profundidade de desenho; pontos e trechos
+   * sob o cursor fixam essa profundidade. Parede: a face visível no corte; teto/piso: a laje acima
+   * ou abaixo do cursor, como na planta.
+   */
+  const probeSection = (p: P2, clientX: number, clientY: number, shift: boolean, surface: "parede" | "teto" | "piso"): { hit: SurfaceHit | null; ctx: PointerContext; snap: WallSnap | null } => {
+    const f = secFrame!;
+    const depth = viewDef?.cut?.depth ?? 10;
+    const at = (u: number, v: number, w: number): Vec3 => [f.o[0] + f.U[0] * u + f.W[0] * w, v - f.zOffset, f.o[2] + f.U[2] * u + f.W[2] * w];
+    const el = document.elementFromPoint(clientX, clientY)?.closest("[data-id]");
+    const rawId = el ? Number(el.getAttribute("data-id")) : NaN;
+    let objectId = Number.isFinite(rawId) && rawId < 0 ? rawId : null;
+    const inView = (v: Vec3) => {
+      const s = toSection(f, v);
+      return s.w > -0.5 && s.w < depth && s.u > -0.5 && s.u < f.length + 0.5;
+    };
+    if (objectId == null) {
+      const tol = SNAP_PX * 0.6 * metersPerPx();
+      let best: { id: number; d: number } | null = null;
+      for (const pt of store.points) {
+        if (!inView(pt.position)) continue;
+        const q = proj(pt.position);
+        const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (d <= tol && (!best || d < best.d)) best = { id: pt.id, d };
+      }
+      if (best) objectId = best.id;
+    }
+    let objectPoint: Vec3 | null = null;
+    if (objectId != null) {
+      const pt = store.points.find((x) => x.id === objectId);
+      const runId = runIdOfElement(objectId);
+      const run = runId != null ? store.runs.find((r) => r.id === runId) : undefined;
+      if (pt) objectPoint = pt.position;
+      else if (run) {
+        let best: { d: number; v: Vec3 } | null = null;
+        for (const sg of runSegments(run)) {
+          const a = proj(sg.start);
+          const b = proj(sg.end);
+          const { t } = closestOnSegment([p[0], p[1], 0], [a[0], a[1], 0], [b[0], b[1], 0]);
+          const v: Vec3 = sg.start.map((c, i) => c + (sg.end[i] - c) * t) as Vec3;
+          const d = distance([p[0], p[1], 0], [...proj(v), 0]);
+          if (!best || d < best.d) best = { d, v };
+        }
+        objectPoint = best?.v ?? null;
+      }
+    }
+    if (objectPoint) secDepth.current = toSection(f, objectPoint).w;
+    const w = secDepth.current;
+    const cursor = at(p[0], p[1], w);
+    const levels = model.storeyLevels.map((x) => x.level).sort((a, b) => a - b);
+    const floorY = levels.filter((y) => y <= cursor[1] + 0.05).pop() ?? levels[0] ?? 0;
+    const front = at(p[0], p[1], w - 50);
+    const back = (n: Vec3) => n[0] * f.W[0] + n[2] * f.W[2] < -0.5;
+    let hit: SurfaceHit | null = null;
+    if (surface === "parede") hit = viewer.castRay(front, f.W, 50 + depth, (n) => back(n) && Math.abs(n[1]) < 0.3, true);
+    else if (surface === "teto") {
+      hit = viewer.castRay(cursor, [0, 1, 0], 15, (n, id) => n[1] < -0.7 && CEILING_TYPES.has(elementById.get(id)?.ifcType ?? ""), true);
+      if (!hit) {
+        const above = levels.find((y) => y > floorY + 0.5);
+        hit = { point: [cursor[0], above ?? floorY + 3, cursor[2]], normal: [0, -1, 0] };
+      }
+    } else {
+      hit = viewer.castRay(cursor, [0, -1, 0], 3, (n, id) => n[1] > 0.7 && FLOOR_TYPES.has(elementById.get(id)?.ifcType ?? ""), true) ?? { point: [cursor[0], floorY, cursor[2]], normal: [0, 1, 0] };
+    }
+    hit ??= { point: cursor, normal: [-f.W[0], 0, -f.W[2]] };
+    hit = { ...hit, floorLevel: floorY };
+    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor } };
+  };
+
   /** Traduz o cursor na planta para a superfície e o contexto esperados pelo modo de edição. */
   const probe = useCallback(
     (clientX: number, clientY: number, shift: boolean): { hit: SurfaceHit | null; ctx: PointerContext; snap: WallSnap | null } => {
       const p = toModel(clientX, clientY);
       const h = viewer.getPlacementHandler();
       const surface = h?.surface?.() ?? "teto";
+      if (secFrame) return probeSection(p, clientX, clientY, shift, surface);
       const el = document.elementFromPoint(clientX, clientY)?.closest("[data-id]");
       const rawId = el ? Number(el.getAttribute("data-id")) : NaN;
       let objectId = Number.isFinite(rawId) && rawId < 0 ? rawId : null;
@@ -439,7 +538,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor } };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey],
+    [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey, secFrame, proj],
   );
 
   const updateHover = useCallback(() => {
@@ -700,6 +799,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   // ---- Ponteiro ---------------------------------------------------------------------------------
   const drag = useRef<{ x: number; y: number; vb: ViewBox; moved: boolean; box: boolean; start: P2 } | null>(null);
   const raf = useRef(0);
+  const textDragRef = useRef<{ tk: string; el: SVGTextElement; orig: string; x: number; y: number; a: P2; moved: boolean } | null>(null);
   // Selecionar (sem comando): clique seleciona, arrastar desenha a janela de seleção.
   // Botão do meio (ou, durante comandos de desenho/locação, o esquerdo) arrasta a vista.
   const selectMode = !planTool && !handler;
@@ -762,6 +862,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         return;
       }
     }
+    // Arrastar um texto (Selecionar): só vira movimento depois de alguns pixels; senão, é clique.
+    if (e.button === 0 && selectMode && viewDef && !zoomWin) {
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("text[data-tk]") as SVGTextElement | null;
+      if (el) {
+        textDragRef.current = { tk: el.getAttribute("data-tk")!, el, orig: el.getAttribute("transform") ?? "", x: e.clientX, y: e.clientY, a: toDisplay(e.clientX, e.clientY), moved: false };
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     // Zoom janela: dois cliques definem a área a ampliar.
     if (zoomWin && e.button === 0) {
       e.stopPropagation();
@@ -804,6 +913,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Coordenadas do projeto do cursor (para a barra de status), na cota do piso do pavimento.
     const pm = toModel(e.clientX, e.clientY);
     setCursor(isSection ? null : [pm[0], pm[1], cs.worldToIfc([0, level, 0])[2]]);
+    const td = textDragRef.current;
+    if (td && e.buttons & 1) {
+      if (!td.moved && Math.hypot(e.clientX - td.x, e.clientY - td.y) > 4) td.moved = true;
+      if (td.moved) {
+        const b = toDisplay(e.clientX, e.clientY);
+        td.el.setAttribute("transform", `translate(${b[0] - td.a[0]} ${-(b[1] - td.a[1])}) ${td.orig}`.trim());
+      }
+      return;
+    }
     if (gripRef.current && gripDraft) {
       const g = grips.find((x) => x.key === gripRef.current!.key);
       // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
@@ -843,6 +961,25 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     raf.current = requestAnimationFrame(updateHover);
   };
   const onPointerUp = (e: PointerEvent) => {
+    const td = textDragRef.current;
+    if (td) {
+      textDragRef.current = null;
+      if (td.moved && viewDef) {
+        const b = toDisplay(e.clientX, e.clientY);
+        const [p, q] = [T.from(td.a), T.from(b)];
+        const d: P2 = [q[0] - p[0], q[1] - p[1]];
+        const def = viewDef;
+        // Planta de pavimento ainda não gravada: entra na lista com o texto movido.
+        store.setViews((l) =>
+          l.some((v) => v.id === def.id) ? l.map((v) => (v.id === def.id ? { ...v, textOffsets: moveText(v.textOffsets, td.tk, d) } : v)) : [...l, { ...def, textOffsets: moveText(def.textOffsets, td.tk, d) }],
+        );
+        return;
+      }
+      td.el.setAttribute("transform", td.orig);
+      if (!td.orig) td.el.removeAttribute("transform");
+      if (e.button === 0) onPick(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.ctrlKey || e.metaKey || e.shiftKey);
+      return;
+    }
     if (gripRef.current) {
       const key = gripRef.current.key;
       gripRef.current = null;
@@ -886,7 +1023,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return;
     }
     if (!d || d.moved || e.button !== 0) return;
-    const h = isSection ? null : viewer.getPlacementHandler();
+    const h = isIso ? null : viewer.getPlacementHandler();
     if (h) {
       const { hit, ctx } = probe(e.clientX, e.clientY, e.shiftKey);
       h.click(hit, ctx);
@@ -928,7 +1065,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
 
   // ---- Sobreposições: pré-visualização, ambientes destacados, encaixe --------------------------
   /** Ponto da cena na exibição. */
-  const dp = (v: Vec3): P2 => T.to(toPlan(v));
+  const dp = (v: Vec3): P2 => T.to(proj(v));
   const previewSvg = (items: PreviewItem[]) =>
     items
       .map((it) => {
@@ -1017,7 +1154,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (!editDraftText(e.clientX, e.clientY)) fit();
       }}
     >
-      <style>{highlight}</style>
+      <style>{highlight + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
       <svg id="editor-planta" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%">
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="#ffffff" />
         <g dangerouslySetInnerHTML={{ __html: baseSvg }} />

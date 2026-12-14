@@ -15,6 +15,37 @@ export const SHEETS: Record<SheetFormat, { w: number; h: number; margin: number 
   A4: { w: 297, h: 210, margin: 7 },
 };
 const LEFT_MARGIN = 25; // margem de encadernação
+
+/**
+ * Dobramento para o formato A4 (NBR 16752, antiga NBR 13142), em mm a partir do canto superior
+ * esquerdo: dobras verticais (x), horizontais (y) e a dobra em triângulo do canto superior esquerdo
+ * (105 mm no alto até a dobra horizontal de baixo), que deixa a margem de encadernação livre.
+ */
+export const FOLDS: Partial<Record<SheetFormat, { v: number[]; h: number[]; corner?: [number, number] }>> = {
+  A0: { v: [210, 400, 590, 780, 889.5, 999], h: [247, 544], corner: [105, 544] },
+  A1: { v: [210, 400, 525.5, 651], h: [297], corner: [105, 297] },
+  A2: { v: [210, 402], h: [123], corner: [105, 123] },
+  A3: { v: [125, 230], h: [] },
+};
+
+/** Marcas de dobra nas margens da folha (fora do quadro). */
+export function foldMarks(format: SheetFormat): string {
+  const F = FOLDS[format];
+  if (!F) return "";
+  const { w, h, margin } = SHEETS[format];
+  const st = `stroke="#000" stroke-width="0.25"`;
+  const out: string[] = [];
+  const len = Math.min(margin, 6);
+  for (const x of F.v) out.push(`<line x1="${x}" y1="0" x2="${x}" y2="${len}" ${st}/>`, `<line x1="${x}" y1="${h - len}" x2="${x}" y2="${h}" ${st}/>`);
+  for (const y of F.h) out.push(`<line x1="0" y1="${y}" x2="${len}" y2="${y}" ${st}/>`, `<line x1="${w - len}" y1="${y}" x2="${w}" y2="${y}" ${st}/>`);
+  if (F.corner) {
+    // Dobra do canto: marca no alto e o início da diagonal, tracejados.
+    const [cx, cy] = F.corner;
+    const t = len / cy;
+    out.push(`<line x1="${cx}" y1="0" x2="${f2(cx - cx * t)}" y2="${len}" ${st} stroke-dasharray="1.5 1"/>`, `<line x1="0" y1="${cy}" x2="${f2(LEFT_MARGIN * 0.4)}" y2="${f2(cy - (LEFT_MARGIN * 0.4 * cy) / cx)}" ${st} stroke-dasharray="1.5 1"/>`);
+  }
+  return `<g id="dobras">${out.join("")}</g>`;
+}
 const SIDE_WIDTH = 175; // coluna da legenda e do carimbo
 const TITLE_HEIGHT = 61;
 
@@ -99,6 +130,7 @@ export function renderSheetViews(
   info: SheetInfo,
   titleBlock: TitleBlock | null = null,
   northDeg: number | null = null,
+  opts: { folds?: boolean } = {},
 ): SheetResult & { viewports: PlacedViewport[] } {
   const sheet = SHEETS[format];
   const { w, h, margin } = sheet;
@@ -123,11 +155,11 @@ export function renderSheetViews(
   const area = column
     ? { x: frame.x + 8, y: frame.y + 8, w: legendBox.x - frame.x - 16, h: frame.h - 24 }
     : { x: frame.x + 8, y: frame.y + 8, w: frame.w - 16, h: legendBox.y - frame.y - 24 };
-  const captionY = column ? frame.y + frame.h : legendBox.y;
 
   const out: string[] = [];
   out.push(`<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff"/>`);
   out.push(`<rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="none" stroke="#000" stroke-width="0.7"/>`);
+  if (opts.folds !== false) out.push(foldMarks(format));
   out.push(
     column
       ? `<line x1="${f2(legendBox.x)}" y1="${frame.y}" x2="${f2(legendBox.x)}" y2="${frame.y + frame.h}" stroke="#000" stroke-width="0.35"/>`
@@ -185,15 +217,14 @@ export function renderSheetViews(
       parts.push(`<image x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" href="${esc(vp.image.href)}" preserveAspectRatio="xMidYMid meet"/>`);
       parts.push(`<rect x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" fill="none" stroke="#000" stroke-width="0.18"/>`);
     }
-    // Uma vista só: título no rodapé da área (como antes); várias: abaixo de cada uma.
-    const single = viewports.length === 1 && !vp.pos;
-    const tx = single ? area.x + area.w / 2 : r.x + r.w / 2;
-    const ty = single ? captionY - 7 : r.y + r.h + 5;
+    // Título logo abaixo do desenho da vista (arrastar o título move a vista).
+    const tx = r.x + r.w / 2;
+    const ty = r.y + r.h + 6;
     parts.push(
       `<text x="${f2(tx)}" y="${f2(ty)}" font-size="4" font-weight="bold" text-anchor="middle" ${FONT}>${esc(vp.title)}</text>`,
       vp.subtitle ? `<text x="${f2(tx)}" y="${f2(ty + 4.5)}" font-size="2.5" text-anchor="middle" ${FONT}>${esc(vp.subtitle)}</text>` : "",
     );
-    if (!single) parts.push(`<line x1="${f2(tx - 25)}" y1="${f2(ty + 1)}" x2="${f2(tx + 25)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
+    parts.push(`<line x1="${f2(tx - 25)}" y1="${f2(ty + 1)}" x2="${f2(tx + 25)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
     out.push(`<g id="${i === 0 ? "planta" : `vista-${i}`}" data-vp="${esc(vp.id)}">${parts.join("")}</g>`);
   });
   const drawings = viewports.map((v) => v.drawing).filter((d): d is PlanDrawing => !!d);

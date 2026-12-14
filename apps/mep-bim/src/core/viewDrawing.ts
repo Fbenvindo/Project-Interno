@@ -1,5 +1,6 @@
 // Desenho de uma vista (planta, ampliação ou corte) para a folha e o DXF, aplicando as regras
 // da seção: em Documentação, só as disciplinas do projeto e, em meio-tom, as de referência.
+import { withTextOffsets } from "./plan/textOffsets";
 import { sameFloor } from "./floors";
 import { flowPrims } from "./flow";
 import type { PullBox } from "./conduits";
@@ -34,6 +35,8 @@ export interface ModelContext {
   runs: Run[];
   spaces?: Space[];
   boxes?: PullBox[];
+  /** Ajustes de instalação (modelo real das caixas de piso). */
+  installSettings?: import("./conduits").InstallSettings;
   drafts: DraftEntity[];
   views: ViewDef[];
   /** Disciplinas do projeto (vazio = todas as de instalações). */
@@ -77,7 +80,8 @@ function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
 }
 
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
-  return applyCrop(view, rawViewDrawing(view, full));
+  const d = rawViewDrawing(view, full);
+  return applyCrop(view, d && { ...d, prims: withTextOffsets(d.prims, view.textOffsets) });
 }
 
 function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
@@ -131,6 +135,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       labels: view.labels ?? DEFAULT_LABELS,
       spaces: noModel ? [] : ctx.spaces,
       boxes: ctx.boxes,
+      installSettings: ctx.installSettings,
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
       beams: beamOptions(view),
@@ -205,6 +210,8 @@ export interface SheetDef {
   cde?: import("./cde").DocMeta;
   /** Campos e revisões do carimbo padronizado desta folha. */
   stamp?: import("./plan/titleLayout").SheetStamp;
+  /** Marcas de dobra (NBR 16752) nas margens; padrão: sim. */
+  folds?: boolean;
 }
 
 let sheetSeq = 0;

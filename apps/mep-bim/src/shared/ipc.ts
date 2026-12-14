@@ -56,6 +56,11 @@ export interface DesktopApi {
   /** Plantas em DWG ou DXF (fundos do projeto). */
   openDrawings(): Promise<OpenedFile[]>;
   savePdf(req: PdfRequest): Promise<string | null>;
+  /**
+   * Folha em DWG: o DXF gerado pelo app é convertido pelo ODA File Converter instalado no computador.
+   * Devolve o caminho salvo, null se cancelado, ou { error } (conversor não encontrado ou falhou).
+   */
+  saveDwg(req: { defaultName: string; dxf: string }): Promise<string | null | { error: string }>;
   /** PDF da prancha em memória (para enviar ao CDE). */
   pdfBytes(req: PdfRequest): Promise<Uint8Array>;
   http(req: HttpRequest): Promise<HttpResponse>;
