@@ -3,6 +3,7 @@
 // onde o eixo cruza o corte, com o círculo no topo).
 import type { Prim } from "./plan/drawing";
 import type { P2 } from "./plan/section";
+import { clipSegmentPoly, insidePolygon } from "./plan/crop";
 
 export interface GridAxis {
   /** GlobalId do IfcGrid + nome do eixo (identifica o eixo entre modelos). */
@@ -22,12 +23,13 @@ const LAYER = "ANOT-EIXOS";
 /** Raio do círculo do eixo (m na escala da vista). */
 const bubbleR = (scale: number) => 4 * (scale / 1000);
 
-function bubble(c: P2, tag: string, scale: number): Prim[] {
+function bubble(c: P2, tag: string, scale: number, plan = false): Prim[] {
   const m = scale / 1000;
   const R = bubbleR(scale);
+  const grid = plan ? ("bubble" as const) : undefined;
   return [
-    { t: "circle", c, r: R, weight: 0.25, fill: "#ffffff", layer: LAYER, color: COLOR },
-    { t: "text", p: c, text: tag, height: (tag.length > 2 ? 2.2 : 3) * m, anchor: "middle", layer: LAYER, color: COLOR },
+    { t: "circle", c, r: R, weight: 0.25, fill: "#ffffff", layer: LAYER, color: COLOR, grid },
+    { t: "text", p: c, text: tag, height: (tag.length > 2 ? 2.2 : 3) * m, anchor: "middle", layer: LAYER, color: COLOR, grid },
   ];
 }
 
@@ -39,10 +41,56 @@ export function gridPlanPrims(axes: GridAxis[], scale: number): Prim[] {
     const len = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]);
     if (len < 1e-6) continue;
     const u: P2 = [(g.b[0] - g.a[0]) / len, (g.b[1] - g.a[1]) / len];
-    out.push({ t: "line", a: g.a, b: g.b, weight: 0.18, dashdot: true, layer: LAYER, color: COLOR });
-    for (const [p, s] of [[g.a, -1], [g.b, 1]] as [P2, number][]) out.push(...bubble([p[0] + u[0] * R * s, p[1] + u[1] * R * s], g.tag, scale));
+    out.push({ t: "line", a: g.a, b: g.b, weight: 0.18, dashdot: true, layer: LAYER, color: COLOR, grid: { tag: g.tag, scale } });
+    for (const [p, s] of [[g.a, -1], [g.b, 1]] as [P2, number][]) out.push(...bubble([p[0] + u[0] * R * s, p[1] + u[1] * R * s], g.tag, scale, true));
   }
   return out;
+}
+
+/**
+ * Eixo de planta numa vista recortada: só o trecho que aparece no recorte, encurtado para que os
+ * círculos com o nome caibam dentro dele (como no Revit, o eixo acompanha o recorte).
+ */
+export function cropGridLine(line: Extract<Prim, { t: "line" }>, poly: P2[]): Prim[] {
+  const g = line.grid;
+  if (!g || g === "bubble") return [];
+  const pieces = clipSegmentPoly(line.a, line.b, poly);
+  if (!pieces.length) return [];
+  const [a, b] = pieces.reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x));
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const R = bubbleR(g.scale);
+  if (L < 1e-6) return [];
+  const u: P2 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  // O círculo cabe no recorte: centro e a volta (com folga) dentro do polígono.
+  const fits = (c: P2) => Array.from({ length: 12 }, (_, i): P2 => [c[0] + 1.15 * R * Math.cos((i / 12) * 2 * Math.PI), c[1] + 1.15 * R * Math.sin((i / 12) * 2 * Math.PI)]).every((q) => insidePolygon(q, poly));
+  const at = (t: number): P2 => [a[0] + u[0] * t, a[1] + u[1] * t];
+  const N = 400;
+  let t0 = -1;
+  let t1 = -1;
+  for (let i = 0; i <= N; i++) {
+    const t = (L * i) / N;
+    const p = at(t);
+    if (fits([p[0] - u[0] * R, p[1] - u[1] * R])) {
+      t0 = t;
+      break;
+    }
+  }
+  for (let i = N; i >= 0; i--) {
+    const t = (L * i) / N;
+    const p = at(t);
+    if (fits([p[0] + u[0] * R, p[1] + u[1] * R])) {
+      t1 = t;
+      break;
+    }
+  }
+  if (t0 < 0 || t1 < 0 || t1 - t0 < 2 * R) return [];
+  const p0 = at(t0);
+  const p1 = at(t1);
+  return [
+    { ...line, a: p0, b: p1 },
+    ...bubble([p0[0] - u[0] * R, p0[1] - u[1] * R], g.tag, g.scale, true),
+    ...bubble([p1[0] + u[0] * R, p1[1] + u[1] * R], g.tag, g.scale, true),
+  ];
 }
 
 /** Parâmetro t (0..1 em a→b do corte) onde o eixo cruza o corte; null se não cruza. */

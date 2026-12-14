@@ -13,6 +13,8 @@ interface Base {
   opacity?: number;
   /** Textos: chave estável na vista (para o deslocamento feito pelo usuário). */
   tk?: string;
+  /** Eixo do projeto em planta: a linha leva o nome e a escala (o recorte refaz os círculos na borda). */
+  grid?: { tag: string; scale: number } | "bubble";
 }
 
 export type Prim = Base &

@@ -4,6 +4,7 @@
 // são recortados triângulo a triângulo (o recorte é triangulado por orelhas).
 import type { Prim } from "./drawing";
 import type { P2 } from "./section";
+import { cropGridLine } from "../grids";
 
 const EPS = 1e-9;
 
@@ -162,6 +163,12 @@ export function cropPrims(prims: Prim[], crop: P2[]): Prim[] {
   let tris: P2[][] | null = null;
   const out: Prim[] = [];
   for (const p of prims) {
+    // Eixos do projeto: refeitos na borda do recorte (os círculos antigos saem).
+    if (p.grid === "bubble") continue;
+    if (p.t === "line" && p.grid) {
+      out.push(...cropGridLine(p, poly));
+      continue;
+    }
     if (p.t === "line") {
       for (const [a, b] of clipSegmentPoly(p.a, p.b, poly)) out.push({ ...p, a, b });
     } else if (p.t === "poly") {
