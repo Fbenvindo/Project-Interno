@@ -142,12 +142,96 @@ export function dxfDecodeText(s: string, mtext = false): string {
   return t;
 }
 
+const BINARY_SENTINEL = "AutoCAD Binary DXF\r\n\x1a\0";
+
+/** É um DXF binário (cabeçalho "AutoCAD Binary DXF")? */
+export function isBinaryDxf(bytes: Uint8Array): boolean {
+  if (bytes.length < 22) return false;
+  for (let i = 0; i < 22; i++) if (bytes[i] !== BINARY_SENTINEL.charCodeAt(i)) return false;
+  return true;
+}
+
+/** Tipo do valor de um código de grupo no DXF binário (R13 ou posterior). */
+function binType(code: number): "str" | "f64" | "i16" | "i32" | "i64" | "bool" | "bin" {
+  const inR = (a: number, b: number) => code >= a && code <= b;
+  if (inR(310, 319) || code === 1004) return "bin";
+  if (inR(10, 59) || inR(110, 149) || inR(210, 239) || inR(460, 469) || inR(1010, 1059)) return "f64";
+  if (inR(60, 79) || inR(170, 179) || inR(270, 289) || inR(370, 389) || inR(400, 409) || inR(1060, 1070)) return "i16";
+  if (inR(90, 99) || inR(420, 429) || inR(440, 449) || code === 1071) return "i32";
+  if (inR(160, 169) || inR(450, 459)) return "i64";
+  if (inR(290, 299)) return "bool";
+  return "str";
+}
+
+/**
+ * Converte um DXF binário (R13 ou posterior: código de grupo em 2 bytes) para o DXF ASCII
+ * equivalente (pares código/valor em linhas), lido pelo mesmo importador.
+ */
+export function binaryDxfToText(bytes: Uint8Array): string {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const dec = new TextDecoder("utf-8");
+  const out: string[] = [];
+  let i = 22;
+  const fail = () => {
+    throw new Error("DXF binário inválido ou de versão não suportada: salve o carimbo como DXF ASCII.");
+  };
+  while (i + 2 <= bytes.length) {
+    const code = dv.getUint16(i, true);
+    i += 2;
+    let v: string;
+    switch (binType(code)) {
+      case "f64":
+        if (i + 8 > bytes.length) fail();
+        v = String(dv.getFloat64(i, true));
+        i += 8;
+        break;
+      case "i16":
+        if (i + 2 > bytes.length) fail();
+        v = String(dv.getInt16(i, true));
+        i += 2;
+        break;
+      case "i32":
+        if (i + 4 > bytes.length) fail();
+        v = String(dv.getInt32(i, true));
+        i += 4;
+        break;
+      case "i64":
+        if (i + 8 > bytes.length) fail();
+        v = String(dv.getBigInt64(i, true));
+        i += 8;
+        break;
+      case "bool":
+        v = String(bytes[i] ?? 0);
+        i += 1;
+        break;
+      case "bin": {
+        const n = bytes[i] ?? 0;
+        let h = "";
+        for (let k = 0; k < n; k++) h += (bytes[i + 1 + k] ?? 0).toString(16).padStart(2, "0").toUpperCase();
+        v = h;
+        i += 1 + n;
+        break;
+      }
+      default: {
+        let e = i;
+        while (e < bytes.length && bytes[e] !== 0) e++;
+        if (e >= bytes.length) fail();
+        v = dec.decode(bytes.subarray(i, e));
+        i = e + 1;
+      }
+    }
+    out.push(String(code), v.replace(/\r?\n/g, " "));
+    if (code === 0 && v === "EOF") break;
+  }
+  return out.join("\n");
+}
+
 function readPairs(text: string): [number, string][] {
   const lines = text.split(/\r?\n/);
   const out: [number, string][] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = Number(lines[i].trim());
-    if (!Number.isFinite(code)) throw new Error("Arquivo DXF inválido (use DXF ASCII; DWG não é suportado).");
+    if (!Number.isFinite(code)) throw new Error("Arquivo DXF inválido (DWG não é suportado: salve como DXF).");
     out.push([code, lines[i + 1].replace(/\s+$/, "")]);
   }
   return out;

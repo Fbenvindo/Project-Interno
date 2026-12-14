@@ -123,7 +123,6 @@ export function renderSheetViews(
   const area = column
     ? { x: frame.x + 8, y: frame.y + 8, w: legendBox.x - frame.x - 16, h: frame.h - 24 }
     : { x: frame.x + 8, y: frame.y + 8, w: frame.w - 16, h: legendBox.y - frame.y - 24 };
-  const captionY = column ? frame.y + frame.h : legendBox.y;
 
   const out: string[] = [];
   out.push(`<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff"/>`);
@@ -185,15 +184,14 @@ export function renderSheetViews(
       parts.push(`<image x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" href="${esc(vp.image.href)}" preserveAspectRatio="xMidYMid meet"/>`);
       parts.push(`<rect x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" fill="none" stroke="#000" stroke-width="0.18"/>`);
     }
-    // Uma vista só: título no rodapé da área (como antes); várias: abaixo de cada uma.
-    const single = viewports.length === 1 && !vp.pos;
-    const tx = single ? area.x + area.w / 2 : r.x + r.w / 2;
-    const ty = single ? captionY - 7 : r.y + r.h + 5;
+    // Título logo abaixo do desenho da vista (arrastar o título move a vista).
+    const tx = r.x + r.w / 2;
+    const ty = r.y + r.h + 6;
     parts.push(
       `<text x="${f2(tx)}" y="${f2(ty)}" font-size="4" font-weight="bold" text-anchor="middle" ${FONT}>${esc(vp.title)}</text>`,
       vp.subtitle ? `<text x="${f2(tx)}" y="${f2(ty + 4.5)}" font-size="2.5" text-anchor="middle" ${FONT}>${esc(vp.subtitle)}</text>` : "",
     );
-    if (!single) parts.push(`<line x1="${f2(tx - 25)}" y1="${f2(ty + 1)}" x2="${f2(tx + 25)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
+    parts.push(`<line x1="${f2(tx - 25)}" y1="${f2(ty + 1)}" x2="${f2(tx + 25)}" y2="${f2(ty + 1)}" stroke="#000" stroke-width="0.35"/>`);
     out.push(`<g id="${i === 0 ? "planta" : `vista-${i}`}" data-vp="${esc(vp.id)}">${parts.join("")}</g>`);
   });
   const drawings = viewports.map((v) => v.drawing).filter((d): d is PlanDrawing => !!d);
