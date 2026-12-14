@@ -56,6 +56,7 @@ import { levelBelow,
   runFloorProbeY,
   typeAllowed,
   sameWallLink,
+  type WallLinkPath,
   pointAnchor,
   wallNormalOf,
   isJunctionBox,
@@ -132,6 +133,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   // Rígido: curvas de 45° liberadas por padrão ("Só 90°" ou o ORTO/F8 da barra restringem a 90°).
   const [ortho, setOrtho] = useState(() => !isConduitType(RUN_TYPE_BY_ID[preset?.typeId ?? typeIds?.[0] ?? "eletroduto-pvc"]));
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
+  /** Caixas na parede em alturas diferentes: sai pela lateral (horizontal antes) ou por cima/baixo (vertical antes). */
+  const [wallPath, setWallPath] = useState<WallLinkPath>("lateral");
   /** Prumada: trecho vertical entre pavimentos, num clique (null = desenho normal). */
   const [riser, setRiser] = useState<Riser | null>(null);
   const conduit = isConduitType(type);
@@ -240,41 +243,6 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     [model.storeyLevels],
   );
 
-  /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
-  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
-  /** Ponto locado ou trecho sob o cursor. */
-  const objectCandidate = useCallback(
-    (ctx: PointerContext): Candidate | null => {
-      if (ctx.objectId == null) return null;
-      const p = pointById.get(ctx.objectId);
-      // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
-      // mais próxima do cursor define por onde o eletroduto entra (ou sai).
-      if (p) {
-        // Linha frigorífica e dreno: ligam na conexão do equipamento (catálogo do fabricante).
-        const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
-        if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
-        const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
-        return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
-      }
-      // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
-      const bi = boxIndexOf(ctx.objectId);
-      const box = bi != null ? autoBoxes.find((b) => b.index === bi) : undefined;
-      if (box) return { point: box.position, snap: "trecho", label: box.tag };
-      const runId = runIdOfElement(ctx.objectId);
-      const r = runId != null ? runById.get(runId) : undefined;
-      if (r && ctx.objectPoint) {
-        let best: Vec3 = r.vertices[0];
-        for (const s of runSegments(r)) {
-          const c = closestOnSegment(ctx.objectPoint, s.start, s.end).point;
-          if (distance(c, ctx.objectPoint) < distance(best, ctx.objectPoint)) best = c;
-        }
-        return { point: best, snap: "trecho", label: r.tag };
-      }
-      return null;
-    },
-    [pointById, runById, autoBoxes],
-  );
-
   /**
    * Cota (Y) dos trechos horizontais em (x, z) pela forma de instalação: nada fica solto no meio
    * do pavimento. Parede: acompanha as conexões (a cota do último vértice, que parte do centro da
@@ -296,6 +264,73 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     },
     [slabAt, floorSlabAt, insideAt],
   );
+  /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
+  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
+  /** Ponto locado ou trecho sob o cursor. */
+  const objectCandidate = useCallback(
+    (ctx: PointerContext): Candidate | null => {
+      if (ctx.objectId == null) return null;
+      const p = pointById.get(ctx.objectId);
+      // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
+      // mais próxima do cursor define por onde o eletroduto entra (ou sai).
+      if (p) {
+        // Linha frigorífica e dreno: ligam na conexão do equipamento (catálogo do fabricante).
+        const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
+        if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
+        const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
+        return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
+      }
+      // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
+      const bi = boxIndexOf(ctx.objectId);
+      const box = bi != null ? autoBoxes.find((b) => b.index === bi) : undefined;
+      if (box) {
+        // Caixa no pé/topo de uma prumada, com um trecho em andamento noutra altura: liga na
+        // prumada, na altura do trecho (derivação), em vez de descer/subir até a caixa.
+        const L = live.current;
+        const y = L.draft.length ? L.draft[L.draft.length - 1][1] : null;
+        if (y != null && Math.abs(y - box.position[1]) > 0.3)
+          for (const rr of store.runs)
+            for (const sg of runSegments(rr)) {
+              const vertical = Math.hypot(sg.end[0] - sg.start[0], sg.end[2] - sg.start[2]) < 1e-3;
+              if (!vertical || Math.hypot(box.position[0] - sg.start[0], box.position[2] - sg.start[2]) > 0.05) continue;
+              if (y > Math.min(sg.start[1], sg.end[1]) + 0.05 && y < Math.max(sg.start[1], sg.end[1]) - 0.05)
+                return { point: [sg.start[0], y, sg.start[2]], snap: "trecho", label: `${rr.tag} (prumada)` };
+            }
+        return { point: box.position, snap: "trecho", label: box.tag };
+      }
+      const runId = runIdOfElement(ctx.objectId);
+      const r = runId != null ? runById.get(runId) : undefined;
+      if (r && ctx.objectPoint) {
+        const op = ctx.objectPoint;
+        // Prumada (trecho vertical) clicada: liga na altura em que se desenha (o último vértice, ou a
+        // rede deste pavimento), não no pé da prumada — vale para os pavimentos do meio do caminho.
+        const riserSeg = runSegments(r).find((s) => Math.hypot(s.end[0] - s.start[0], s.end[2] - s.start[2]) < 1e-3 && Math.hypot(op[0] - s.start[0], op[2] - s.start[2]) < 0.05);
+        if (riserSeg) {
+          const lo = Math.min(riserSeg.start[1], riserSeg.end[1]);
+          const hi = Math.max(riserSeg.start[1], riserSeg.end[1]);
+          const L = live.current;
+          const floorY = model.storeyLevels.find((l) => l.name === storey)?.level ?? floorAt(op[1]);
+          const above = [...model.storeyLevels].map((l) => l.level).filter((y) => y > floorY + 0.01).sort((a, b) => a - b)[0] ?? Infinity;
+          const [x, z] = [riserSeg.start[0], riserSeg.start[2]];
+          const y = L.draft.length
+            ? L.draft[L.draft.length - 1][1]
+            : op[1] > floorY + 0.01 && op[1] < above - 0.01
+              ? op[1]
+              : (conduitY(x, z, floorY) ?? floorY + L.workElevation);
+          return { point: [x, Math.min(hi, Math.max(lo, y)), z], snap: "trecho", label: `${r.tag} (prumada)` };
+        }
+        let best: Vec3 = r.vertices[0];
+        for (const s of runSegments(r)) {
+          const c = closestOnSegment(op, s.start, s.end).point;
+          if (distance(c, op) < distance(best, op)) best = c;
+        }
+        return { point: best, snap: "trecho", label: r.tag };
+      }
+      return null;
+    },
+    [pointById, runById, autoBoxes, model.storeyLevels, storey, floorAt, conduitY, store.runs],
+  );
+
   /** Instalação de parede (alvenaria, canaleta perimetral): ponto na face da parede deslocado pela medida do empreendimento. */
   const onWall = useCallback((hit: SurfaceHit | null): Vec3 | null => {
     const L = live.current;
@@ -311,8 +346,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser };
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath };
   // O ponto do arco pendente vale só para o último vértice atual.
   useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
@@ -454,8 +489,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   }, []);
 
   /**
-   * Do ponto de parede de início a outro na mesma parede e na mesma altura (ex.: duas tomadas
-   * baixas): reto de caixa a caixa, por dentro da parede, sem subir nem descer.
+   * Do ponto de parede de início a outro na mesma parede, por dentro dela: na mesma altura,
+   * reto de lateral a lateral (ou pelo fundo das caixas, com duas curvas de 90°, se houver outra
+   * caixa no caminho); em alturas diferentes, em L, saindo pela lateral ou por cima/baixo.
    */
   const wallLink = useCallback(
     (draft: Vec3[], c: Candidate): { vertices: Vec3[]; mode: InstallMode } | null => {
@@ -470,7 +506,12 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const da = COMPONENT_BY_ID[a.componentId];
       const db = COMPONENT_BY_ID[b.componentId];
       if (da?.mounting !== "parede" || db?.mounting !== "parede") return null;
-      return sameWallLink(a, b, [pointSize(a, da)[1] / 1000, pointSize(b, db)[1] / 1000]);
+      return sameWallLink(a, b, [pointSize(a, da)[1] / 1000, pointSize(b, db)[1] / 1000], {
+        others: store.points,
+        dia: L.size.width / 1000,
+        heights: true,
+        path: L.wallPath,
+      });
     },
     [store.points],
   );
@@ -660,7 +701,15 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         }
         const link = wallLink(L.draft, c);
         if (link) {
-          setStatus(`Ligar a ${c.label} pela parede, na mesma altura (${INSTALL_LABEL[link.mode]}) · ${formatNumber(runLength({ vertices: link.vertices } as Run), 2)} m · clique para finalizar`);
+          const how =
+            link.vertices.length === 4
+              ? "pelo fundo das caixas, desviando da caixa no caminho"
+              : link.vertices.length === 3
+                ? L.wallPath === "vertical"
+                  ? "pela parede, saindo por cima/baixo da caixa"
+                  : "pela parede, saindo pela lateral da caixa"
+                : "pela parede, na mesma altura";
+          setStatus(`Ligar a ${c.label} ${how} (${INSTALL_LABEL[link.mode]}) · ${formatNumber(runLength({ vertices: link.vertices } as Run), 2)} m · clique para finalizar`);
           return segPreview(link.vertices);
         }
         const tail = c.snap === "ponto" || c.snap === "trecho" ? arriveAt(last, c.point, c.face, c.port) : [last, c.point];
@@ -938,6 +987,19 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                 <input type="checkbox" checked={ortho} onChange={(e) => setOrtho(e.target.checked)} />{" "}
                 {conduit ? "Só curvas de 90° (desmarcado: curvas de 45° e 90°; o ORTO/F8 também força 90°)" : "Ortogonal (trechos em X, Y ou vertical)"}
               </label>
+            )}
+            {conduit && (
+              <div className="field">
+                <span className="muted small">Caixas na mesma parede em alturas diferentes</span>
+                <div className="segmented" title="Caminho em L entre caixas de parede em alturas diferentes">
+                  <button className={wallPath === "lateral" ? "on" : ""} onClick={() => setWallPath("lateral")}>
+                    Sai pela lateral
+                  </button>
+                  <button className={wallPath === "vertical" ? "on" : ""} onClick={() => setWallPath("vertical")}>
+                    Sai por cima/baixo
+                  </button>
+                </div>
+              </div>
             )}
             {conduit && type.flexible && (
               <div className="segmented" title="A alterna entre reta e arco">

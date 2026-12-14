@@ -522,19 +522,25 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
           {assembly && supportsAssembly(def) && (
             <div className="assembly-config">
               <div className="field-label">Montagem</div>
-              <AssemblyEditor value={assembly} onChange={setAssembly} />
-              {caixa && (
-                <div className="assembly-row">
-                  <span className="assembly-label">Altura</span>
-                  <div className="segmented">
-                    {HEIGHT_PRESETS.map((h) => (
-                      <button key={h.level} className={height === h.mm ? "on" : ""} onClick={() => setHeight(h.mm)} title={`${h.mm} mm (pode ajustar abaixo)`}>
-                        {h.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <AssemblyEditor
+                value={assembly}
+                onChange={setAssembly}
+                heightMm={height}
+                mainRow={
+                  caixa && (
+                    <div className="assembly-row">
+                      <span className="assembly-label">Altura</span>
+                      <div className="segmented">
+                        {HEIGHT_PRESETS.map((h) => (
+                          <button key={h.level} className={height === h.mm ? "on" : ""} onClick={() => setHeight(h.mm)} title={`${h.mm} mm (pode ajustar abaixo)`}>
+                            {h.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                }
+              />
             </div>
           )}
           {def.mounting === "teto" && (

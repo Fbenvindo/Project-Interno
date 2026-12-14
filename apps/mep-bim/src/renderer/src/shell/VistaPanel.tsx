@@ -1,4 +1,5 @@
 // Propriedades da vista aberta (aparece na paleta de Propriedades quando nada está selecionado).
+import { useEffect, useState } from "react";
 import type { P2 } from "../../../core/plan/section";
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { PlanLabels } from "../../../core/plan/build";
@@ -90,6 +91,35 @@ function rangeHint(type: PlanType, k: "below" | "above"): string {
   return k === "below" ? "Base na face inferior da laje de teto. Abaixo dela: todos os elementos e as instalações, até esta altura (plano de corte)." : "Acima da face inferior da laje: só as instalações, até esta altura.";
 }
 
+/**
+ * Nome da vista: grava ao sair do campo ou com Enter (Esc desfaz). Gravar a cada tecla redesenhava
+ * a planta inteira por letra digitada — na planta real, o programa parecia travar.
+ */
+function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const v = draft.trim();
+    if (v && v !== value) onCommit(v);
+    else setDraft(value);
+  };
+  return (
+    <input
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") {
+          setDraft(value);
+          requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
+        }
+      }}
+    />
+  );
+}
+
 /** Recorte de 4 vértices com lados nos eixos. */
 const isRect = (q: P2[]) => q.every((p, i) => {
   const n = q[(i + 1) % 4];
@@ -127,7 +157,7 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
           <tr>
             <th>Nome</th>
             <td>
-              <input value={view.name} onChange={(e) => set({ name: e.target.value })} />
+              <NameInput key={view.id} value={view.name} onCommit={(name) => set({ name })} />
             </td>
           </tr>
           <tr>

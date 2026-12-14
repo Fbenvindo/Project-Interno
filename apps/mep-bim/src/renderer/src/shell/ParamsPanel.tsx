@@ -554,6 +554,7 @@ function PointRows({
                 compact
                 value={commonAssembly ?? points[0].assembly ?? defaultAssembly(def0)!}
                 onChange={setAssembly}
+                heightMm={height.varies || height.value == null ? undefined : height.value}
               />
               {!commonAssembly && points.length > 1 && <div className="muted small">Montagens diferentes: a alteração vale para todos os selecionados.</div>}
             </td>

@@ -13,6 +13,8 @@ interface Base {
   opacity?: number;
   /** Textos: chave estável na vista (para o deslocamento feito pelo usuário). */
   tk?: string;
+  /** Eixo do projeto em planta: a linha leva o nome e a escala (o recorte refaz os círculos na borda). */
+  grid?: { tag: string; scale: number } | "bubble";
 }
 
 export type Prim = Base &
@@ -81,7 +83,8 @@ export const LAYER_PREFIX: Record<Discipline, string> = {
 };
 
 /** Espessuras de pena (mm), seguindo a gradação usual (NBR 8403). */
-export const PEN = { corte: 0.35, vista: 0.13, porta: 0.18, mep: 0.35, simbolo: 0.25, fino: 0.13 };
+/** Espessuras (mm no papel). infra: linhas das infraestruturas (eletrodutos, eletrocalhas, tubulações, dutos). */
+export const PEN = { corte: 0.35, vista: 0.13, porta: 0.18, mep: 0.35, infra: 0.4, simbolo: 0.25, fino: 0.13 };
 
 /** Opacidade dos elementos transparentes pela Visibilidade da vista. */
 export const GHOST_OPACITY = 0.3;

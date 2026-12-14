@@ -91,6 +91,45 @@ export function visibleRevisions(revs: StampRevision[], rows: number): StampRevi
   return revs.slice(Math.max(0, revs.length - rows));
 }
 
+const b64ToUtf8 = (b: string) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+const utf8ToB64 = (t: string) => {
+  const bytes = new TextEncoder().encode(t);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+
+/**
+ * Logo em SVG sem viewBox (só largura e altura) ou com preserveAspectRatio="none" é esticado pelo
+ * navegador para a área do logo. Aqui o SVG ganha o viewBox (da largura × altura) e a proporção
+ * travada, como um PNG. Outros formatos passam como estão.
+ */
+export function keepLogoAspect(href: string): string {
+  const m = href.match(/^data:image\/svg\+xml(;charset=[^;,]*)?(;base64)?,/i);
+  if (!m) return href;
+  let svg: string;
+  try {
+    const body = href.slice(m[0].length);
+    svg = m[2] ? b64ToUtf8(body) : decodeURIComponent(body);
+  } catch {
+    return href;
+  }
+  const open = svg.match(/<svg\b[^>]*>/i);
+  if (!open) return href;
+  let tag = open[0];
+  const attr = (name: string) => tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i"))?.[1];
+  const num = (v?: string) => (v && /^\s*[\d.]+\s*(px|pt|mm|cm|in)?\s*$/i.test(v) ? parseFloat(v) : null);
+  if (!attr("viewBox")) {
+    const w = num(attr("width"));
+    const h = num(attr("height"));
+    if (!w || !h) return href;
+    tag = tag.replace(/<svg\b/i, `<svg viewBox="0 0 ${w} ${h}"`);
+  }
+  tag = tag.replace(/\spreserveAspectRatio\s*=\s*["'][^"']*["']/i, "").replace(/<svg\b/i, `<svg preserveAspectRatio="xMidYMid meet"`);
+  const fixed = svg.slice(0, open.index!) + tag + svg.slice(open.index! + open[0].length);
+  return `data:image/svg+xml;base64,${utf8ToB64(fixed)}`;
+}
+
 /** SVG do carimbo (sem a tag <svg>), em mm. */
 export function renderTitleLayout(L: TitleLayout, d: StampData): string {
   const out: string[] = [];
@@ -99,7 +138,7 @@ export function renderTitleLayout(L: TitleLayout, d: StampData): string {
   for (const f of L.fields) out.push(text(f.x, f.y, d.values[f.key] ?? "", f.size, f.anchor, f.maxW));
   for (const g of L.logos) {
     const href = d.logos[g.key];
-    if (href) out.push(`<image x="${n(g.x)}" y="${n(g.y)}" width="${n(g.w)}" height="${n(g.h)}" href="${esc(href)}" preserveAspectRatio="xMidYMid meet"/>`);
+    if (href) out.push(`<image x="${n(g.x)}" y="${n(g.y)}" width="${n(g.w)}" height="${n(g.h)}" href="${esc(keepLogoAspect(href))}" preserveAspectRatio="xMidYMid meet"/>`);
   }
   if (L.revisions) {
     const R = L.revisions;

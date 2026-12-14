@@ -52,3 +52,18 @@ describe("folha: dobras, carimbo padrão e DXF", () => {
     expect(cli && cli.k === "tx" && cli.p[0] > 600 && cli.p[1] < 120).toBe(true);
   });
 });
+
+describe("título das vistas na folha", () => {
+  const vp = { id: "v1", title: "PLANTA", subtitle: "ESCALA 1:50", image: { href: "data:image/png;base64,AAAA", aspect: 2, widthMm: 200 } };
+  const titleOf = (svg: string) => svg.match(/<text x="([\d.]+)"[^>]*text-anchor="(\w+)"[^>]*>PLANTA<\/text>/)!;
+  it("à esquerda por padrão (alinhado à borda esquerda da vista); centro e direita como opção", () => {
+    const r = renderSheetViews([vp], "A1", info);
+    const t = titleOf(r.svg);
+    expect(t[2]).toBe("start");
+    expect(Number(t[1])).toBeCloseTo(r.viewports[0].x, 1);
+    const d = renderSheetViews([vp], "A1", info, null, null, { caption: "direita" });
+    expect(titleOf(d.svg)[2]).toBe("end");
+    expect(Number(titleOf(d.svg)[1])).toBeCloseTo(d.viewports[0].x + d.viewports[0].w, 1);
+    expect(titleOf(renderSheetViews([vp], "A1", info, null, null, { caption: "centro" }).svg)[2]).toBe("middle");
+  });
+});

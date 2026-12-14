@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import type { ElementInfo } from "../../../core/types";
-import { ANNOTATIONS, elementKey, toggleRule, type HideRules } from "../../../core/visibility";
+import { ANNOTATIONS, elementKey, LOCK_FIELD, toggleRule, type HideRules } from "../../../core/visibility";
 
 export interface VisibilityCatalog {
   models: { key: string; label: string; count: number }[];
@@ -17,9 +17,11 @@ interface Props {
   rules: HideRules | undefined;
   onChange: (r: HideRules) => void;
   catalog: VisibilityCatalog;
+  /** Mostra os cadeados (travar sem ocultar): só nas vistas. */
+  locks?: boolean;
 }
 
-export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Props) {
+export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>({ models: true });
   const [q, setQ] = useState("");
   const r = rules ?? {};
@@ -46,6 +48,7 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
   const ql = q.trim().toLowerCase();
   const hiddenCount = (r.models?.length ?? 0) + (r.types?.length ?? 0) + (r.systems?.length ?? 0) + (r.elements?.length ?? 0) + (r.disciplines?.length ?? 0) + (r.annotations?.length ?? 0);
   const ghostCount = (r.ghostDisciplines?.length ?? 0) + (r.ghostTypes?.length ?? 0);
+  const lockCount = (r.lockModels?.length ?? 0) + (r.lockDisciplines?.length ?? 0) + (r.lockTypes?.length ?? 0) + (r.lockSystems?.length ?? 0);
 
   const section = (
     k: "models" | "types" | "systems" | "disciplines",
@@ -56,6 +59,8 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
     const list = ql ? items.filter((i) => i.label.toLowerCase().includes(ql)) : items;
     const hidden = new Set(r[k] ?? []);
     const ghost = new Set(ghostField ? (r[ghostField] ?? []) : []);
+    const lockField = LOCK_FIELD[k];
+    const locked = new Set(r[lockField] ?? []);
     return (
       <div className="vis-section" key={k}>
         <button className="vb-head sub" onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>
@@ -86,6 +91,23 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
                       </svg>
                     </button>
                   )}
+                  {locks && (
+                    <button
+                      className={`vis-ghost vis-lock ${locked.has(i.key) ? "on" : ""}`}
+                      disabled={hidden.has(i.key)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onChange(toggleRule(r, lockField, i.key, !locked.has(i.key)));
+                      }}
+                      title={locked.has(i.key) ? "Travado nesta vista: visível, mas não pode ser selecionado nem alterado. Clique para destravar" : "Travar nesta vista (continua visível, sem seleção nem alteração)"}
+                      aria-pressed={locked.has(i.key)}
+                    >
+                      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+                        <rect x="2.2" y="5.4" width="7.6" height="5.4" rx="1" fill={locked.has(i.key) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.2" />
+                        <path d={locked.has(i.key) ? "M3.9 5.4V3.8a2.1 2.1 0 0 1 4.2 0v1.6" : "M3.9 5.4V3.8a2.1 2.1 0 0 1 4.2 0"} fill="none" stroke="currentColor" strokeWidth="1.2" />
+                      </svg>
+                    </button>
+                  )}
                 </label>
               </li>
             ))}
@@ -102,9 +124,10 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog }: Prop
         <h3>
           {title} {hiddenCount > 0 && <span className="badge">{hiddenCount} oculto(s)</span>}
           {ghostCount > 0 && <span className="badge">{ghostCount} transparente(s)</span>}
+          {lockCount > 0 && <span className="badge">{lockCount} travado(s)</span>}
         </h3>
-        {hiddenCount + ghostCount > 0 && (
-          <button className="link" onClick={() => onChange({})} title="Mostrar tudo de novo">
+        {hiddenCount + ghostCount + lockCount > 0 && (
+          <button className="link" onClick={() => onChange({})} title="Mostrar e destravar tudo de novo">
             mostrar tudo
           </button>
         )}

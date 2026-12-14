@@ -50,7 +50,7 @@ export function pointVisuals(points: PlacedPoint[], runs: Run[]): PointVisual[] 
       def.mesh ??
       (ceil ? ceilingBoxMesh(ceil) : def.id === "caixa-octogonal-laje" ? ceilingBoxMesh("octogonal") : undefined) ??
       (p.assembly && supportsAssembly(def)
-        ? cachedAssemblyMesh(p.assembly)
+        ? cachedAssemblyMesh(p.assembly, p.height)
         : def.id === "tomada-industrial"
           ? cachedIndustrialMesh(industrialPins(p.params["Polos"] ?? "2P+T"), Number(p.params["Corrente"]) || 32)
           : mecModelOf(def.id)

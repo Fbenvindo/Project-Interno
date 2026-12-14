@@ -297,6 +297,10 @@ export function pointProperties(p: PlacedPoint): PropertyGroup[] {
               ...(p.assembly.weatherproof ? [{ name: "Proteção", value: "À prova de tempo IP55 (tampa articulada)" }] : []),
               { name: "Caixa", value: boxLabel(p.assembly) },
               { name: "Módulos", value: `${modulesText(p.assembly.modules)} (${slotsUsed(p.assembly.modules)}/${capacity(p.assembly.box)})` },
+              ...(p.assembly.extra ?? []).map((e, i) => ({
+                name: `Caixa ${i + 2}`,
+                value: `${boxLabel({ install: p.assembly!.install, box: e.box })} a ${Math.round(e.height)} mm: ${modulesText(e.modules)} (${slotsUsed(e.modules)}/${capacity(e.box)})${e.conduit === false ? " — sem eletroduto entre as caixas" : " — com eletroduto entre as caixas"}`,
+              })),
             ]
           : []),
         { name: "Dimensões (L×P×A)", value: `${pointSize(p, def).join("×")} mm` },
@@ -336,7 +340,7 @@ interface StoredPoint {
   /** Itens de teto: referência e altura (mm acima do piso). */
   teto?: { referencia: CeilingRef; alturaMm: number };
   /** Tomadas e interruptores: instalação, caixa e módulos. */
-  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean };
+  montagem?: { instalacao: DeviceAssembly["install"]; caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; acabamentoMm?: number; provaDeTempo?: boolean; outrasCaixas?: { caixa: DeviceAssembly["box"]; modulos: ModuleKind[]; alturaMm: number; semTubulacao?: boolean }[] };
 }
 
 export interface LocacaoFile {
@@ -372,6 +376,7 @@ export function serializePoints(points: PlacedPoint[], cs: CoordinateSystem, mod
               modulos: p.assembly.modules,
               ...(p.assembly.finish != null ? { acabamentoMm: p.assembly.finish } : {}),
               ...(p.assembly.weatherproof ? { provaDeTempo: true } : {}),
+              ...(p.assembly.extra?.length ? { outrasCaixas: p.assembly.extra.map((e) => ({ caixa: e.box, modulos: e.modules, alturaMm: e.height, ...(e.conduit === false ? { semTubulacao: true } : {}) })) } : {}),
             },
           } : {}),
     })),
@@ -413,6 +418,16 @@ export function deserializePoints(json: unknown, cs: CoordinateSystem): PlacedPo
               modules: (s.montagem.modulos ?? []).filter((m) => m in MODULES),
               ...(Number.isFinite(Number(s.montagem.acabamentoMm)) && s.montagem.acabamentoMm != null ? { finish: Number(s.montagem.acabamentoMm) } : {}),
               ...(s.montagem.provaDeTempo ? { weatherproof: true } : {}),
+              ...(Array.isArray(s.montagem.outrasCaixas) && s.montagem.outrasCaixas.length
+                ? {
+                    extra: s.montagem.outrasCaixas.map((e) => ({
+                      box: e.caixa === "4x4" ? ("4x4" as const) : e.caixa === "20x20" ? ("20x20" as const) : ("4x2" as const),
+                      modules: (e.modulos ?? []).filter((m) => m in MODULES),
+                      height: Number(e.alturaMm) || 0,
+                      ...(e.semTubulacao ? { conduit: false } : {}),
+                    })),
+                  }
+                : {}),
             },
           }
         : {}),

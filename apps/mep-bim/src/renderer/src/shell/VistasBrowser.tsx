@@ -6,7 +6,7 @@ import { useState } from "react";
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { Discipline } from "../../../core/types";
 import type { SheetDef } from "../../../core/viewDrawing";
-import { isFloorPlanId, type PlanType, type ViewDef, type ViewKind, type ViewSection } from "../../../core/views";
+import { BUILTIN_3D_PREFIX, isFloorPlanId, type PlanType, type ViewDef, type ViewKind, type ViewSection } from "../../../core/views";
 
 /** Chave da vista aberta: "pav:<pavimento>::<nível>", "view:<id>" ou "sheet:<id>". */
 export type ViewKey = string;
@@ -132,7 +132,7 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
   const tagOf = (v: ViewDef) => (v.section === "documentacao" ? "doc" : undefined);
   const custom = (kind: ViewKind) =>
     views
-      .filter((v) => v.kind === kind && !isFloorPlanId(v.id))
+      .filter((v) => v.kind === kind && !isFloorPlanId(v.id) && !v.id.startsWith(BUILTIN_3D_PREFIX))
       .map((v) => item(`view:${v.id}`, v.name, { id: v.id, deletable: true, tag: tagOf(v), hint: v.section === "documentacao" ? "Documentação (vai para as folhas)" : "Trabalho" }));
 
   // Vistas à parte de cada pavimento logo abaixo dele.

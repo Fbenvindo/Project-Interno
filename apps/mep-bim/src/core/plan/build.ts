@@ -21,7 +21,8 @@ import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
-import { conduitAxis, hasConduitModel } from "../conduit3d";
+import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
+import { isTray, trayPlan } from "./trayPlan";
 import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
@@ -567,8 +568,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // ---- Trechos ---------------------------------------------------------------------------
   const fittings = runFittings(input.runs);
   // Pontos do pavimento: um trecho vertical que chega a um deles não leva marca de subida/descida.
-  const devicePositions = input.points.filter((p) => sameFloor(levels, p.storey, storey)).map((p) => p.position);
-  const atDevice = (v: Vec3) => devicePositions.some((q) => Math.hypot(q[0] - v[0], q[1] - v[1], q[2] - v[2]) < 0.05);
+  // Vale a caixa inteira do ponto (o eletroduto chega pela face/topo da caixa, não ao centro).
+  const deviceBoxes = input.points
+    .filter((p) => sameFloor(levels, p.storey, storey) && COMPONENT_BY_ID[p.componentId])
+    .map((p) => {
+      const [w, d, h] = pointSize(p, COMPONENT_BY_ID[p.componentId]);
+      return { c: p.position, r: Math.max(w, d) / 2000 + 0.03, h: h / 2000 + 0.03 };
+    });
+  const atDevice = (v: Vec3) => deviceBoxes.some(({ c, r, h }) => Math.hypot(c[0] - v[0], c[2] - v[2]) <= Math.max(r, 0.05) && Math.abs(c[1] - v[1]) <= Math.max(h, 0.05));
   // Caixas de passagem também param os trechos (mesmo critério de pavimento do desenho delas, abaixo).
   const boxFrame = (b: PullBox) => {
     const horiz = Math.hypot(b.dir[0], b.dir[2]) > 0.3;
@@ -599,9 +606,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
   const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
+  /** Eletrocalhas e perfilados: os trechos visíveis (desenhados juntos, com curvas, tês e cruzetas). */
+  const trayParts: Run[] = [];
   for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
+    const tray = isTray(run);
+    let trayVerts: Vec3[] = [];
+    let trayLast = -2;
     const color = PRINT_COLOR[t.discipline];
     const prefix = LAYER_PREFIX[t.discipline];
     const isConduit = t.segmentType === "IFCCABLECARRIERSEGMENT";
@@ -625,6 +637,22 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const vertical = Math.hypot(s.end[0] - s.start[0], s.end[2] - s.start[2]) < 0.001;
       const crosses = vertical && hiY > level + 0.05 && lowY < nextLevel - 0.05;
       if (R ? !inMepRange(lowY, hiY) : !inStorey(storeyProbeY(run, lowY)) && !crosses) return;
+      if (tray) {
+        // Contorno de todas as bandejas juntas, depois do laço (trechos contíguos visíveis).
+        if (i !== trayLast + 1) {
+          if (trayVerts.length >= 2) trayParts.push({ ...run, vertices: trayVerts });
+          trayVerts = [s.start];
+        }
+        trayVerts.push(s.end);
+        trayLast = i;
+        const a = plan(s.start);
+        const b = plan(s.end);
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (!labelSeg || l > labelSeg.len) labelSeg = l < 1e-3 ? { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 } : { a, b, len: l };
+        const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}`;
+        if (!legend.has(key)) legend.set(key, { key, label: t.label, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }] });
+        return;
+      }
       const a0 = plan(axis ? axis[i].a : s.start);
       const b0 = plan(axis ? axis[i].b : s.end);
       const arc = axis ? axis[i].arc.map(plan) : [];
@@ -655,7 +683,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (arc.length) {
         const next = segs[i + 1];
         const st = lineStyle(len0 < 0.001 && next ? (next.start[1] + next.end[1]) / 2 : (s.start[1] + s.end[1]) / 2);
-        prims.push({ t: "poly", pts: [b0, ...arc], closed: false, weight: PEN.mep, dashed: st.onFloor, dashdot: st.dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "poly", pts: [b0, ...arc], closed: false, weight: PEN.infra, dashed: st.onFloor, dashdot: st.dashdot, layer: `${prefix}-TRECHOS`, color, id });
       }
       if (len0 < 0.001) {
         // Trecho vertical: marca de subida/descida em relação ao trecho horizontal vizinho.
@@ -680,9 +708,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (t.profile === "retangular") {
         const w = run.size.width / 1000;
         const n: P2 = [(-(b[1] - a[1]) / len) * (w / 2), ((b[0] - a[0]) / len) * (w / 2)];
-        prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.mep, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
       } else {
-        prims.push({ t: "line", a, b, weight: PEN.mep, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
+        prims.push({ t: "line", a, b, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
       }
       if (!labelSeg || len > labelSeg.len) labelSeg = { a, b, len };
       const key = `${t.id}-${style}`;
@@ -695,6 +723,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         legend.set(key, { key, label: `${t.label}${where}`, color, prims: lp, dashed: onFloor, dashdot });
       }
     });
+    if (tray && trayVerts.length >= 2) trayParts.push({ ...run, vertices: trayVerts });
 
     for (const ch of chains) {
       // Linha de centro fina, traço-ponto (o tubo vem das peças do 3D).
@@ -716,11 +745,24 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (parts.length) prims.push({ t: "text", p: mid, text: parts.join(" "), height: 1.6 * m, anchor: "middle", angle, layer: `${prefix}-TEXTOS`, color, id: segmentElementId(run.id, 0) });
     }
   }
+  // Eletrocalhas e perfilados: mesmo desenho na simbólica e na real (contorno da união das peças);
+  // a simbólica leva a linha de centro e a cor da disciplina, a real a cor do material.
+  const trayDrawn = trayPlan({
+    trays: trayParts,
+    conduits: drawnRuns.filter((r) => !isTray(r) && RUN_TYPE_BY_ID[r.typeId]?.profile !== "retangular" && input.disciplines.has(RUN_TYPE_BY_ID[r.typeId].discipline)),
+    plan,
+    real,
+    colorOf: (r) => (real && isTray(r) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline]),
+    layerOf: (r) => `${LAYER_PREFIX[RUN_TYPE_BY_ID[r.typeId].discipline]}-TRECHOS`,
+    m,
+  });
+  prims.push(...trayDrawn.prims);
   for (const fit of fittings) {
     if (fit.kind !== "te" || !inStorey(fit.position[1])) continue;
     const t = RUN_TYPE_BY_ID[fit.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
     if (t.segmentPredefined === "CONDUITSEGMENT") continue; // eletrodutos: a derivação é uma caixa
+    if (t.segmentPredefined === "CABLETRAYSEGMENT") continue; // bandejas: o tê sai do encontro dos contornos
     if (real) continue; // real: o tê aparece no encontro das faixas
     pushSymbol(TEE_MARK, plan(fit.position), [1, 0], [0, 1], `${LAYER_PREFIX[t.discipline]}-TRECHOS`, PRINT_COLOR[t.discipline]);
     if (!legend.has("te")) legend.set("te", { key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
@@ -783,6 +825,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
   }
 
+  // Simbólica: a linha da infraestrutura não aparece por dentro dos símbolos (caixas, pontos, subidas).
+  // Eletroduto flexível: continua chegando ao centro da caixa.
+  // Eletroduto que sai da lateral de uma bandeja: para na parede dela.
+  if (!real) hideRunsInSymbols(prims, new Set(input.runs.filter((r) => RUN_TYPE_BY_ID[r.typeId]?.flexible).map((r) => r.id)), trayDrawn.entering);
+
   // ---- Real: peças dos trechos e projeção de todas as peças -------------------------------------
   if (real) {
     const runById = new Map(input.runs.map((r) => [r.id, r]));
@@ -792,6 +839,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (!run) continue;
       const t = RUN_TYPE_BY_ID[run.typeId];
       if (!input.disciplines.has(t.discipline)) continue;
+      if (isTray(run)) continue; // bandejas: contorno próprio (trayPlan), na cor do material
       const mesh = visualMesh(v);
       let lo = Infinity;
       let hi = -Infinity;
@@ -800,6 +848,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       realMeshes.push({ id: v.id, mesh, layer: `${LAYER_PREFIX[t.discipline]}-TRECHOS`, color: PRINT_COLOR[t.discipline] });
     }
     prims.push(...projectRealMeshes(realMeshes, plan));
+    // Linha de centro do eletroduto que sai da bandeja para na parede dela.
+    for (const polys of trayDrawn.entering.values()) stopFootprints.push(...polys);
     if (stopFootprints.length) {
       // Em todas as instalações: a linha de centro para na borda da peça em que o trecho chega
       // (tem um vértice dentro dela); a que só passa por cima/baixo de outra peça segue inteira.
@@ -1095,4 +1145,50 @@ function nearPolygon(p: P2, poly: P2[], tol: number): boolean {
     if (Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < tol) return true;
   }
   return false;
+}
+
+/**
+ * Corta as linhas das infraestruturas (camada -TRECHOS, pena de infraestrutura) onde passam por
+ * dentro de um símbolo: contornos fechados e círculos dos pontos, das caixas e das subidas/descidas.
+ */
+function hideRunsInSymbols(prims: Prim[], keep: Set<number>, perRun: Map<number, P2[][]> = new Map()) {
+  const holes: { poly: P2[]; box: [number, number, number, number] }[] = [];
+  const boxOf = (poly: P2[]): [number, number, number, number] => {
+    const xs = poly.map((q) => q[0]);
+    const ys = poly.map((q) => q[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  const add = (poly: P2[]) => holes.push({ poly, box: boxOf(poly) });
+  const own = new Map([...perRun].map(([k, ps]) => [k, ps.map((poly) => ({ poly, box: boxOf(poly) }))]));
+  for (const p of prims) {
+    const sym = p.layer.endsWith("-PONTOS") || p.layer.endsWith("-CAIXAS") || (p.layer.endsWith("-TRECHOS") && p.t === "circle");
+    if (!sym) continue;
+    if (p.t === "circle" && p.r > 1e-4) add(Array.from({ length: 32 }, (_, i): P2 => [p.c[0] + p.r * Math.cos((i / 32) * Math.PI * 2), p.c[1] + p.r * Math.sin((i / 32) * Math.PI * 2)]));
+    else if (p.t === "poly" && p.closed && p.pts.length >= 3) add(p.pts);
+  }
+  if (!holes.length && !own.size) return;
+  const out: Prim[] = [];
+  for (const q of prims) {
+    const rid = q.id != null ? runIdOfElement(q.id) : null;
+    const isRun = q.layer.endsWith("-TRECHOS") && (q.t === "line" || (q.t === "poly" && !q.closed)) && q.weight === PEN.infra && !(rid != null && keep.has(rid));
+    if (!isRun) {
+      out.push(q);
+      continue;
+    }
+    const pts: P2[] = q.t === "line" ? [q.a, q.b] : q.t === "poly" ? q.pts : [];
+    const xs = pts.map((v) => v[0]);
+    const ys = pts.map((v) => v[1]);
+    const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const hit = [...holes, ...((rid != null && own.get(rid)) || [])].filter((h) => h.box[0] <= x1 && h.box[2] >= x0 && h.box[1] <= y1 && h.box[3] >= y0).map((h) => h.poly);
+    if (!hit.length) {
+      out.push(q);
+      continue;
+    }
+    for (const pc of clipOutside(pts, hit)) {
+      if (Math.hypot(pc[pc.length - 1][0] - pc[0][0], pc[pc.length - 1][1] - pc[0][1]) < 1e-5 && pc.length < 3) continue;
+      out.push(q.t === "line" ? { ...q, a: pc[0], b: pc[pc.length - 1] } : { ...q, pts: pc });
+    }
+  }
+  prims.length = 0;
+  prims.push(...out);
 }

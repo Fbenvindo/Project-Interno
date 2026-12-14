@@ -5,7 +5,8 @@ import { planRangeOf } from "../src/core/plan/levels";
 import { CoordinateSystem } from "../src/core/math";
 import { sameWallLink } from "../src/core/conduits";
 import { floorPlanOf, parseFloorPlanId } from "../src/core/views";
-import { ghostIds, hiddenIds } from "../src/core/visibility";
+import type { PlacedPoint } from "../src/core/points";
+import { ghostIds, hiddenIds, isLocked, lockedIds } from "../src/core/visibility";
 import type { ElementInfo, Vec3 } from "../src/core/types";
 import type { TriangleMesh } from "../src/core/obb";
 
@@ -79,9 +80,82 @@ describe("tomadas na mesma parede e na mesma altura", () => {
   });
 });
 
+describe("caixas embutidas na mesma parede: L e desvio pelo fundo", () => {
+  let id = 0;
+  // Tomadas reais (com caixa 4×2 embutida) na parede z = 0, normal +z.
+  const box = (x: number, y: number): PlacedPoint =>
+    ({ id: ++id, guid: `g${id}`, componentId: "tomada-media", tag: `T${id}`, position: [x, y, 0.025], rotation: 0, height: y * 1000, refLevel: 0, storey: "Térreo", system: "Tomadas", params: {}, assembly: { install: "embutida", box: "4x2", modules: ["tomada-10a"] } }) as PlacedPoint;
+  const D: [number, number] = [0.05, 0.05];
+
+  it("alturas diferentes: sem a opção, não liga; com ela, em L pela lateral ou por cima/baixo", () => {
+    const a = box(0, 0.3);
+    const b = box(1.2, 1.1);
+    expect(sameWallLink(a, b, D)).toBeNull();
+    const lat = sameWallLink(a, b, D, { heights: true, path: "lateral" })!;
+    expect(lat.vertices).toHaveLength(3);
+    // Sai da lateral de A na altura de A, curva sob B e entra pela base de B.
+    expect(lat.vertices[0][1]).toBeCloseTo(0.3);
+    expect(lat.vertices[0][0]).toBeGreaterThan(0);
+    expect(lat.vertices[1][0]).toBeCloseTo(1.2);
+    expect(lat.vertices[1][1]).toBeCloseTo(0.3);
+    expect(lat.vertices[2][0]).toBeCloseTo(1.2);
+    expect(lat.vertices[2][1]).toBeLessThan(1.1);
+    const ver = sameWallLink(a, b, D, { heights: true, path: "vertical" })!;
+    // Sai do topo de A, sobe até a altura de B e entra pela lateral de B.
+    expect(ver.vertices[0][0]).toBeCloseTo(0);
+    expect(ver.vertices[0][1]).toBeGreaterThan(0.3);
+    expect(ver.vertices[1][0]).toBeCloseTo(0);
+    expect(ver.vertices[1][1]).toBeCloseTo(1.1);
+    expect(ver.vertices[2][1]).toBeCloseTo(1.1);
+    expect(ver.vertices[2][0]).toBeLessThan(1.2);
+    for (const l of [lat, ver]) for (const v of l.vertices) expect(v[2]).toBeLessThan(0);
+  });
+
+  it("mesma altura sem caixa no meio: reto entre as laterais", () => {
+    const a = box(0, 0.3);
+    const b = box(1.2, 0.3);
+    const far = box(3, 0.3);
+    const link = sameWallLink(a, b, D, { others: [a, b, far] })!;
+    expect(link.vertices).toHaveLength(2);
+    expect(link.vertices[0][0]).toBeGreaterThan(0);
+    expect(link.vertices[1][0]).toBeLessThan(1.2);
+  });
+
+  it("mesma altura com caixa no caminho: sai pelo fundo e passa por trás dela (duas curvas de 90°)", () => {
+    const a = box(0, 0.3);
+    const b = box(1.2, 0.3);
+    const mid = box(0.6, 0.3);
+    const link = sameWallLink(a, b, D, { others: [a, mid, b], dia: 0.025 })!;
+    expect(link.vertices).toHaveLength(4);
+    const [fa, ka, kb, fb] = link.vertices;
+    expect(fa[0]).toBeCloseTo(0);
+    expect(fb[0]).toBeCloseTo(1.2);
+    expect(ka[0]).toBeCloseTo(0);
+    expect(kb[0]).toBeCloseTo(1.2);
+    expect(ka[2]).toBeCloseTo(kb[2]);
+    expect(ka[2]).toBeLessThan(fa[2]);
+    // O eixo passa atrás do fundo da caixa do meio, com folga para o eletroduto.
+    const backMid = mid.position[2] + (fa[2] - a.position[2]);
+    expect(ka[2] + 0.0125).toBeLessThan(backMid);
+    for (const v of link.vertices) expect(v[1]).toBeCloseTo(0.3);
+  });
+});
+
 describe("visibilidade por disciplina e transparência", () => {
   const els = [el(1, "IFCWALL", "arquitetura", [0, 0, 0], [1, 3, 1]), el(2, "IFCBEAM", "estrutura", [0, 2.6, 0], [1, 3, 1]), el(3, "IFCFLOWTERMINAL", "eletrica", [0, 0, 0], [1, 1, 1])];
   const modelOf = () => "principal";
+
+  it("trava por modelo, disciplina, tipo ou sistema sem ocultar", () => {
+    const withSys = { ...els[2], systems: ["Tomadas"] } as ElementInfo;
+    const all = [els[0], els[1], withSys];
+    expect([...lockedIds(all, modelOf, { lockDisciplines: ["estrutura"] })]).toEqual([2]);
+    expect([...lockedIds(all, modelOf, { lockTypes: ["IFCWALL"] })]).toEqual([1]);
+    expect([...lockedIds(all, modelOf, { lockSystems: ["Tomadas"] })]).toEqual([3]);
+    expect(lockedIds(all, modelOf, { lockModels: ["principal"] }).size).toBe(3);
+    expect(isLocked(els[0], modelOf, null, { lockModels: ["projeto"] })).toBe(false);
+    // Travar não oculta.
+    expect(hiddenIds(all, modelOf, { lockModels: ["principal"] }).size).toBe(0);
+  });
 
   it("oculta uma disciplina inteira", () => {
     expect([...hiddenIds(els, modelOf, { disciplines: ["estrutura"] })]).toEqual([2]);

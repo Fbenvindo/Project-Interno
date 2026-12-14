@@ -8,7 +8,7 @@ import type { LoadedModel } from "../../ifc/loadIfc";
 import { cancelIfcLoad, loadIfcModel, warmIfcWorker } from "./ifc/ifcLoader";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
-import { addToRule, elementKey, ghostIds, hiddenIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
+import { addToRule, elementKey, ghostIds, hiddenIds, lockedIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { ViewCube } from "./viewer/ViewCube";
 import { archIdOf, archProperties, buildArch, moveArch, raiseArch, storeyZ as archStoreyZ, worldMesh } from "../../core/arch";
@@ -40,7 +40,7 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
@@ -170,7 +170,19 @@ export function App() {
   const [loadNote, setLoadNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [selection, setSelection] = useState<number[]>([]);
+  const [selection, setSelectionRaw] = useState<number[]>([]);
+  /** Travados na vista ativa (Visibilidade nesta vista › cadeado): não entram na seleção. */
+  const lockedRef = useRef<{ ids: Set<number>; notify: (n: number) => void }>({ ids: new Set(), notify: () => {} });
+  const setSelection = useCallback((next: number[] | ((cur: number[]) => number[])) => {
+    setSelectionRaw((cur) => {
+      const ids = typeof next === "function" ? next(cur) : next;
+      const { ids: locked, notify } = lockedRef.current;
+      if (!locked.size) return ids;
+      const ok = ids.filter((id) => !locked.has(id));
+      if (ok.length < ids.length) queueMicrotask(() => notify(ids.length - ok.length));
+      return ok.length === ids.length ? ids : ok;
+    });
+  }, []);
   const [colorMode, setColorMode] = useState<ColorMode>("ifc");
 
   // Casca: aba superior, ferramenta ativa, vista central, painéis e tema.
@@ -236,7 +248,12 @@ export function App() {
     (id: string): ViewDef | null => store.views.find((v) => v.id === id) ?? floorPlanOfId(store.views, id),
     [store.views],
   );
-  const view3dDef = view3dId ? (store.views.find((v) => v.id === view3dId) ?? null) : null;
+  // Vistas 3D do navegador (geral e de cada pavimento): têm propriedades como as outras; a
+  // definição só é gravada no projeto quando alguma propriedade muda.
+  const builtin3dId = storeyView ? `${BUILTIN_3D_PREFIX}pav:${storeyView}` : `${BUILTIN_3D_PREFIX}geral`;
+  const view3dDef: ViewDef | null = view3dId
+    ? (store.views.find((v) => v.id === view3dId) ?? null)
+    : (store.views.find((v) => v.id === builtin3dId) ?? { id: builtin3dId, name: storeyView ?? "Geral", kind: "3d", section: "trabalho", storey: storeyView ?? undefined, scale: 100 });
   /** Ações de folhas da faixa (definidas mais abaixo, depois das funções de folha). */
   const sheetActionRef = useRef<((a: "nova" | "plantas") => void) | null>(null);
   const georefRef = useRef(georef);
@@ -523,7 +540,7 @@ export function App() {
       revisions: revs,
       logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
     };
-    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds });
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption });
     return { result, drawings };
   }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo, store.installSettings]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
@@ -1300,6 +1317,16 @@ export function App() {
   const viewKey = activeViewDefRaw ? JSON.stringify(activeViewDefRaw) : "";
   if (viewKey !== viewAnchor.current.key) viewAnchor.current = { key: viewKey, v: activeViewDefRaw };
   const activeViewDef = viewAnchor.current.v;
+  // Travas da vista aberta: os travados ficam fora da seleção (e, portanto, de qualquer alteração).
+  const lockRules = (view === "3d" ? view3dDef : activeViewDef)?.hidden;
+  const lockedNow = useMemo(() => lockedIds(allElements, modelOf, lockRules), [allElements, modelOf, lockRules]);
+  lockedRef.current = {
+    ids: lockedNow,
+    notify: (n) => files.setMessage(`${n} elemento(s) travado(s) nesta vista: não podem ser selecionados nem alterados (Propriedades da vista › cadeado).`),
+  };
+  useEffect(() => {
+    if (lockedNow.size) setSelectionRaw((cur) => (cur.some((id) => lockedNow.has(id)) ? cur.filter((id) => !lockedNow.has(id)) : cur));
+  }, [lockedNow]);
   /** Faixa de visualização da planta de pavimento aberta (nível base, abaixo e acima). */
   const planRange = useMemo(
     () => (planModel && activeViewDef ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
@@ -2366,13 +2393,14 @@ export function App() {
                   {(view === "3d" ? view3dDef : activeViewDef) && (
                     <VisibilityEditor
                       title="Visibilidade nesta vista"
-                      hint="Desmarque para ocultar só nesta vista. O que estiver oculto na Visibilidade geral (Modelo › Visibilidade geral) some em todas."
+                      hint="Desmarque para ocultar só nesta vista; o cadeado trava (continua visível, mas não pode ser selecionado nem alterado). O que estiver oculto na Visibilidade geral (Modelo › Visibilidade geral) some em todas."
                       rules={(view === "3d" ? view3dDef : activeViewDef)!.hidden}
                       onChange={(r) => {
                         const v = (view === "3d" ? view3dDef : activeViewDef)!;
                         updateView({ ...v, hidden: r });
                       }}
                       catalog={visibilityCatalog}
+                      locks
                     />
                   )}
                 </div>

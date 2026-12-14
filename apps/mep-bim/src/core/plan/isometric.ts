@@ -181,7 +181,7 @@ export function buildIsometric(input: IsoInput): PlanDrawing {
     const cuts = gaps[i].sort((x, y) => x - y);
     let t0 = 0;
     const lerp = (t: number): P2 => [s.A[0] + (s.B[0] - s.A[0]) * t, s.A[1] + (s.B[1] - s.A[1]) * t];
-    const base = { weight: PEN.mep, layer: s.layer, color: s.color, id: s.id };
+    const base = { weight: PEN.infra, layer: s.layer, color: s.color, id: s.id };
     for (const c of cuts) {
       const h = gap / L;
       if (c - h > t0) prims.push({ t: "line", a: lerp(t0), b: lerp(c - h), ...base });
