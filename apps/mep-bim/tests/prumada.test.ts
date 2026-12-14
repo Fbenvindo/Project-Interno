@@ -70,3 +70,12 @@ describe("prumada entre pavimentos", () => {
     );
   });
 });
+
+describe("descida até o ponto", () => {
+  it("eletroduto que desce do teto até a caixa da tomada (face/topo da caixa) não leva marca de sobe/desce", () => {
+    const tomada = { id: -1, guid: newGuid(), componentId: "tomada-alta", tag: "T2", position: [0.165, 2.3, -4.15] as [number, number, number], rotation: Math.PI / 2, height: 2000, refLevel: 0, storey: "T", system: "", params: {}, assembly: { install: "embutida" as const, box: "4x2" as const, modules: ["tomada-10a" as const] } };
+    const eld: Run = { id: newRunId(), guid: newGuid(), typeId: "eletroduto-pvc", tag: "ELD-1", size: { label: "Ø25", width: 25, height: 25 }, system: "", slope: 0, vertices: [[1.5, 2.9, -4.15], [0.11, 2.9, -4.15], [0.11, 2.354, -4.15]], params: {}, install: { mode: "entreforro" } };
+    const d = buildPlan({ elements: [], meshes: new Map(), cs: new CoordinateSystem(), storeyLevels: LEVELS, storey: "T", cutHeight: 1.2, points: [tomada], runs: [eld], scale: 50, disciplines: new Set(["eletrica"] as const), labels: { tags: false, circuits: false, power: false, sizes: false }, mepStyle: "simbolica" });
+    expect(d.legend.some((l) => l.key.startsWith("riser"))).toBe(false);
+  });
+});

@@ -567,8 +567,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // ---- Trechos ---------------------------------------------------------------------------
   const fittings = runFittings(input.runs);
   // Pontos do pavimento: um trecho vertical que chega a um deles não leva marca de subida/descida.
-  const devicePositions = input.points.filter((p) => sameFloor(levels, p.storey, storey)).map((p) => p.position);
-  const atDevice = (v: Vec3) => devicePositions.some((q) => Math.hypot(q[0] - v[0], q[1] - v[1], q[2] - v[2]) < 0.05);
+  // Vale a caixa inteira do ponto (o eletroduto chega pela face/topo da caixa, não ao centro).
+  const deviceBoxes = input.points
+    .filter((p) => sameFloor(levels, p.storey, storey) && COMPONENT_BY_ID[p.componentId])
+    .map((p) => {
+      const [w, d, h] = pointSize(p, COMPONENT_BY_ID[p.componentId]);
+      return { c: p.position, r: Math.max(w, d) / 2000 + 0.03, h: h / 2000 + 0.03 };
+    });
+  const atDevice = (v: Vec3) => deviceBoxes.some(({ c, r, h }) => Math.hypot(c[0] - v[0], c[2] - v[2]) <= Math.max(r, 0.05) && Math.abs(c[1] - v[1]) <= Math.max(h, 0.05));
   // Caixas de passagem também param os trechos (mesmo critério de pavimento do desenho delas, abaixo).
   const boxFrame = (b: PullBox) => {
     const horiz = Math.hypot(b.dir[0], b.dir[2]) > 0.3;
