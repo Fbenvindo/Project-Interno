@@ -143,7 +143,7 @@ export function symbolFor(def: ComponentDef): SymbolDef {
 export const SYMBOL_IDS = Object.keys(SYMBOLS);
 
 /** Riscos de legenda para trechos (linha de 8 mm) e marcas de subida/descida. */
-export const LEGEND_LINE: SymbolPrim[] = [{ t: "line", a: [-4, 0], b: [4, 0] }];
+export const LEGEND_LINE: SymbolPrim[] = [{ t: "line", a: [-8, 0], b: [8, 0] }];
 export const RISER_UP: SymbolPrim[] = [circle(1.1, true)];
 export const RISER_DOWN: SymbolPrim[] = [circle(1.1, false), { t: "circle", c: [0, 0], r: 0.35, fill: true }];
 /** Prumada que passa pelo pavimento (vem de baixo e segue para cima): círculo com um X. */

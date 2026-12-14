@@ -155,7 +155,7 @@ describe("planta do pavimento", () => {
     // Subida do ponto (0,3 m) até o teto: no início do trecho horizontal o eletroduto desce até a tomada
     const marks = lines.filter((p) => p.t === "circle");
     expect(marks.length).toBeGreaterThan(0);
-    expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto", "eletroduto-pvc-piso", "eletrocalha-teto", "riser-down"]));
+    expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto-Iluminação e tomadas", "eletroduto-pvc-piso-Iluminação e tomadas", "eletrocalha-teto-Alimentadores", "riser-down"]));
     const texts = byLayer(d.prims, "ELE-TEXTOS").map((p) => (p.t === "text" ? p.text : ""));
     expect(texts).toContain("ELD-1 Ø25 C2");
   });

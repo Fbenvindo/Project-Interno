@@ -143,7 +143,7 @@ describe("legenda de eletrocalha e perfilado", () => {
     const calha = d.legend.find((l) => l.label.startsWith("Eletrocalha"))!;
     const perf = d.legend.find((l) => l.label.startsWith("Perfilado"))!;
     expect(calha.group).toBe("infra");
-    expect(calha.label).toBe("Eletrocalha perfurada 100x50, 200x100 mm");
+    expect(calha.label).toBe("Eletrocalha perfurada 100x50, 200x100 mm — Alimentadores");
     expect(perf.label).toContain("38x38 mm");
     expect(calha.prims.length).toBeGreaterThan(1); // contorno + linha de centro
     // Eletrocalha com fundo a 50% (planta e legenda); perfilado só o contorno.
