@@ -310,6 +310,60 @@ export function translateDraft(e: DraftEntity, d: P2): DraftEntity {
   }
 }
 
+/** Reflexão em planta pelo eixo a→b. */
+export function reflectPoint([a, b]: [P2, P2], p: P2): P2 {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy || 1;
+  const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
+  const f: P2 = [a[0] + dx * t, a[1] + dy * t];
+  return [2 * f[0] - p[0], 2 * f[1] - p[1]];
+}
+
+/** Ângulo (rad) refletido pelo eixo. */
+export function reflectAngle(axis: [P2, P2], ang: number): number {
+  const al = Math.atan2(axis[1][1] - axis[0][1], axis[1][0] - axis[0][0]);
+  return 2 * al - ang;
+}
+
+/** Texto espelhado continua legível (da esquerda para a direita, nunca de cabeça para baixo). */
+function readable(ang: number): number {
+  let a = Math.atan2(Math.sin(ang), Math.cos(ang));
+  if (a > Math.PI / 2 + 1e-9) a -= Math.PI;
+  if (a <= -Math.PI / 2 + 1e-9) a += Math.PI;
+  return a;
+}
+
+/** Entidade espelhada pelo eixo (os textos continuam legíveis; as cotas perdem o vínculo com os pontos). */
+export function mirrorDraft(e: DraftEntity, axis: [P2, P2]): DraftEntity {
+  const t = (p: P2): P2 => reflectPoint(axis, p);
+  switch (e.kind) {
+    case "linha":
+      return { ...e, a: t(e.a), b: t(e.b) };
+    case "arco":
+      // A reflexão inverte o sentido: o arco vai do reflexo do fim ao reflexo do início.
+      return { ...e, c: t(e.c), a0: reflectAngle(axis, e.a1), a1: reflectAngle(axis, e.a0) };
+    case "circulo":
+      return { ...e, c: t(e.c) };
+    case "elipse":
+      return { ...e, c: t(e.c), rot: reflectAngle(axis, e.rot) };
+    case "poligono":
+      return { ...e, pts: e.pts.map(t) };
+    case "texto":
+      return { ...e, p: t(e.p), rot: readable(reflectAngle(axis, e.rot)) };
+    case "cota": {
+      const [a, b] = axis;
+      const ortho = Math.abs(a[0] - b[0]) < 1e-9 || Math.abs(a[1] - b[1]) < 1e-9;
+      const { refs: _refs, ...rest } = e;
+      return { ...rest, a: t(e.a), b: t(e.b), at: t(e.at), mode: ortho ? e.mode : "alinhada" };
+    }
+    case "cota-angular":
+      return { ...e, c: t(e.c), p1: t(e.p2), p2: t(e.p1), at: t(e.at) };
+    case "coordenada":
+      return { ...e, p: t(e.p), at: t(e.at) };
+  }
+}
+
 /** Segmentos de uma entidade (para estender até ela e para conectar). */
 export function draftSegments(e: DraftEntity): [P2, P2][] {
   if (e.kind === "linha") return [[e.a, e.b]];

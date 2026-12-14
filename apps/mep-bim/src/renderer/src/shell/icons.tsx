@@ -617,6 +617,13 @@ const P: Record<string, ReactNode> = {
       <path d="M3 19 H21 M19 17.5 L21 19 L19 20.5" />
     </>
   ),
+  mEspelhar: (
+    <>
+      <path d="M12 2 V22" strokeDasharray="2 1.5" />
+      <path d="M9 6 L3 17 H9 Z" />
+      <path d="M15 6 L21 17 H15 Z" strokeDasharray="1.5 1.5" />
+    </>
+  ),
   gInstal: (
     <>
       <path d="M3 20 H21 M3 4 H21 M4 4 V20" />

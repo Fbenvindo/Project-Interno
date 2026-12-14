@@ -221,6 +221,30 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
           )}
         </>
       )}
+      {cmd === "espelhar" && (
+        <>
+          <div>
+            <div className="field-label">Eixo</div>
+            <div className="segmented">
+              <button className={opts.mirrorAxis === "desenhar" ? "on" : ""} onClick={() => setOpts({ ...opts, mirrorAxis: "desenhar" })}>
+                Desenhar (2 pontos)
+              </button>
+              <button className={opts.mirrorAxis === "escolher" ? "on" : ""} onClick={() => setOpts({ ...opts, mirrorAxis: "escolher" })}>
+                Escolher linha existente
+              </button>
+            </div>
+          </div>
+          <label className="inline-check">
+            <input type="checkbox" checked={opts.mirrorCopy} onChange={(e) => setOpts({ ...opts, mirrorCopy: e.target.checked })} /> Manter os originais (espelhar cópias)
+          </label>
+          <p className="muted small">
+            {opts.mirrorAxis === "desenhar"
+              ? "Clique dois pontos para criar o eixo (use os encaixes: meio de parede, eixo de pilar…)."
+              : "Clique numa linha que já existe: linha desenhada, face de parede, eixo de rede ou face de caixa."}{" "}
+            Vale para desenhos, pontos (caixas, tomadas…), redes e arquitetura; as paredes levam junto as portas e janelas. Textos continuam legíveis.
+          </p>
+        </>
+      )}
       {cmd === "poligonal" && (
         <label className="inline-check">
           <input type="checkbox" checked={opts.closed} onChange={(e) => setOpts({ ...opts, closed: e.target.checked })} /> Fechar ao terminar (Enter)

@@ -615,6 +615,18 @@ export function moveArch(e: ArchElement, [dx, dy]: P2, all: ArchElement[] = []):
   return { ...e, offset: Math.max(e.width / 2, Math.min(wallLength(w) - e.width / 2, e.offset + dot([dx, dy], d))) };
 }
 
+/**
+ * Elemento espelhado em planta (`t`: reflexão dos pontos; `ang`: reflexão dos ângulos). Portas
+ * espelham junto com a parede: abrem para o lado espelhado, com a dobradiça do outro lado.
+ */
+export function mirrorArch(e: ArchElement, t: (p: P2) => P2, ang: (a: number) => number): ArchElement {
+  if (e.kind === "parede" || e.kind === "viga") return { ...e, a: t(e.a), b: t(e.b) };
+  if (e.kind === "laje") return { ...e, outline: e.outline.map(t).reverse() };
+  if (e.kind === "pilar") return { ...e, at: t(e.at), rotation: ang(e.rotation) };
+  if (e.kind === "porta") return { ...e, flip: !e.flip, right: !e.right };
+  return e;
+}
+
 /** Sobe/desce um elemento (dz em m). */
 export function raiseArch(e: ArchElement, dz: number): ArchElement {
   if (!dz) return e;
