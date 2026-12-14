@@ -470,9 +470,10 @@ export function App() {
     [resolveView, model, store.disciplines, modelDisciplines],
   );
   /** Monta uma folha (qualquer uma: a aberta, ou as enviadas ao CDE). */
-  const renderSheet = useCallback((sheet: SheetDef) => {
+  /** Contexto do modelo para desenhar as vistas das folhas (não depende do carimbo nem das folhas). */
+  const sheetCtx = useMemo<ModelContext | null>(() => {
     if (!model) return null;
-    const ctx: ModelContext = {
+    return {
       elements: planModel?.elements ?? model.elements,
       meshes: meshById,
       cs: model.coordinates,
@@ -492,6 +493,17 @@ export function App() {
       grids: model.grids,
       visibility: store.visibility,
     };
+  }, [model, planModel, meshById, store.points, store.runs, boxes, store.installSettings, store.drafts, store.views, store.disciplines, hiddenFor, ghostFor, store.doors, store.underlays, store.visibility]);
+  /** Desenhos das vistas já montados: editar o carimbo ou mover a vista na folha não refaz a planta. */
+  const sheetDrawingCache = useRef<{ ctx: ModelContext | null; byView: Map<string, { view: ViewDef; d: PlanDrawing | null; angle: number | null }> }>({ ctx: null, byView: new Map() });
+  const renderSheet = useCallback((sheet: SheetDef) => {
+    const ctx = sheetCtx;
+    if (!model || !ctx) return null;
+    const cache = sheetDrawingCache.current;
+    if (cache.ctx !== ctx) {
+      cache.ctx = ctx;
+      cache.byView.clear();
+    }
     const drawings = new Map<string, PlanDrawing>();
     const vps: SheetViewport[] = [];
     let sheetAngle: number | null = null;
@@ -503,17 +515,25 @@ export function App() {
         vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { ...snap, widthMm: vp.widthMm ?? 150 } : undefined, pos: vp.pos });
         continue;
       }
-      let d = viewDrawing(v, ctx);
-      if (!d) continue;
-      // Plantas giradas (maior eixo na horizontal ou ângulo escolhido): a folha mostra igual à tela.
-      if (v.kind === "planta" || v.kind === "ampliacao") {
-        const a = d.autoAngle != null && (v.rotation == null || v.rotation === "auto") ? d.autoAngle : viewAngle(v.rotation, d.prims);
-        if (a) {
-          const prims = transformPrims(d.prims, displayTransform([0, 0], a));
-          d = { ...d, prims, bounds: boundsOf(prims) };
+      let hit = cache.byView.get(v.id);
+      if (!hit || hit.view !== v) {
+        let d = viewDrawing(v, ctx);
+        let angle: number | null = null;
+        // Plantas giradas (maior eixo na horizontal ou ângulo escolhido): a folha mostra igual à tela.
+        if (d && (v.kind === "planta" || v.kind === "ampliacao")) {
+          const a = d.autoAngle != null && (v.rotation == null || v.rotation === "auto") ? d.autoAngle : viewAngle(v.rotation, d.prims);
+          if (a) {
+            const prims = transformPrims(d.prims, displayTransform([0, 0], a));
+            d = { ...d, prims, bounds: boundsOf(prims) };
+          }
+          angle = a;
         }
-        if (sheetAngle == null) sheetAngle = a;
+        hit = { view: v, d, angle };
+        cache.byView.set(v.id, hit);
       }
+      const d = hit.d;
+      if (!d) continue;
+      if ((v.kind === "planta" || v.kind === "ampliacao") && sheetAngle == null) sheetAngle = hit.angle;
       drawings.set(v.id, d);
       vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), drawing: d, pos: vp.pos });
     }
@@ -542,7 +562,7 @@ export function App() {
     };
     const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption });
     return { result, drawings };
-  }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo, store.installSettings]);
+  }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
