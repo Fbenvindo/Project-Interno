@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildPlan } from "../src/core/plan/build";
 import { CoordinateSystem } from "../src/core/math";
 import { newGuid } from "../src/core/points";
-import { newRunId, type Run } from "../src/core/runs";
+import { newRunId, runFittings, type Run } from "../src/core/runs";
+import { pullBoxes } from "../src/core/conduits";
 
 const LEVELS = [
   { name: "T", level: 0 },
@@ -96,6 +97,20 @@ describe("simbólica: infraestrutura não entra nos símbolos", () => {
       expect(p.t !== "text" && p.weight).toBe(0.4);
       const pts = p.t === "line" ? [p.a, p.b] : p.t === "poly" ? p.pts : [];
       for (const q of pts) expect(q[0] > x0 + 1e-4 && q[0] < x1 - 1e-4 && q[1] > y0 + 1e-4 && q[1] < y1 - 1e-4).toBe(false);
+    }
+  });
+});
+
+describe("prumada com derivação nos pavimentos do meio", () => {
+  const mk = (typeId: string, vertices: [number, number, number][]): Run => ({ id: newRunId(), guid: newGuid(), typeId, tag: typeId.slice(0, 3).toUpperCase(), size: { label: "Ø25", width: 25, height: 25 }, system: "", slope: 0, vertices, params: {} });
+  it("trecho do P1 que chega na prumada T → P2: tê (tubulação) ou caixa de derivação (eletroduto) automáticos", () => {
+    for (const t of ["eletroduto-pvc", "agua-fria"]) {
+      const riser = mk(t, [[1, 0.2, 1], [1, 7, 1]]);
+      const branch = mk(t, [[5, 5.8, 1], [1, 5.8, 1]]);
+      const tees = runFittings([riser, branch]).filter((f) => f.kind === "te");
+      expect(tees.length).toBe(1);
+      expect(tees[0].position[1]).toBeCloseTo(5.8, 6);
+      if (t === "eletroduto-pvc") expect(pullBoxes([riser, branch], []).some((b) => Math.abs(b.position[1] - 5.8) < 1e-6 && Math.abs(b.position[0] - 1) < 1e-6 && Math.abs(b.position[2] - 1) < 1e-6)).toBe(true);
     }
   });
 });

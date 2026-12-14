@@ -240,41 +240,6 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     [model.storeyLevels],
   );
 
-  /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
-  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
-  /** Ponto locado ou trecho sob o cursor. */
-  const objectCandidate = useCallback(
-    (ctx: PointerContext): Candidate | null => {
-      if (ctx.objectId == null) return null;
-      const p = pointById.get(ctx.objectId);
-      // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
-      // mais próxima do cursor define por onde o eletroduto entra (ou sai).
-      if (p) {
-        // Linha frigorífica e dreno: ligam na conexão do equipamento (catálogo do fabricante).
-        const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
-        if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
-        const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
-        return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
-      }
-      // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
-      const bi = boxIndexOf(ctx.objectId);
-      const box = bi != null ? autoBoxes.find((b) => b.index === bi) : undefined;
-      if (box) return { point: box.position, snap: "trecho", label: box.tag };
-      const runId = runIdOfElement(ctx.objectId);
-      const r = runId != null ? runById.get(runId) : undefined;
-      if (r && ctx.objectPoint) {
-        let best: Vec3 = r.vertices[0];
-        for (const s of runSegments(r)) {
-          const c = closestOnSegment(ctx.objectPoint, s.start, s.end).point;
-          if (distance(c, ctx.objectPoint) < distance(best, ctx.objectPoint)) best = c;
-        }
-        return { point: best, snap: "trecho", label: r.tag };
-      }
-      return null;
-    },
-    [pointById, runById, autoBoxes],
-  );
-
   /**
    * Cota (Y) dos trechos horizontais em (x, z) pela forma de instalação: nada fica solto no meio
    * do pavimento. Parede: acompanha as conexões (a cota do último vértice, que parte do centro da
@@ -296,6 +261,73 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     },
     [slabAt, floorSlabAt, insideAt],
   );
+  /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
+  const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
+  /** Ponto locado ou trecho sob o cursor. */
+  const objectCandidate = useCallback(
+    (ctx: PointerContext): Candidate | null => {
+      if (ctx.objectId == null) return null;
+      const p = pointById.get(ctx.objectId);
+      // Eletroduto liga no centro da caixa (embutida: dentro da parede). Caixa do teto: a face
+      // mais próxima do cursor define por onde o eletroduto entra (ou sai).
+      if (p) {
+        // Linha frigorífica e dreno: ligam na conexão do equipamento (catálogo do fabricante).
+        const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
+        if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
+        const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
+        return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
+      }
+      // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
+      const bi = boxIndexOf(ctx.objectId);
+      const box = bi != null ? autoBoxes.find((b) => b.index === bi) : undefined;
+      if (box) {
+        // Caixa no pé/topo de uma prumada, com um trecho em andamento noutra altura: liga na
+        // prumada, na altura do trecho (derivação), em vez de descer/subir até a caixa.
+        const L = live.current;
+        const y = L.draft.length ? L.draft[L.draft.length - 1][1] : null;
+        if (y != null && Math.abs(y - box.position[1]) > 0.3)
+          for (const rr of store.runs)
+            for (const sg of runSegments(rr)) {
+              const vertical = Math.hypot(sg.end[0] - sg.start[0], sg.end[2] - sg.start[2]) < 1e-3;
+              if (!vertical || Math.hypot(box.position[0] - sg.start[0], box.position[2] - sg.start[2]) > 0.05) continue;
+              if (y > Math.min(sg.start[1], sg.end[1]) + 0.05 && y < Math.max(sg.start[1], sg.end[1]) - 0.05)
+                return { point: [sg.start[0], y, sg.start[2]], snap: "trecho", label: `${rr.tag} (prumada)` };
+            }
+        return { point: box.position, snap: "trecho", label: box.tag };
+      }
+      const runId = runIdOfElement(ctx.objectId);
+      const r = runId != null ? runById.get(runId) : undefined;
+      if (r && ctx.objectPoint) {
+        const op = ctx.objectPoint;
+        // Prumada (trecho vertical) clicada: liga na altura em que se desenha (o último vértice, ou a
+        // rede deste pavimento), não no pé da prumada — vale para os pavimentos do meio do caminho.
+        const riserSeg = runSegments(r).find((s) => Math.hypot(s.end[0] - s.start[0], s.end[2] - s.start[2]) < 1e-3 && Math.hypot(op[0] - s.start[0], op[2] - s.start[2]) < 0.05);
+        if (riserSeg) {
+          const lo = Math.min(riserSeg.start[1], riserSeg.end[1]);
+          const hi = Math.max(riserSeg.start[1], riserSeg.end[1]);
+          const L = live.current;
+          const floorY = model.storeyLevels.find((l) => l.name === storey)?.level ?? floorAt(op[1]);
+          const above = [...model.storeyLevels].map((l) => l.level).filter((y) => y > floorY + 0.01).sort((a, b) => a - b)[0] ?? Infinity;
+          const [x, z] = [riserSeg.start[0], riserSeg.start[2]];
+          const y = L.draft.length
+            ? L.draft[L.draft.length - 1][1]
+            : op[1] > floorY + 0.01 && op[1] < above - 0.01
+              ? op[1]
+              : (conduitY(x, z, floorY) ?? floorY + L.workElevation);
+          return { point: [x, Math.min(hi, Math.max(lo, y)), z], snap: "trecho", label: `${r.tag} (prumada)` };
+        }
+        let best: Vec3 = r.vertices[0];
+        for (const s of runSegments(r)) {
+          const c = closestOnSegment(op, s.start, s.end).point;
+          if (distance(c, op) < distance(best, op)) best = c;
+        }
+        return { point: best, snap: "trecho", label: r.tag };
+      }
+      return null;
+    },
+    [pointById, runById, autoBoxes, model.storeyLevels, storey, floorAt, conduitY, store.runs],
+  );
+
   /** Instalação de parede (alvenaria, canaleta perimetral): ponto na face da parede deslocado pela medida do empreendimento. */
   const onWall = useCallback((hit: SurfaceHit | null): Vec3 | null => {
     const L = live.current;
