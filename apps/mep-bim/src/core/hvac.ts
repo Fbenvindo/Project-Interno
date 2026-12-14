@@ -37,6 +37,9 @@ export interface HvacModel {
   variant?: "embutido" | "frontal";
   /** Caixa de embutir: profundidade do corpo dentro da parede, atrás do espelho (mm). */
   corpo?: number;
+  /** Caixa de passagem do split: saídas do coletor de dreno (Ø25) e cor do plástico. */
+  saidas?: number;
+  cor?: "branco" | "preto";
 }
 
 export interface HvacFamily {
@@ -65,6 +68,21 @@ const m = (
 const dims = (a: number, l: number, p: number) => `${a}×${l}×${p}`;
 
 /** Opção do catálogo: "Fabricante Série (faixa) · A×L×P". */
+/** Caixa de passagem do split: L × A × P do fabricante; 10 mm fora da parede, o resto embutido. */
+const cxSplit = (
+  name: string,
+  l: number,
+  a: number,
+  prof: number,
+  saidas: number,
+  cor: "branco" | "preto",
+) =>
+  m(`${name} · ${l}×${a}×${prof}`, a, l, 10, {
+    corpo: prof - 10,
+    saidas,
+    cor,
+  });
+
 const opt = (
   name: string,
   a: number,
@@ -465,19 +483,14 @@ export const HVAC_FAMILIES: HvacFamily[] = [
     predefinedType: "JUNCTION",
     tagPrefix: "CS",
     defaultHeight: 1900,
-    // Caixa de embutir para a saída da linha frigorífica, do dreno e do cabo de interligação
-    // junto à evaporadora: espelho rente à parede (A × L × 12 mm) e corpo embutido. Medidas de
-    // referência do mercado (sem catálogo de fabricante).
+    // Caixa de passagem do split (embutida, 10 mm para fora da parede para o acabamento do
+    // reboco): linha frigorífica, dreno e cabo de interligação junto à evaporadora. Medidas
+    // L × A × P dos fabricantes (AC&A do Brasil e Joinsul); a Compac só tem medida de lojas.
     models: [
-      m("Caixa de embutir 280×110 (referência de mercado)", 110, 280, 12, {
-        corpo: 75,
-      }),
-      m("Caixa de embutir 310×130 (referência de mercado)", 130, 310, 12, {
-        corpo: 70,
-      }),
-      m("Caixa de embutir 290×170 com dreno (referência de mercado)", 170, 290, 12, {
-        corpo: 70,
-      }),
+      cxSplit("AC&A Top 3S, 3 saídas (até 18.000 BTU/h)", 290, 115, 60, 3, "branco"),
+      cxSplit("AC&A Top 3S GR 38, 3 saídas (24.000–30.000 BTU/h)", 380, 140, 70, 3, "branco"),
+      cxSplit("Joinsul Facilit JCP33P", 330, 180, 60, 1, "preto"),
+      cxSplit("Joinsul Compac JCP30P (7.000–24.000 BTU/h; medida de lojas)", 300, 150, 60, 1, "preto"),
     ],
     extra: [],
   },

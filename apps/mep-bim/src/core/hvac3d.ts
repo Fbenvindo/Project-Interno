@@ -1104,41 +1104,51 @@ function refnetColetor(b: MeshBuilder, md: HvacModel) {
 }
 
 /**
- * Caixa de ligação do split na parede: espelho branco rente à parede (0 a P) com a janela de
- * passagem; o corpo fica embutido atrás (z < −P/2). Pontas do par de cobre com porcas flange, dreno
- * e cabo de interligação saindo pela janela; y de 0 a A.
+ * Caixa de passagem do split (AC&A Top 3S, Joinsul Facilit/Compac): caixa plástica aberta,
+ * embutida com 10 mm para fora da parede (aba de 0 a P), corpo atrás (z < −P/2). Coletor de dreno
+ * no fundo com as saídas Ø25 para baixo; par de cobre com porcas flange, mangueira de dreno e cabo
+ * de interligação chegando por cima, dentro da parede; y de 0 a A.
  */
 function caixaSplit(b: MeshBuilder, md: HvacModel) {
   const { a: A, l: L, p: P } = md;
-  const D = md.corpo ?? 70;
+  const D = md.corpo ?? 50;
   const z0 = -P / 2;
-  const CX: C = [244, 245, 246];
-  // Corpo embutido (paredes finas) e fundo.
-  B(b, [-L / 2 + 10, 10, z0 - D], [L / 2 - 10, A - 10, z0 - D + 3], [214, 216, 218]);
+  const zb = z0 - D;
+  const CX: C = md.cor === "preto" ? [44, 46, 50] : [242, 243, 244];
+  const IN: C = md.cor === "preto" ? [30, 31, 34] : [214, 216, 218];
+  const e = 3;
+  // Aba frontal (moldura) e paredes da caixa.
+  B(b, [-L / 2, A - e - 3, z0], [L / 2, A, P / 2], CX);
+  B(b, [-L / 2, 0, z0], [L / 2, e + 3, P / 2], CX);
   for (const sx of [-1, 1])
-    B(b, [sx * (L / 2 - 10) - 1.5, 10, z0 - D], [sx * (L / 2 - 10) + 1.5, A - 10, z0], [214, 216, 218]);
-  for (const y of [10, A - 10])
-    B(b, [-L / 2 + 10, y - 1.5, z0 - D], [L / 2 - 10, y + 1.5, z0], [214, 216, 218]);
-  // Espelho com janela (moldura) e tampa basculante parcial.
-  const w = L / 2 - 26,
-    hy0 = 22,
-    hy1 = A - 22;
-  B(b, [-L / 2, 0, z0], [L / 2, hy0, P / 2], CX);
-  B(b, [-L / 2, hy1, z0], [L / 2, A, P / 2], CX);
-  B(b, [-L / 2, hy0, z0], [-w, hy1, P / 2], CX);
-  B(b, [w, hy0, z0], [L / 2, hy1, P / 2], CX);
-  B(b, [-w, hy0, z0 - D + 3], [w, hy1, z0 - D + 4], [70, 74, 80]);
-  // Par de cobre com porcas flange, dreno e cabo: chegam por cima, dentro da parede.
-  const yc = A / 2;
-  for (const [x, d] of [
-    [-w * 0.45, 12.7],
-    [-w * 0.1, 6.4],
-  ] as [number, number][]) {
-    cyl(b, [x, yc + (hy1 - yc) / 2 + 10, z0 - D / 2], 1, d, hy1 - yc + 20, CU, 14);
-    cyl(b, [x, yc, z0 - D / 2], 1, d + 8, 14, [176, 150, 70], 6);
+    B(b, [sx * L / 2 - (sx > 0 ? e + 3 : 0), 0, z0], [sx * L / 2 + (sx < 0 ? e + 3 : 0), A, P / 2], CX);
+  const li = L / 2 - 6;
+  B(b, [-li, 6, zb], [li, A - 6, zb + e], IN);
+  B(b, [-li, A - 6 - e, zb], [li, A - 6, z0], IN);
+  for (const sx of [-1, 1])
+    B(b, [sx * li - (sx > 0 ? e : 0), 6, zb], [sx * li + (sx < 0 ? e : 0), A - 6, z0], IN);
+  // Coletor de dreno: fundo inclinado (degrau) e saídas Ø25 para baixo.
+  const n = md.saidas ?? 1;
+  B(b, [-li, 6, zb], [li, 6 + 14, z0], IN);
+  const xs = n === 1 ? [li * 0.55] : [-li * 0.6, 0, li * 0.6];
+  for (const x of xs) {
+    cyl(b, [x, 6 + 14.5, zb + D / 2], 1, 25, 1, [12, 12, 14], 24);
+    cyl(b, [x, 6, zb + D / 2], 1, 25, 12, CX, 24);
   }
-  cyl(b, [w * 0.3, yc, z0 - D / 2], 1, 20, hy1 - hy0 + 20, [222, 224, 226], 14);
-  cyl(b, [w * 0.65, yc, z0 - D / 2], 1, 10, hy1 - hy0 + 20, [40, 42, 46], 10);
+  // Par de cobre com porcas flange, mangueira de dreno e cabo de interligação (chegam por cima).
+  const yc = A * 0.55;
+  const zc = zb + D / 2;
+  const top = A - 6;
+  for (const [x, d] of [
+    [-li * 0.55, 12.7],
+    [-li * 0.3, 6.4],
+  ] as [number, number][]) {
+    cyl(b, [x, (yc + top + 30) / 2, zc], 1, d, top + 30 - yc, CU, 14);
+    cyl(b, [x, yc, zc], 1, d + 8, 14, [176, 150, 70], 6);
+  }
+  const xd = xs[xs.length - 1];
+  cyl(b, [xd, (6 + 16 + top + 30) / 2, zc], 1, 18, top + 30 - 22, [226, 228, 230], 14);
+  cyl(b, [li * 0.05, (yc + top + 30) / 2, zc], 1, 9, top + 30 - yc, [40, 42, 46], 10);
 }
 
 function shiftY(mesh: ComponentMesh, dy: number): ComponentMesh {
