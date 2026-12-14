@@ -7,6 +7,7 @@ import { SHEETS, type SheetFormat, type SheetInfo, type SheetResult } from "../.
 import type { SheetDef } from "../../../core/viewDrawing";
 import { SECTION_LABEL, type ViewDef } from "../../../core/views";
 import { saveDwg, saveFile, savePdf } from "../platform";
+import { DraftInput } from "../components/DraftInput";
 import { sheetSvgToDxf } from "../../../core/plan/svgToDxf";
 import { extraFields, STANDARD_FIELDS } from "../../../core/plan/titleBlock";
 import { defaultTitleBlockId, importTitleBlock, readImage, removeTitleBlock, setDefaultTitleBlockId, setOfficeLogo, upsertTitleBlock, useOfficeLogo, useTitleBlocks } from "./titleBlocks";
@@ -131,7 +132,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
         <div className="form-grid">
           <label>
             Nome / número
-            <input value={sheet.name} onChange={(e) => set("name", e.target.value)} />
+            <DraftInput value={sheet.name} onCommit={(v) => set("name", v)} />
           </label>
           <label>
             Formato
@@ -347,7 +348,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
               {SHEET_FIELDS.map((f) => (
                 <label key={f.key}>
                   {f.label}
-                  <input
+                  <DraftInput
                     value={stamp[f.key] ?? ""}
                     placeholder={
                       f.key === "titulo1"
@@ -360,7 +361,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                           ? (projectStamp[f.key] ?? "")
                           : ""
                     }
-                    onChange={(e) => setStamp({ [f.key]: e.target.value })}
+                    onCommit={(v) => setStamp({ [f.key]: v })}
                   />
                 </label>
               ))}
@@ -388,13 +389,13 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                   {[...revs.keys()].reverse().map((i) => (
                     <tr key={i}>
                       <td>
-                        <input value={revs[i].rev} onChange={(e) => setRev(i, { rev: e.target.value })} />
+                        <DraftInput value={revs[i].rev} onCommit={(v) => setRev(i, { rev: v })} />
                       </td>
                       <td>
-                        <input value={revs[i].data} onChange={(e) => setRev(i, { data: e.target.value })} />
+                        <DraftInput value={revs[i].data} onCommit={(v) => setRev(i, { data: v })} />
                       </td>
                       <td>
-                        <input value={revs[i].descricao} onChange={(e) => setRev(i, { descricao: e.target.value })} />
+                        <DraftInput value={revs[i].descricao} onCommit={(v) => setRev(i, { descricao: v })} />
                       </td>
                       <td>
                         <button className="link danger-link" title="Excluir revisão" onClick={() => setStamp({ revisoes: revs.filter((_, k) => k !== i) })}>
@@ -424,13 +425,13 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
           ).map(([k, label]) => (
             <label key={k}>
               {label}
-              <input value={sheet.info[k]} onChange={(e) => setInfo(k, e.target.value)} />
+              <DraftInput value={sheet.info[k] ?? ""} onCommit={(v) => setInfo(k, v)} />
             </label>
           ))}
           {extras.map((k) => (
             <label key={k}>
               {k}
-              <input value={sheet.info.extras?.[k] ?? ""} onChange={(e) => setExtra(k, e.target.value)} />
+              <DraftInput value={sheet.info.extras?.[k] ?? ""} onCommit={(v) => setExtra(k, v)} />
             </label>
           ))}
         </div>
@@ -464,17 +465,17 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
               {PROJECT_FIELDS.map((f) => (
                 <label key={f.key}>
                   {f.label}
-                  <input
+                  <DraftInput
                     value={projectStamp[f.key] ?? ""}
                     list={f.key === "fase" ? "carimbo-fases" : undefined}
-                    onChange={(e) => onProjectStamp((s) => ({ ...s, [f.key]: e.target.value }), f.key)}
+                    onCommit={(v) => onProjectStamp((s) => ({ ...s, [f.key]: v }), f.key)}
                   />
                 </label>
               ))}
               {(["responsavel", "coordenador", "desenhista"] as const).map((k) => (
                 <label key={k} title="Padrão das folhas (cada folha pode trocar)">
                   {k === "responsavel" ? "Responsável" : k === "coordenador" ? "Coordenador" : "Desenhista"} (padrão)
-                  <input value={projectStamp[k] ?? ""} onChange={(e) => onProjectStamp((s) => ({ ...s, [k]: e.target.value }), k)} />
+                  <DraftInput value={projectStamp[k] ?? ""} onCommit={(v) => onProjectStamp((s) => ({ ...s, [k]: v }), k)} />
                 </label>
               ))}
             </div>

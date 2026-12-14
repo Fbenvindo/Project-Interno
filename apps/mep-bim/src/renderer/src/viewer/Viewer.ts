@@ -84,7 +84,13 @@ export class Viewer {
   private materialCache = new Map<string, THREE.Material>();
   private geometryCache = new Map<string, THREE.BufferGeometry>();
   /** Geometria das famílias importadas (mm → m), por malha. */
-  private meshGeometry = new WeakMap<ComponentMesh, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  /**
+   * Geometrias das peças com modelo próprio (famílias, eletrodutos, caixas), pelo conteúdo da
+   * malha: peças iguais (mesmo recriadas a cada edição) usam a mesma geometria, e ela é liberada
+   * (dispose, na memória e na GPU) quando nenhum objeto da cena a usa mais.
+   */
+  private meshGeometry = new Map<string, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry; refs: number }>();
+  private meshKeys = new WeakMap<ComponentMesh, string>();
   /** Famílias com cores dos materiais (modo de cor "IFC"/original). */
   private vertexColorMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   private edgeMaterial = new THREE.LineBasicMaterial({ color: 0x2b2f36, transparent: true, opacity: 0.55 });
@@ -405,6 +411,7 @@ export class Viewer {
     this.modelGroup.clear();
     this.batches.clear();
     this.modelColors.clear();
+    this.releaseMeshes([...this.pointsGroup.children, ...this.runsGroup.children]);
     this.pointsGroup.clear();
     this.runsGroup.clear();
     this.entries.clear();
@@ -418,19 +425,20 @@ export class Viewer {
   setExtras(layer: ExtraLayer, items: PointVisual[]) {
     for (const [id, e] of this.entries) if (e.layer === layer) this.entries.delete(id);
     const group = layer === "points" ? this.pointsGroup : this.runsGroup;
-    group.clear();
-    for (const p of items) {
-      const c = new THREE.Color(p.color);
-      const mat = this.material(c.r, c.g, c.b, 1);
-      const mesh = this.buildMesh(p, mat);
-      mesh.userData.expressID = p.id;
-      group.add(mesh);
-      // Famílias com materiais: no modo de cor original, as cores do Revit/IFC.
-      const ic = p.ifcColor ? new THREE.Color(p.ifcColor) : null;
-      const original = "mesh" in p && p.mesh?.triColors ? this.vertexColorMaterial : ic ? this.material(ic.r, ic.g, ic.b, 1) : mat;
-      if (original !== mat && this.colorMode === "ifc") mesh.material = original;
-      this.entries.set(p.id, { mesh, ifcMaterial: original, disciplineMaterial: mat, layer });
-    }
+    this.replaceGroup(group, () => {
+      for (const p of items) {
+        const c = new THREE.Color(p.color);
+        const mat = this.material(c.r, c.g, c.b, 1);
+        const mesh = this.buildMesh(p, mat);
+        mesh.userData.expressID = p.id;
+        group.add(mesh);
+        // Famílias com materiais: no modo de cor original, as cores do Revit/IFC.
+        const ic = p.ifcColor ? new THREE.Color(p.ifcColor) : null;
+        const original = "mesh" in p && p.mesh?.triColors ? this.vertexColorMaterial : ic ? this.material(ic.r, ic.g, ic.b, 1) : mat;
+        if (original !== mat && this.colorMode === "ifc") mesh.material = original;
+        this.entries.set(p.id, { mesh, ifcMaterial: original, disciplineMaterial: mat, layer });
+      }
+    });
     this.setVisible(this.visible);
   }
 
@@ -570,6 +578,11 @@ export class Viewer {
   setSpaceOutlines(loops: { points: Vec3[]; selected: boolean }[]) {
     this.spaceOutlineItems = loops;
     this.notifyPlacement();
+    for (const o of this.spacesGroup.children) {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    }
     this.spacesGroup.clear();
     for (const { points, selected } of loops) {
       if (points.length < 3) continue;
@@ -857,6 +870,48 @@ export class Viewer {
     return g;
   }
 
+  /** Chave do conteúdo da malha (hash das coordenadas, índices e cores), guardada por objeto. */
+  private meshKey(m: ComponentMesh): string {
+    let k = this.meshKeys.get(m);
+    if (k) return k;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    const mix = (a: ArrayLike<number>) => {
+      for (let i = 0; i < a.length; i++) {
+        const x = a[i];
+        h1 = Math.imul(h1 ^ x, 0x01000193);
+        h2 = Math.imul(h2 ^ x, 0x5bd1e995) ^ (h2 >>> 13);
+      }
+    };
+    mix(new Uint32Array(m.positions.buffer, m.positions.byteOffset, m.positions.length));
+    mix(m.indices);
+    if (m.triColors) mix(m.triColors);
+    k = `${m.positions.length}:${m.indices.length}:${m.triColors?.length ?? 0}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+    this.meshKeys.set(m, k);
+    return k;
+  }
+
+  /** Solta as geometrias de peças usadas pelos objetos (libera as que ficaram sem uso). */
+  private releaseMeshes(objects: THREE.Object3D[]) {
+    for (const o of objects) {
+      const key = o.userData.geoKey as string | undefined;
+      if (!key) continue;
+      const c = this.meshGeometry.get(key);
+      if (!c || --c.refs > 0) continue;
+      c.geometry.dispose();
+      c.edges.dispose();
+      this.meshGeometry.delete(key);
+    }
+  }
+
+  /** Troca o conteúdo de um grupo: monta os novos objetos antes de soltar os antigos (as peças iguais são reaproveitadas). */
+  private replaceGroup(group: THREE.Group, build: () => void) {
+    const old = [...group.children];
+    group.clear();
+    build();
+    this.releaseMeshes(old);
+  }
+
   private buildMesh(v: Visual, material: THREE.Material): THREE.Mesh {
     if (v.kind === "segmento") {
       // Geometria de comprimento unitário ao longo de Y, escalada e orientada pela base do perfil.
@@ -888,7 +943,8 @@ export class Viewer {
     }
     const [w, d, h] = v.size;
     if (v.mesh) {
-      let cached = this.meshGeometry.get(v.mesh);
+      const key = this.meshKey(v.mesh);
+      let cached = this.meshGeometry.get(key);
       if (!cached) {
         // Triângulos soltos (não compartilham vértices entre faces) e normais com quinas: as
         // arestas vivas da família ficam nítidas e só as superfícies curvas são suavizadas.
@@ -914,10 +970,12 @@ export class Viewer {
         g = toCreasedNormals(g, Math.PI / 6);
         g.computeBoundingBox();
         g.computeBoundingSphere();
-        cached = { geometry: g, edges: new THREE.EdgesGeometry(g, 30) };
-        this.meshGeometry.set(v.mesh, cached);
+        cached = { geometry: g, edges: new THREE.EdgesGeometry(g, 30), refs: 0 };
+        this.meshGeometry.set(key, cached);
       }
+      cached.refs++;
       const mesh = new THREE.Mesh(cached.geometry, material);
+      mesh.userData.geoKey = key;
       // Contorno das arestas (como a vista sombreada com arestas do Revit).
       const edges = new THREE.LineSegments(cached.edges, this.edgeMaterial);
       edges.raycast = () => {};
@@ -941,22 +999,24 @@ export class Viewer {
   setStaticPreview(items: PreviewItem[]) {
     this.staticPreviewItems = items;
     this.notifyPlacement();
-    this.staticPreviewGroup.clear();
-    for (const it of items) {
-      const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
-      mesh.renderOrder = 2;
-      this.staticPreviewGroup.add(mesh);
-    }
+    this.replaceGroup(this.staticPreviewGroup, () => {
+      for (const it of items) {
+        const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
+        mesh.renderOrder = 2;
+        this.staticPreviewGroup.add(mesh);
+      }
+    });
     this.requestRender();
   }
 
   private showPreview(items: PreviewItem[]) {
-    this.previewGroup.clear();
-    for (const it of items) {
-      const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
-      mesh.renderOrder = 2;
-      this.previewGroup.add(mesh);
-    }
+    this.replaceGroup(this.previewGroup, () => {
+      for (const it of items) {
+        const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
+        mesh.renderOrder = 2;
+        this.previewGroup.add(mesh);
+      }
+    });
     this.requestRender();
   }
 
