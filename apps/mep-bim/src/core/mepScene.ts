@@ -2,6 +2,7 @@
 // trechos (eletrodutos com curvas e luvas, eletrocalhas, barramentos, linhas frigoríficas,
 // tubulações) e caixas de passagem. O 3D monta a cena com estas peças e a planta "real" projeta
 // exatamente as mesmas malhas vistas de cima, em vez de redesenhar a geometria em 2D.
+import { defaultAssemblyOf, genericMesh } from "./genericModels";
 import { cachedBoxMesh, ceilingBoxMesh } from "./boxModels";
 import { buswayModels, isBuswayRun } from "./busway3d";
 import { conduitPieces, hasConduitModel, RUN_MATERIAL_COLOR } from "./conduit3d";
@@ -60,7 +61,11 @@ export function pointVisuals(points: PlacedPoint[], runs: Run[]): PointVisual[] 
                 ? cachedQgbtMesh(p.params)
                 : def.id === QD_ID
                   ? cachedQdMesh(p.params)
-                  : (cachedHvacMesh(def.id, p.params) ?? cachedHidrMesh(def.id, p.params)));
+                  : (cachedHvacMesh(def.id, p.params) ??
+                    cachedHidrMesh(def.id, p.params) ??
+                    // Peças genéricas: o modelo real no tamanho do ponto; tomadas sem montagem, a 4×2 padrão.
+                    genericMesh(def, pointSize(p, def)) ??
+                    (defaultAssemblyOf(def) ? cachedAssemblyMesh(defaultAssemblyOf(def)!) : undefined)));
     return { id: p.id, shape, size: sizeMeters({ ...def, size: pointSize(p, def) }), position: p.position, rotation: p.rotation, color: DISCIPLINE_BY_ID[def.discipline].color, mesh: own };
   });
 }
