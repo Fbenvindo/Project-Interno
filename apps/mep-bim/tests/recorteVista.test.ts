@@ -68,3 +68,20 @@ describe("recorte de vista por polígono", () => {
     expect(cropPrims(prims, [[0, 0], [1, 1]])).toBe(prims);
   });
 });
+
+describe("recorte da ampliação", () => {
+  it("aumentar o recorte aumenta a região da ampliação (e diminuir, diminui)", async () => {
+    const { withCrop } = await import("../src/core/views");
+    const amp = { id: "a", name: "Amp", kind: "ampliacao", section: "trabalho", storey: "T", scale: 25, region: { min: [0, 0], max: [4, 5] } } as import("../src/core/views").ViewDef;
+    const big = withCrop(amp, [[0, 0], [7, 0], [7, 5], [0, 5]]);
+    expect(big.region).toEqual({ min: [0, 0], max: [7, 5] });
+    expect(big.crop).toHaveLength(4);
+    const small = withCrop(big, [[1, 1], [3, 1], [3, 2]]);
+    expect(small.region).toEqual({ min: [1, 1], max: [3, 2] });
+    // Outras vistas: só o recorte muda.
+    const planta = { ...amp, kind: "planta", region: undefined } as import("../src/core/views").ViewDef;
+    expect(withCrop(planta, [[0, 0], [7, 0], [7, 5]]).region).toBeUndefined();
+    // Remover o recorte mantém a região.
+    expect(withCrop(big, undefined).region).toEqual({ min: [0, 0], max: [7, 5] });
+  });
+});

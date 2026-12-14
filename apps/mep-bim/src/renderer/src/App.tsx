@@ -41,7 +41,7 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
@@ -1671,7 +1671,7 @@ export function App() {
     draftView,
     cutHeight: activeViewDef?.cutHeight ?? editorCut,
     onDone: () => chooseTool({ kind: "propriedades" }),
-    onCrop: activeViewDef && view === "planta" && activeViewDef.kind !== "3d" && activeViewDef.kind !== "fluxograma" ? (pts) => updateView({ ...activeViewDef, crop: pts }) : undefined,
+    onCrop: activeViewDef && view === "planta" && activeViewDef.kind !== "3d" && activeViewDef.kind !== "fluxograma" ? (pts) => updateView(withCrop(activeViewDef, pts)) : undefined,
     onNotice: (msg) => files.setMessage(msg),
     isSection: activeViewDef?.kind === "corte" || activeViewDef?.kind === "isometrico",
   });

@@ -29,7 +29,7 @@ import type { PointerContext, PreviewItem, Viewer } from "../viewer/Viewer";
 import { displayTransform, transformPrims, transformSnapGeometry, viewAngle } from "../../../core/plan/orient";
 import { draftDistance, isDraftId, type DimRef, type DraftEntity } from "../../../core/draft";
 import type { PlanTool } from "./planTool";
-import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../core/views";
+import { applyHalftone, viewFilter, viewMarkers, withCrop, type ViewDef } from "../../../core/views";
 import { annotationShown, type AnnotationKind } from "../../../core/visibility";
 import { sectionGrids } from "../../../core/viewDrawing";
 import { buildIsometric } from "../../../core/plan/isometric";
@@ -1081,7 +1081,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       if (next && viewDef && crop && next.some((p, i) => !crop[i] || Math.hypot(p[0] - crop[i][0], p[1] - crop[i][1]) > 1e-6)) {
         const def = viewDef;
         keepViewRef.current = true;
-        store.setViews((l) => (l.some((v) => v.id === def.id) ? l.map((v) => (v.id === def.id ? { ...v, crop: next } : v)) : [...l, { ...def, crop: next }]));
+        store.setViews((l) => (l.some((v) => v.id === def.id) ? l.map((v) => (v.id === def.id ? withCrop(v, next) : v)) : [...l, withCrop(def, next)]));
       }
       return;
     }

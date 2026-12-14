@@ -401,3 +401,14 @@ export const beamOptions = (v: Pick<ViewDef, "planType" | "showBeams" | "showBea
   show: v?.showBeams !== false,
   text: v?.showBeamText !== false,
 });
+
+/**
+ * Vista com o recorte novo. Na ampliação, a região acompanha o recorte (o retângulo que o
+ * envolve): aumentar o recorte amplia a área mostrada na vista, na folha e na marca da planta.
+ */
+export function withCrop(v: ViewDef, crop: P2[] | undefined): ViewDef {
+  if (v.kind !== "ampliacao" || !crop || crop.length < 3) return { ...v, crop };
+  const xs = crop.map((p) => p[0]);
+  const ys = crop.map((p) => p[1]);
+  return { ...v, crop, region: { min: [Math.min(...xs), Math.min(...ys)], max: [Math.max(...xs), Math.max(...ys)] } };
+}
