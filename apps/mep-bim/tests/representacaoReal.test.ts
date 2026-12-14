@@ -60,3 +60,30 @@ describe("planta em representação real", () => {
     expect(d.prims.some((p) => p.layer.endsWith("-TRECHOS") && p.t === "line")).toBe(true);
   });
 });
+
+describe("planta real: eletrodutos e caixa de passagem", () => {
+  it("o contorno do tubo chega à caixa e a linha de centro para na borda dela", async () => {
+    const { pullBoxes } = await import("../src/core/conduits");
+    const { RUN_TYPE_BY_ID } = await import("../src/core/runs");
+    const t = RUN_TYPE_BY_ID["eletroduto-pvc"];
+    const size = t.sizes.find((s) => s.label === "Ø25")!;
+    const Y = 2.8;
+    const mk = (vertices: [number, number, number][]): Run => ({ id: newRunId(), guid: newGuid(), typeId: t.id, tag: "ELD", size, system: "", slope: 0, vertices, params: {}, install: { mode: "entreforro", layout: "horizontal" } });
+    const runs = [mk([[-1.6, Y, -0.6], [0, Y, -0.6], [0, Y, 0.6]]), mk([[0, Y, 0.6], [0, Y, -0.6], [1.6, Y, -0.6]]), mk([[0, Y, 0.6], [0, Y, 2.2]])];
+    const boxes = pullBoxes(runs, []);
+    const cp = boxes.find((b) => Math.hypot(b.position[0], b.position[2] - 0.6) < 0.01)!;
+    const d = buildPlan({ elements: [], meshes: new Map(), cs: new CoordinateSystem(), storeyLevels: [{ name: "T", level: 0 }], storey: "T", cutHeight: 1.2, points: [], runs, boxes, scale: 25, disciplines: new Set(["eletrica"] as const), labels: { tags: false, circuits: false, power: false, sizes: false }, mepStyle: "real" });
+    // Caixa em planta: centro (0, −0,6) (Y da planta = −Z da cena), meia largura.
+    const half = cp.spec.dims[0] / 2000;
+    const c: [number, number] = [0, -0.6];
+    const inBox = (q: [number, number]) => Math.abs(q[0] - c[0]) < half - 1e-4 && Math.abs(q[1] - c[1]) < half - 1e-4;
+    const axisPts = d.prims.filter((p) => p.layer.endsWith("-EIXOS")).flatMap((p) => (p.t === "poly" ? p.pts : [])) as [number, number][];
+    expect(axisPts.length).toBeGreaterThan(0);
+    expect(axisPts.some(inBox)).toBe(false);
+    // Ponta da linha de centro na borda da caixa.
+    expect(axisPts.some((q) => Math.abs(Math.abs(q[1] - c[1]) - half) < 1e-3 && Math.abs(q[0]) < half)).toBe(true);
+    // Contorno do tubo de baixo (ELD saindo para −Y... +Z) chega à borda da caixa.
+    const pipePts = d.prims.filter((p) => p.layer === "ELE-TRECHOS").flatMap((p) => (p.t === "poly" ? p.pts : [])) as [number, number][];
+    expect(pipePts.some((q) => Math.abs(q[1] - (c[1] - half)) < 2e-3 && Math.abs(q[0]) < half)).toBe(true);
+  });
+});

@@ -242,6 +242,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
    * projetadas de cima no fim, com as linhas ocultas removidas entre elas.
    */
   const realMeshes: { id: number; mesh: SceneMesh; layer: string; color: string }[] = [];
+  /** Real: contornos das caixas de passagem (a linha de centro dos eletrodutos para na borda). */
+  const boxFootprints: P2[][] = [];
   const realRunVis = real ? runVisuals(input.runs, input.points, input.boxes ?? [], input.installSettings) : [];
   const bo = input.beams;
 
@@ -719,6 +721,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (real) {
         const v = realRunVis.find((x) => x.id === boxVisualId(b));
         if (v) realMeshes.push({ id, mesh: visualMesh(v), layer: "ELE-CAIXAS", color });
+        // Contorno da caixa vista de cima: a linha de centro dos eletrodutos para nele.
+        const [hw, hd] = [b.spec.dims[0] / 2000, b.spec.dims[1] / 2000];
+        boxFootprints.push([-1, 1, 1, -1].map((su, i): P2 => {
+          const sv = i < 2 ? -1 : 1;
+          return [at[0] + r[0] * su * hw + f[0] * sv * hd, at[1] + r[1] * su * hw + f[1] * sv * hd];
+        }));
       }
       else pushSymbol(BOX_SYMBOL[b.spec.kind], at, r, f, "ELE-CAIXAS", color, id);
       if (labels.tags) {
@@ -776,6 +784,18 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       realMeshes.push({ id: v.id, mesh, layer: `${LAYER_PREFIX[t.discipline]}-TRECHOS`, color: PRINT_COLOR[t.discipline] });
     }
     prims.push(...projectRealMeshes(realMeshes, plan));
+    if (boxFootprints.length) {
+      const clipped: Prim[] = [];
+      for (const q of prims) {
+        if (!q.layer.endsWith("-EIXOS") || q.t !== "poly") {
+          clipped.push(q);
+          continue;
+        }
+        for (const pts of clipOutside(q.pts, boxFootprints)) clipped.push({ ...q, pts, closed: false });
+      }
+      prims.length = 0;
+      prims.push(...clipped);
+    }
   }
 
   // ---- Eixos do projeto (IfcGrid) ------------------------------------------------------------
@@ -970,5 +990,51 @@ function projectRealMeshes(items: { id: number; mesh: SceneMesh; layer: string; 
       out.push({ t: "poly", pts: ch.points, closed: ch.closed, weight: PEN.fino, layer: it.layer, color: it.color, id: it.id });
     }
   });
+  return out;
+}
+
+/** Partes da polilinha fora de todos os polígonos (convexos), cortadas nas bordas. */
+function clipOutside(pts: P2[], polys: P2[][]): P2[][] {
+  const inside = (p: P2) => polys.some((poly) => pointInPolygon(p, poly));
+  const out: P2[][] = [];
+  let cur: P2[] = [];
+  const flush = () => {
+    if (cur.length >= 2) out.push(cur);
+    cur = [];
+  };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    // Parâmetros dos cruzamentos com as bordas.
+    const ts = [0, 1];
+    for (const poly of polys)
+      for (let k = 0; k < poly.length; k++) {
+        const c = poly[k];
+        const d = poly[(k + 1) % poly.length];
+        const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]);
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den;
+        const u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push(t);
+      }
+    ts.sort((x, y) => x - y);
+    const at = (t: number): P2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    for (let j = 0; j + 1 < ts.length; j++) {
+      if (ts[j + 1] - ts[j] < 1e-9) continue;
+      const p0 = at(ts[j]);
+      const p1 = at(ts[j + 1]);
+      if (inside(at((ts[j] + ts[j + 1]) / 2))) {
+        flush();
+        continue;
+      }
+      const last = cur[cur.length - 1];
+      if (!last || Math.hypot(last[0] - p0[0], last[1] - p0[1]) > 1e-9) {
+        flush();
+        cur.push(p0);
+      }
+      cur.push(p1);
+    }
+  }
+  flush();
   return out;
 }
