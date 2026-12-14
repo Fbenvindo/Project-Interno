@@ -146,6 +146,8 @@ export const SYMBOL_IDS = Object.keys(SYMBOLS);
 export const LEGEND_LINE: SymbolPrim[] = [{ t: "line", a: [-4, 0], b: [4, 0] }];
 export const RISER_UP: SymbolPrim[] = [circle(1.1, true)];
 export const RISER_DOWN: SymbolPrim[] = [circle(1.1, false), { t: "circle", c: [0, 0], r: 0.35, fill: true }];
+/** Prumada que passa pelo pavimento (vem de baixo e segue para cima): círculo com um X. */
+export const RISER_PASS: SymbolPrim[] = [circle(1.1, false), { t: "line", a: [-0.78, -0.78], b: [0.78, 0.78] }, { t: "line", a: [-0.78, 0.78], b: [0.78, -0.78] }];
 export const TEE_MARK: SymbolPrim[] = [circle(0.6, true)];
 
 // ---- Pontos montados em caixa ------------------------------------------------------------------

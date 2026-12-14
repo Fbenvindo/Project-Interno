@@ -15,7 +15,7 @@ import { visibleTopEdges, visibleTopEdgesExact } from "./projection";
 import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
-import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
+import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyKey } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
@@ -620,7 +620,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
     segs.forEach((s, i) => {
       const lowY = Math.min(s.start[1], s.end[1]);
-      if (R ? !inMepRange(lowY, Math.max(s.start[1], s.end[1])) : !inStorey(storeyProbeY(run, lowY))) return;
+      const hiY = Math.max(s.start[1], s.end[1]);
+      // Prumada: o trecho vertical aparece em todos os pavimentos por onde passa.
+      const vertical = Math.hypot(s.end[0] - s.start[0], s.end[2] - s.start[2]) < 0.001;
+      const crosses = vertical && hiY > level + 0.05 && lowY < nextLevel - 0.05;
+      if (R ? !inMepRange(lowY, hiY) : !inStorey(storeyProbeY(run, lowY)) && !crosses) return;
       const a0 = plan(axis ? axis[i].a : s.start);
       const b0 = plan(axis ? axis[i].b : s.end);
       const arc = axis ? axis[i].arc.map(plan) : [];
@@ -630,6 +634,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (len0 < 0.001) {
           // Vertical: o tubo aparece pela peça do 3D. Curva da subida/descida para o trecho seguinte: começa a faixa.
           if (arc.length) chains.push({ pts: [b0, ...arc], id });
+          if (!labelSeg) labelSeg = { a: [a0[0] - 1e-3, a0[1]], b: [a0[0] + 1e-3, a0[1]], len: 0 };
           return;
         }
         const last = chains[chains.length - 1];
@@ -658,10 +663,17 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const shared = neighbor ? (neighbor === segs[i - 1] ? s.start : s.end) : s.start;
         const other = shared === s.start ? s.end : s.start;
         if (atDevice(other) || atDevice(shared)) return;
-        const up = other[1] > shared[1];
-        pushSymbol(up ? RISER_UP : RISER_DOWN, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
-        const key = `riser-${up ? "up" : "down"}`;
-        if (!legend.has(key)) legend.set(key, { key, label: up ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: up ? RISER_UP : RISER_DOWN });
+        // Prumada sem trecho horizontal neste pavimento: sobe, desce ou passa, em relação a ele.
+        const lo0 = R ? mepLo : level;
+        const hi0 = R ? mepHi : nextLevel;
+        const below = !neighbor && lowY < lo0 - 0.05;
+        const above = !neighbor && hiY > hi0 - 0.05;
+        const kind = below && above ? "pass" : below ? "down" : neighbor ? (other[1] > shared[1] ? "up" : "down") : "up";
+        const sym = kind === "pass" ? RISER_PASS : kind === "up" ? RISER_UP : RISER_DOWN;
+        pushSymbol(sym, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
+        if (!neighbor && !labelSeg) labelSeg = { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 };
+        const key = `riser-${kind}`;
+        if (!legend.has(key)) legend.set(key, { key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
@@ -784,7 +796,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       let lo = Infinity;
       let hi = -Infinity;
       for (let i = 1; i < mesh.positions.length; i += 3) (lo = Math.min(lo, mesh.positions[i])), (hi = Math.max(hi, mesh.positions[i]));
-      if (R ? !inMepRange(lo, hi) : !inStorey(storeyProbeY(run, lo))) continue;
+      if (R ? !inMepRange(lo, hi) : !inStorey(storeyProbeY(run, lo)) && !(hi - lo > 0.5 && hi > level + 0.05 && lo < nextLevel - 0.05)) continue;
       realMeshes.push({ id: v.id, mesh, layer: `${LAYER_PREFIX[t.discipline]}-TRECHOS`, color: PRINT_COLOR[t.discipline] });
     }
     prims.push(...projectRealMeshes(realMeshes, plan));

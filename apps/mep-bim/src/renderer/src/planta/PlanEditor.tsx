@@ -32,7 +32,7 @@ import { applyHalftone, viewFilter, viewMarkers, type ViewDef } from "../../../c
 import { annotationShown, type AnnotationKind } from "../../../core/visibility";
 import { sectionGrids } from "../../../core/viewDrawing";
 import { buildIsometric } from "../../../core/plan/isometric";
-import { buildSection } from "../../../core/plan/elevation";
+import { buildSection, sectionFrame, toSection } from "../../../core/plan/elevation";
 import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
 import { draftPrims } from "../../../core/draft";
 import type { Discipline } from "../../../core/types";
@@ -364,6 +364,24 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return [p[0], p[1]];
   }, [cs]);
 
+  // ---- Corte: desenho no plano da vista ------------------------------------------------------
+  /** Referencial do corte (u ao longo do corte, w para dentro da vista, v = cota). */
+  const secFrame = useMemo(() => (viewDef?.kind === "corte" && viewDef.cut ? sectionFrame(cs, viewDef.cut) : null), [cs, viewDef?.kind, viewDef?.cut]);
+  /** Profundidade (w) em que se desenha no corte: a do último objeto apontado (0 = plano de corte). */
+  const secDepth = useRef(0);
+  useEffect(() => {
+    secDepth.current = 0;
+  }, [secFrame]);
+  /** Ponto da cena no desenho desta vista (planta ou corte). */
+  const proj = useCallback(
+    (v: Vec3): P2 => {
+      if (!secFrame) return toPlan(v);
+      const s = toSection(secFrame, v);
+      return [s.u, s.v];
+    },
+    [secFrame, toPlan],
+  );
+
   // ---- Modo de edição (o mesmo da vista 3D) --------------------------------------------------
   const [, force] = useState(0);
   useEffect(() => viewer.onPlacementChange(() => force((n) => n + 1)), [viewer]);
@@ -379,12 +397,82 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [!!zoomWin]);
   const lastPointer = useRef<{ x: number; y: number; shift: boolean } | null>(null);
 
+  /**
+   * Corte: o cursor (u, cota) vira um ponto da cena na profundidade de desenho; pontos e trechos
+   * sob o cursor fixam essa profundidade. Parede: a face visível no corte; teto/piso: a laje acima
+   * ou abaixo do cursor, como na planta.
+   */
+  const probeSection = (p: P2, clientX: number, clientY: number, shift: boolean, surface: "parede" | "teto" | "piso"): { hit: SurfaceHit | null; ctx: PointerContext; snap: WallSnap | null } => {
+    const f = secFrame!;
+    const depth = viewDef?.cut?.depth ?? 10;
+    const at = (u: number, v: number, w: number): Vec3 => [f.o[0] + f.U[0] * u + f.W[0] * w, v - f.zOffset, f.o[2] + f.U[2] * u + f.W[2] * w];
+    const el = document.elementFromPoint(clientX, clientY)?.closest("[data-id]");
+    const rawId = el ? Number(el.getAttribute("data-id")) : NaN;
+    let objectId = Number.isFinite(rawId) && rawId < 0 ? rawId : null;
+    const inView = (v: Vec3) => {
+      const s = toSection(f, v);
+      return s.w > -0.5 && s.w < depth && s.u > -0.5 && s.u < f.length + 0.5;
+    };
+    if (objectId == null) {
+      const tol = SNAP_PX * 0.6 * metersPerPx();
+      let best: { id: number; d: number } | null = null;
+      for (const pt of store.points) {
+        if (!inView(pt.position)) continue;
+        const q = proj(pt.position);
+        const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (d <= tol && (!best || d < best.d)) best = { id: pt.id, d };
+      }
+      if (best) objectId = best.id;
+    }
+    let objectPoint: Vec3 | null = null;
+    if (objectId != null) {
+      const pt = store.points.find((x) => x.id === objectId);
+      const runId = runIdOfElement(objectId);
+      const run = runId != null ? store.runs.find((r) => r.id === runId) : undefined;
+      if (pt) objectPoint = pt.position;
+      else if (run) {
+        let best: { d: number; v: Vec3 } | null = null;
+        for (const sg of runSegments(run)) {
+          const a = proj(sg.start);
+          const b = proj(sg.end);
+          const { t } = closestOnSegment([p[0], p[1], 0], [a[0], a[1], 0], [b[0], b[1], 0]);
+          const v: Vec3 = sg.start.map((c, i) => c + (sg.end[i] - c) * t) as Vec3;
+          const d = distance([p[0], p[1], 0], [...proj(v), 0]);
+          if (!best || d < best.d) best = { d, v };
+        }
+        objectPoint = best?.v ?? null;
+      }
+    }
+    if (objectPoint) secDepth.current = toSection(f, objectPoint).w;
+    const w = secDepth.current;
+    const cursor = at(p[0], p[1], w);
+    const levels = model.storeyLevels.map((x) => x.level).sort((a, b) => a - b);
+    const floorY = levels.filter((y) => y <= cursor[1] + 0.05).pop() ?? levels[0] ?? 0;
+    const front = at(p[0], p[1], w - 50);
+    const back = (n: Vec3) => n[0] * f.W[0] + n[2] * f.W[2] < -0.5;
+    let hit: SurfaceHit | null = null;
+    if (surface === "parede") hit = viewer.castRay(front, f.W, 50 + depth, (n) => back(n) && Math.abs(n[1]) < 0.3, true);
+    else if (surface === "teto") {
+      hit = viewer.castRay(cursor, [0, 1, 0], 15, (n, id) => n[1] < -0.7 && CEILING_TYPES.has(elementById.get(id)?.ifcType ?? ""), true);
+      if (!hit) {
+        const above = levels.find((y) => y > floorY + 0.5);
+        hit = { point: [cursor[0], above ?? floorY + 3, cursor[2]], normal: [0, -1, 0] };
+      }
+    } else {
+      hit = viewer.castRay(cursor, [0, -1, 0], 3, (n, id) => n[1] > 0.7 && FLOOR_TYPES.has(elementById.get(id)?.ifcType ?? ""), true) ?? { point: [cursor[0], floorY, cursor[2]], normal: [0, 1, 0] };
+    }
+    hit ??= { point: cursor, normal: [-f.W[0], 0, -f.W[2]] };
+    hit = { ...hit, floorLevel: floorY };
+    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor } };
+  };
+
   /** Traduz o cursor na planta para a superfície e o contexto esperados pelo modo de edição. */
   const probe = useCallback(
     (clientX: number, clientY: number, shift: boolean): { hit: SurfaceHit | null; ctx: PointerContext; snap: WallSnap | null } => {
       const p = toModel(clientX, clientY);
       const h = viewer.getPlacementHandler();
       const surface = h?.surface?.() ?? "teto";
+      if (secFrame) return probeSection(p, clientX, clientY, shift, surface);
       const el = document.elementFromPoint(clientX, clientY)?.closest("[data-id]");
       const rawId = el ? Number(el.getAttribute("data-id")) : NaN;
       let objectId = Number.isFinite(rawId) && rawId < 0 ? rawId : null;
@@ -450,7 +538,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor } };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey],
+    [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey, secFrame, proj],
   );
 
   const updateHover = useCallback(() => {
@@ -935,7 +1023,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return;
     }
     if (!d || d.moved || e.button !== 0) return;
-    const h = isSection ? null : viewer.getPlacementHandler();
+    const h = isIso ? null : viewer.getPlacementHandler();
     if (h) {
       const { hit, ctx } = probe(e.clientX, e.clientY, e.shiftKey);
       h.click(hit, ctx);
@@ -977,7 +1065,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
 
   // ---- Sobreposições: pré-visualização, ambientes destacados, encaixe --------------------------
   /** Ponto da cena na exibição. */
-  const dp = (v: Vec3): P2 => T.to(toPlan(v));
+  const dp = (v: Vec3): P2 => T.to(proj(v));
   const previewSvg = (items: PreviewItem[]) =>
     items
       .map((it) => {

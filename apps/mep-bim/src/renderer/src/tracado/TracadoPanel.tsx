@@ -132,6 +132,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   // Rígido: curvas de 45° liberadas por padrão ("Só 90°" ou o ORTO/F8 da barra restringem a 90°).
   const [ortho, setOrtho] = useState(() => !isConduitType(RUN_TYPE_BY_ID[preset?.typeId ?? typeIds?.[0] ?? "eletroduto-pvc"]));
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
+  /** Prumada: trecho vertical entre pavimentos, num clique (null = desenho normal). */
+  const [riser, setRiser] = useState<Riser | null>(null);
   const conduit = isConduitType(type);
   const slabAt = useMemo(() => makeSlabProbe(viewer, elementById, model.storeyLevels), [viewer, elementById, model.storeyLevels]);
   const insideAt = useMemo(() => makeInsideProbe(viewer, model.elements, elementById), [viewer, model.elements, elementById]);
@@ -309,8 +311,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid };
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser };
   // O ponto do arco pendente vale só para o último vértice atual.
   useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
@@ -513,6 +515,44 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     [store, floorAt, insideAt, model.storeyLevels],
   );
 
+  /** Prumada no local do cursor: do pavimento de início ao de término (null se não há local). */
+  const riserPath = useCallback(
+    (hit: SurfaceHit | null, ctx: PointerContext): { path: Vec3[]; label: string } | null => {
+      const L = live.current;
+      const R = L.riser;
+      if (!R) return null;
+      const obj = objectCandidate(ctx);
+      const p = obj?.point ?? onWall(hit) ?? hit?.point;
+      if (!p) return null;
+      const y0 = riserLevel(model.storeyLevels, R.from) + R.offFrom;
+      const y1 = riserLevel(model.storeyLevels, R.to) + R.offTo;
+      if (Math.abs(y1 - y0) < 0.01) return null;
+      return { path: [[p[0], y0, p[2]], [p[0], y1, p[2]]], label: obj?.label ?? INSTALL_LABEL[L.install.mode] };
+    },
+    [objectCandidate, onWall, model.storeyLevels],
+  );
+  const finishRiser = useCallback(
+    (path: Vec3[]) => {
+      const L = live.current;
+      const R = L.riser!;
+      const run: Run = {
+        id: newRunId(),
+        guid: newGuid(),
+        typeId: L.type.id,
+        tag: nextRunTag(store.runs, L.type.tagPrefix),
+        size: L.size,
+        system: L.system.trim(),
+        slope: 0,
+        vertices: path,
+        params: { ...(L.type.circuit && L.circuit.trim() ? { Circuito: L.circuit.trim() } : {}), Prumada: `${R.from} → ${R.to}` },
+        install: { ...L.install },
+      };
+      store.addRuns([run]);
+      setStatus(`Prumada ${run.tag} criada: ${R.from} → ${R.to}, ${formatNumber(runLength(run), 2)} m.`);
+    },
+    [store],
+  );
+
   /** Caminhos do traçado automático para os pontos selecionados. */
   const autoRoutes = useCallback((): { vertices: Vec3[]; mode?: InstallMode }[] => {
     const L = live.current;
@@ -586,6 +626,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           }
           return [];
         }
+        if (L.riser) {
+          const r = riserPath(hit, ctx);
+          setStatus(r ? `Prumada ${L.riser.from} → ${L.riser.to} em ${r.label} · ${formatNumber(Math.abs(r.path[1][1] - r.path[0][1]), 2)} m · clique para criar` : "Prumada: clique no local (ponto, trecho, parede ou piso); escolha os pavimentos no painel");
+          return r ? segPreview(r.path) : [];
+        }
         const c = nextCandidate(hit, ctx);
         const last = L.draft[L.draft.length - 1];
         if (!c) {
@@ -640,6 +685,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           }
           return;
         }
+        if (L.riser) {
+          const r = riserPath(hit, ctx);
+          if (r) finishRiser(r.path);
+          return;
+        }
         const c = nextCandidate(hit, ctx);
         if (!c) return;
         const last = L.draft[L.draft.length - 1];
@@ -680,7 +730,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault, riserPath, finishRiser]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());
@@ -865,7 +915,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
             <option key={s} value={s} />
           ))}
         </datalist>
-        <InstallChooser type={type} install={install} onChange={chooseInstall} settings={settings} onConfigure={onConfigureInstalls} />
+        <InstallChooser type={type} install={install} onChange={chooseInstall} settings={settings} onConfigure={onConfigureInstalls} riser={riser} onRiser={(r) => (setRiser(r), setDraft([]))} storeys={model.storeyLevels} storey={storey} />
         <div className="muted small">
           <span className="swatch" style={{ background: DISCIPLINE_BY_ID[type.discipline].color }} /> {type.material}
           {conduit && (type.flexible ? " · flexível: curvatura livre, curva de 90° só na subida/descida" : " · rígido: curvas de 45° e 90°")}
@@ -1214,7 +1264,84 @@ function HeightInput({ value, placeholder, onCommit }: { value: number | null; p
 }
 
 /** Forma de instalação da rede (piso, parede, teto ou altura livre), com as medidas do empreendimento. */
-function InstallChooser({ type, install, onChange, settings, onConfigure }: { type: RunType; install: ConduitInstall; onChange: (i: ConduitInstall) => void; settings: InstallSettings; onConfigure?: () => void }) {
+/** Prumada: pavimentos de início e término e as cotas acima do piso de cada um (m). */
+export interface Riser {
+  from: string;
+  to: string;
+  offFrom: number;
+  offTo: number;
+}
+const riserLevel = (levels: { name: string; level: number }[], name: string) => levels.find((l) => l.name === name)?.level ?? 0;
+
+function RiserFields({ riser, onRiser, storeys, storey }: { riser: Riser | null; onRiser: (r: Riser | null) => void; storeys: { name: string; level: number }[]; storey?: string }) {
+  const sorted = [...storeys].sort((a, b) => a.level - b.level);
+  const start = () => {
+    const i = Math.max(0, sorted.findIndex((s) => s.name === storey));
+    const from = sorted[i]?.name ?? "";
+    const to = sorted[Math.min(i + 1, sorted.length - 1)]?.name ?? from;
+    onRiser({ from, to, offFrom: 0, offTo: 0 });
+  };
+  const num = (v: string) => (Number.isFinite(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : 0);
+  return (
+    <>
+      <div className="install-row">
+        <span className="install-zone">Prumada</span>
+        <div className="segmented small">
+          <button className={riser ? "on" : ""} onClick={() => (riser ? onRiser(null) : start())} title="Trecho vertical entre pavimentos: escolha o início e o término e clique no local">
+            Vertical entre pavimentos
+          </button>
+        </div>
+      </div>
+      {riser && (
+        <div className="options">
+          {(
+            [
+              ["Início", "from", "offFrom"],
+              ["Término", "to", "offTo"],
+            ] as const
+          ).map(([label, k, ko]) => (
+            <label key={k}>
+              {label}:
+              <select value={riser[k]} onChange={(e) => onRiser({ ...riser, [k]: e.target.value })}>
+                {sorted.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <input type="number" step="0.05" style={{ width: 64 }} value={riser[ko]} onChange={(e) => onRiser({ ...riser, [ko]: num(e.target.value) })} title="Cota acima do piso do pavimento (m)" /> m
+            </label>
+          ))}
+          <div className="muted small">
+            Cotas acima do piso de cada pavimento ({formatNumber(Math.abs(riserLevel(storeys, riser.to) + riser.offTo - riserLevel(storeys, riser.from) - riser.offFrom), 2)} m de prumada). Clique no local: ponto, trecho, parede (shaft) ou piso, na planta, no corte ou no 3D.
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function InstallChooser({
+  type,
+  install,
+  onChange,
+  settings,
+  onConfigure,
+  riser,
+  onRiser,
+  storeys,
+  storey,
+}: {
+  type: RunType;
+  install: ConduitInstall;
+  onChange: (i: ConduitInstall) => void;
+  settings: InstallSettings;
+  onConfigure?: () => void;
+  riser: Riser | null;
+  onRiser: (r: Riser | null) => void;
+  storeys: { name: string; level: number }[];
+  storey?: string;
+}) {
   const allowed = allowedModes(type);
   const groups: [string, InstallMode[]][] = (
     [
@@ -1245,6 +1372,7 @@ function InstallChooser({ type, install, onChange, settings, onConfigure }: { ty
           </div>
         </div>
       ))}
+      {storeys.length > 1 && <RiserFields riser={riser} onRiser={onRiser} storeys={storeys} storey={storey} />}
       {install.mode === "piso" && (
         <div className="options">
           <label>
