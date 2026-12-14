@@ -328,7 +328,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     setVb({ x: cx - w / 2, y: cy - h / 2, w, h });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewDef?.id, viewDef?.region, viewDef?.crop, storey, isSection, model, cutHeight, layersRef.current.ready, T.angle, T.origin[0], T.origin[1]]);
-  useEffect(fit, [fit]);
+  /** Recorte editado com as alças: mantém o zoom (não reenquadra). */
+  const keepViewRef = useRef(false);
+  useEffect(() => {
+    if (keepViewRef.current) {
+      keepViewRef.current = false;
+      return;
+    }
+    fit();
+  }, [fit]);
   useEffect(() => {
     if (fitSignal) fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -851,8 +859,106 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return { ...d, [key]: p, refs: refs[0] || refs[1] ? refs : undefined };
   };
 
+  // ---- Recorte da vista: clicar na linha abre os vértices (arrastar muda a área) ---------------
+  const [cropEdit, setCropEdit] = useState(false);
+  useEffect(() => setCropEdit(false), [viewDef?.id]);
+  useEffect(() => {
+    if (!cropEdit) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setCropEdit(false));
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [cropEdit]);
+  /** Vértice (v) ou meio de aresta (e) sendo arrastado; `start`: ponto do clique (modelo). */
+  const cropRef = useRef<{ kind: "v" | "e"; i: number; start: P2 } | null>(null);
+  const [cropDrag, setCropDrag] = useState<P2[] | null>(null);
+  const cropShown = cropDrag ?? crop;
+  const cropMid = (c: P2[], i: number): P2 => {
+    const a = c[i];
+    const b = c[(i + 1) % c.length];
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  };
+  const cropGripAt = (clientX: number, clientY: number): { kind: "v" | "e"; i: number } | null => {
+    if (!crop) return null;
+    const q = toDisplay(clientX, clientY);
+    const tol = 8 * metersPerPx();
+    const near = (p: P2) => {
+      const s = T.to(p);
+      return Math.hypot(s[0] - q[0], s[1] - q[1]) <= tol;
+    };
+    for (let i = 0; i < crop.length; i++) if (near(crop[i])) return { kind: "v", i };
+    for (let i = 0; i < crop.length; i++) if (near(cropMid(crop, i))) return { kind: "e", i };
+    return null;
+  };
+  const nearCropEdge = (clientX: number, clientY: number): boolean => {
+    if (!crop) return false;
+    const q = toDisplay(clientX, clientY);
+    const tol = 6 * metersPerPx();
+    return crop.some((p, i) => {
+      const a = T.to(p);
+      const b = T.to(crop[(i + 1) % crop.length]);
+      const d: P2 = [b[0] - a[0], b[1] - a[1]];
+      const L2 = d[0] * d[0] + d[1] * d[1] || 1;
+      const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / L2));
+      return Math.hypot(a[0] + d[0] * t - q[0], a[1] + d[1] * t - q[1]) <= tol;
+    });
+  };
+  /** Recorte com o vértice levado a `p`, ou com a aresta deslocada (na perpendicular) até `p`. */
+  const movedCrop = (ref: { kind: "v" | "e"; i: number; start: P2 }, p: P2, free = false): P2[] => {
+    const c = crop!.map((v): P2 => [v[0], v[1]]);
+    if (ref.kind === "v") {
+      // Recorte retangular: o canto oposto fica e o retângulo se mantém (Ctrl: vértice livre).
+      const unit = (a: P2, b: P2): P2 => {
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+      };
+      const rect = c.length === 4 && c.every((v, k) => {
+        const u1 = unit(v, c[(k + 1) % 4]);
+        const u2 = unit(v, c[(k + 3) % 4]);
+        return Math.abs(u1[0] * u2[0] + u1[1] * u2[1]) < 1e-3;
+      });
+      if (rect && !free) {
+        const i = ref.i;
+        const O = c[(i + 2) % 4];
+        const ex = unit(c[(i + 1) % 4], O);
+        const ey = unit(c[(i + 3) % 4], O);
+        // c[i+1] fica na reta de O paralela a (i → i+3); c[i+3], na paralela a (i → i+1).
+        const d: P2 = [p[0] - O[0], p[1] - O[1]];
+        const a = d[0] * ey[0] + d[1] * ey[1];
+        const b = d[0] * ex[0] + d[1] * ex[1];
+        c[i] = p;
+        c[(i + 1) % 4] = [O[0] + ey[0] * a, O[1] + ey[1] * a];
+        c[(i + 3) % 4] = [O[0] + ex[0] * b, O[1] + ex[1] * b];
+        return c;
+      }
+      c[ref.i] = p;
+      return c;
+    }
+    const j = (ref.i + 1) % c.length;
+    const ex = c[j][0] - c[ref.i][0];
+    const ey = c[j][1] - c[ref.i][1];
+    const L = Math.hypot(ex, ey) || 1;
+    const n: P2 = [-ey / L, ex / L];
+    const k = (p[0] - ref.start[0]) * n[0] + (p[1] - ref.start[1]) * n[1];
+    for (const idx of [ref.i, j]) c[idx] = [c[idx][0] + n[0] * k, c[idx][1] + n[1] * k];
+    return c;
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (edit) return;
+    if (e.button === 0 && selectMode && crop && !zoomWin) {
+      const g = cropEdit ? cropGripAt(e.clientX, e.clientY) : null;
+      if (g) {
+        cropRef.current = { ...g, start: g.kind === "v" ? crop[g.i] : cropMid(crop, g.i) };
+        setCropDrag(crop);
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+      if (nearCropEdge(e.clientX, e.clientY)) {
+        setCropEdit(true);
+        return;
+      }
+      if (cropEdit) setCropEdit(false);
+    }
     if (e.button === 0 && selectMode && grips.length) {
       const key = gripAt(e.clientX, e.clientY);
       if (key) {
@@ -922,6 +1028,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       }
       return;
     }
+    if (cropRef.current && e.buttons & 1) {
+      const ref = cropRef.current;
+      setCropDrag(movedCrop(ref, ref.kind === "v" ? resolvePointSelect(e.clientX, e.clientY, undefined, e.shiftKey) : toModel(e.clientX, e.clientY), e.ctrlKey || e.metaKey));
+      return;
+    }
     if (gripRef.current && gripDraft) {
       const g = grips.find((x) => x.key === gripRef.current!.key);
       // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
@@ -961,6 +1072,17 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     raf.current = requestAnimationFrame(updateHover);
   };
   const onPointerUp = (e: PointerEvent) => {
+    if (cropRef.current) {
+      cropRef.current = null;
+      const next = cropDrag ? normalizeCrop(cropDrag) : null;
+      setCropDrag(null);
+      if (next && viewDef && crop && next.some((p, i) => !crop[i] || Math.hypot(p[0] - crop[i][0], p[1] - crop[i][1]) > 1e-6)) {
+        const def = viewDef;
+        keepViewRef.current = true;
+        store.setViews((l) => (l.some((v) => v.id === def.id) ? l.map((v) => (v.id === def.id ? { ...v, crop: next } : v)) : [...l, { ...def, crop: next }]));
+      }
+      return;
+    }
     const td = textDragRef.current;
     if (td) {
       textDragRef.current = null;
@@ -1175,19 +1297,32 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
               .join(" L")}Z`}
           />
         )}
-        {crop && (
+        {cropShown && (
           <polygon
             pointerEvents="none"
-            points={crop.map((q) => T.to(q)).map((q) => `${q[0]},${-q[1]}`).join(" ")}
+            points={cropShown.map((q) => T.to(q)).map((q) => `${q[0]},${-q[1]}`).join(" ")}
             fill="none"
             stroke="#2563eb"
-            strokeWidth={1.5}
+            strokeWidth={cropEdit ? 2.2 : 1.5}
             strokeDasharray="8 5"
             vectorEffect="non-scaling-stroke"
           >
-            <title>Recorte da vista (não sai na folha)</title>
+            <title>Recorte da vista (não sai na folha): clique na linha para mover os vértices (Ctrl: vértice livre) ou as arestas</title>
           </polygon>
         )}
+        {cropEdit &&
+          cropShown &&
+          cropShown.map((p, i) => {
+            const r = 4.5 * metersPerPx();
+            const v = T.to(p);
+            const m = T.to(cropMid(cropShown, i));
+            return (
+              <g key={`crop-${i}`} pointerEvents="none">
+                <rect x={v[0] - r} y={-v[1] - r} width={2 * r} height={2 * r} fill="#2563eb" stroke="#ffffff" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <circle cx={m[0]} cy={-m[1]} r={r * 0.9} fill="#ffffff" stroke="#2563eb" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              </g>
+            );
+          })}
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: toolSvg }} />
         {gripDraft && gripDrag && (
           <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: primsToSvg(transformPrims(draftPrims(withGrip(gripDraft, gripDrag.key, gripDrag.p), SCALE).map((q) => ({ ...q, color: "#2563eb" })), T)) }} />
