@@ -7,6 +7,17 @@ import { pathToFileURL } from "node:url";
 import { ensureLicense, showLicenseDialog } from "./license";
 import type { FileFilter, HttpRequest, HttpResponse, OpenedFile, OpenedTextFile, PdfRequest, SaveRequest } from "../shared/ipc";
 
+// Desempenho: o Chromium põe a janela em segundo plano (prioridade baixa e, no Windows 11,
+// "Modo de eficiência"/EcoQoS) quando ela perde o foco, fica encoberta ou minimizada, e reduz
+// os temporizadores. Num modelo BIM grande isso deixa tudo lento ao voltar para o app (e
+// atrasa leituras de IFC e cálculos em andamento). Mantém o app sempre em prioridade normal
+// e usa a placa de vídeo dedicada, quando houver.
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+app.commandLine.appendSwitch("disable-background-timer-throttling");
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+app.commandLine.appendSwitch("disable-features", "UseEcoQoSForBackgroundProcess,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling");
+app.commandLine.appendSwitch("force_high_performance_gpu");
+
 // Em produção o renderer é servido por um protocolo próprio (app://), com
 // origem estável e cabeçalho CSP, em vez de file://.
 protocol.registerSchemesAsPrivileged([
@@ -61,6 +72,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Sem redução de desempenho quando a janela perde o foco ou fica encoberta.
+      backgroundThrottling: false,
     },
   });
 
