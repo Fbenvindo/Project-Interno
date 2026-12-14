@@ -151,10 +151,10 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
         )}
         <label className="field" title="Nome e escala embaixo de cada vista">
           <span>Título das vistas</span>
-          <select value={sheet.caption ?? "direita"} onChange={(e) => set("caption", e.target.value as SheetDef["caption"])}>
-            <option value="direita">À direita</option>
-            <option value="centro">Ao centro</option>
+          <select value={sheet.caption ?? "esquerda"} onChange={(e) => set("caption", e.target.value as SheetDef["caption"])}>
             <option value="esquerda">À esquerda</option>
+            <option value="centro">Ao centro</option>
+            <option value="direita">À direita</option>
           </select>
         </label>
         {!rendered.fits && <div className="status warn">As vistas não cabem na área de desenho da folha {sheet.format}. Aumente o formato, reduza a escala ou reposicione as vistas.</div>}

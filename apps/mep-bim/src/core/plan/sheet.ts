@@ -124,7 +124,7 @@ export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: She
 const CAPTION = 11; // espaço do título abaixo de cada vista (mm)
 const GAP = 10;
 
-/** Lado do nome e da escala embaixo de cada vista na folha (padrão: à direita). */
+/** Lado do nome e da escala embaixo de cada vista na folha (padrão: à esquerda). */
 export type CaptionAlign = "esquerda" | "centro" | "direita";
 
 export function renderSheetViews(
@@ -221,7 +221,7 @@ export function renderSheetViews(
       parts.push(`<rect x="${f2(r.x)}" y="${f2(r.y)}" width="${f2(r.w)}" height="${f2(r.h)}" fill="none" stroke="#000" stroke-width="0.18"/>`);
     }
     // Título logo abaixo do desenho da vista (arrastar o título move a vista).
-    const align = opts.caption ?? "direita";
+    const align = opts.caption ?? "esquerda";
     const tx = align === "esquerda" ? r.x : align === "centro" ? r.x + r.w / 2 : r.x + r.w;
     const anchor = align === "esquerda" ? "start" : align === "centro" ? "middle" : "end";
     const ty = r.y + r.h + 6;
