@@ -11,6 +11,7 @@ import { setCursor } from "../coords/cursor";
 import { DISCIPLINES } from "../../../core/disciplines";
 import type { SurfaceHit } from "../../../core/placement";
 import { buildPlan, boundsOf, type BeamOptions } from "../../../core/plan/build";
+import { cachedBuildPlan } from "../../../core/plan/baseCache";
 import { applyGhost, type Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
@@ -224,7 +225,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Ambientes entram para o lado de abertura das portas (o texto dos ambientes é da outra camada).
     // Fundo DWG no pavimento: ele é a referência e o modelo IFC não entra na planta.
     const noModel = underlayHidesModel(store.underlays, storey);
-    const d = buildPlan({ elements: noModel ? [] : elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: noModel ? [] : model.spaces, doors, roomLabels: false });
+    const d = cachedBuildPlan({ elements: noModel ? [] : elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: noModel ? [] : model.spaces, doors, roomLabels: false });
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     const under = underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
@@ -262,6 +263,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         mepStyle,
         realSymbols,
         roomLabels: showRooms,
+        avoid: baseFull.prims,
         grids: showGrids && !isIso ? model.grids : undefined,
         clearance: showClearance,
       });
@@ -273,7 +275,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...store.drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, isSection ? baseFull : null]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, store.drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   // Textos arrastados nesta vista (mesma chave da folha).
