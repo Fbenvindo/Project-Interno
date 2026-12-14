@@ -6,7 +6,7 @@ import { CoordinateSystem } from "../src/core/math";
 import { sameWallLink } from "../src/core/conduits";
 import { floorPlanOf, parseFloorPlanId } from "../src/core/views";
 import type { PlacedPoint } from "../src/core/points";
-import { ghostIds, hiddenIds } from "../src/core/visibility";
+import { ghostIds, hiddenIds, isLocked, lockedIds } from "../src/core/visibility";
 import type { ElementInfo, Vec3 } from "../src/core/types";
 import type { TriangleMesh } from "../src/core/obb";
 
@@ -144,6 +144,18 @@ describe("caixas embutidas na mesma parede: L e desvio pelo fundo", () => {
 describe("visibilidade por disciplina e transparência", () => {
   const els = [el(1, "IFCWALL", "arquitetura", [0, 0, 0], [1, 3, 1]), el(2, "IFCBEAM", "estrutura", [0, 2.6, 0], [1, 3, 1]), el(3, "IFCFLOWTERMINAL", "eletrica", [0, 0, 0], [1, 1, 1])];
   const modelOf = () => "principal";
+
+  it("trava por modelo, disciplina, tipo ou sistema sem ocultar", () => {
+    const withSys = { ...els[2], systems: ["Tomadas"] } as ElementInfo;
+    const all = [els[0], els[1], withSys];
+    expect([...lockedIds(all, modelOf, { lockDisciplines: ["estrutura"] })]).toEqual([2]);
+    expect([...lockedIds(all, modelOf, { lockTypes: ["IFCWALL"] })]).toEqual([1]);
+    expect([...lockedIds(all, modelOf, { lockSystems: ["Tomadas"] })]).toEqual([3]);
+    expect(lockedIds(all, modelOf, { lockModels: ["principal"] }).size).toBe(3);
+    expect(isLocked(els[0], modelOf, null, { lockModels: ["projeto"] })).toBe(false);
+    // Travar não oculta.
+    expect(hiddenIds(all, modelOf, { lockModels: ["principal"] }).size).toBe(0);
+  });
 
   it("oculta uma disciplina inteira", () => {
     expect([...hiddenIds(els, modelOf, { disciplines: ["estrutura"] })]).toEqual([2]);

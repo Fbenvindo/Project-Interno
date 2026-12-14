@@ -21,6 +21,39 @@ export interface HideRules {
   ghostTypes?: string[];
   /** Indicações ocultas: eixos, cortes/ampliações e nomes dos ambientes. */
   annotations?: AnnotationKind[];
+  /**
+   * Travados (só nas vistas): continuam visíveis, mas não podem ser selecionados nem alterados.
+   * Modelos, disciplinas, tipos de elemento e sistemas.
+   */
+  lockModels?: string[];
+  lockDisciplines?: string[];
+  lockTypes?: string[];
+  lockSystems?: string[];
+}
+
+/** Campo de trava de cada grupo do editor de visibilidade. */
+export const LOCK_FIELD = { models: "lockModels", disciplines: "lockDisciplines", types: "lockTypes", systems: "lockSystems" } as const;
+
+const noLock = (r: HideRules | null | undefined) => !r || !(r.lockModels?.length || r.lockDisciplines?.length || r.lockTypes?.length || r.lockSystems?.length);
+
+/** O elemento está travado (visível, mas sem seleção nem alteração) por alguma das regras. */
+export function isLocked(e: ElementInfo, modelOf: (id: number) => string, ...rules: (HideRules | null | undefined)[]): boolean {
+  for (const r of rules) {
+    if (noLock(r)) continue;
+    if (r!.lockModels?.includes(modelOf(e.expressID))) return true;
+    if (r!.lockDisciplines?.includes(e.discipline)) return true;
+    if (r!.lockTypes?.includes(e.ifcType)) return true;
+    if (r!.lockSystems?.length && e.systems.some((s) => r!.lockSystems!.includes(s))) return true;
+  }
+  return false;
+}
+
+/** Ids travados entre os elementos dados. */
+export function lockedIds(elements: ElementInfo[], modelOf: (id: number) => string, ...rules: (HideRules | null | undefined)[]): Set<number> {
+  const out = new Set<number>();
+  if (rules.every(noLock)) return out;
+  for (const e of elements) if (isLocked(e, modelOf, ...rules)) out.add(e.expressID);
+  return out;
 }
 
 /** Indicações das vistas que podem ser ocultadas. */
