@@ -2,26 +2,17 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { label3Point, measure3Text, type Measure3 } from "../../../core/measure";
-import type { ComponentMesh, Shape } from "../../../core/library";
+import type { ComponentMesh } from "../../../core/library";
 import type { SurfaceHit } from "../../../core/placement";
-import { segmentBasis, type Profile } from "../../../core/runs";
+import { segmentBasis } from "../../../core/runs";
 import type { Vec3 } from "../../../core/types";
 import type { ElementMesh } from "../../../ifc/loadIfc";
 import { ModelBatches, type RGBA } from "./modelBatches";
 
 export type ColorMode = "ifc" | "disciplina";
 
-/** Geometria de um objeto criado no app (ou de sua pré-visualização). Medidas em metros. */
-export type Visual =
-  /** Componente locado: caixa ou cilindro girado em torno do eixo vertical. */
-  | { kind?: "solido"; shape: Shape; size: Vec3; position: Vec3; rotation: number; mesh?: ComponentMesh }
-  /** Segmento de trecho entre dois pontos do eixo. */
-  | { kind: "segmento"; profile: Profile; width: number; height: number; start: Vec3; end: Vec3 }
-  /** Nó do trecho (curva, tê ou vértice em desenho). */
-  | { kind: "no"; profile: Profile; width: number; height: number; position: Vec3 };
-
-/** `ifcColor`: cor do material real, usada no modo de cor original (ex.: eletroduto amarelo, aço galvanizado). */
-export type PointVisual = Visual & { id: number; color: string; ifcColor?: string };
+import type { PointVisual, Visual } from "../../../core/mepScene";
+export type { PointVisual, Visual };
 export type PreviewItem = Visual & { ok: boolean };
 
 export type ExtraLayer = "points" | "runs";

@@ -13,7 +13,7 @@ export interface ProjMesh {
 }
 
 /** Arestas visíveis de cima, por elemento. `top`: nada acima desta cota conta (plano de corte). */
-export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number, CutSegment[]> {
+export function visibleTopEdges(meshes: ProjMesh[], top = Infinity, outline: (positions: Float32Array, indices: ArrayLike<number>) => CutSegment[] = topOutline): Map<number, CutSegment[]> {
   const out = new Map<number, CutSegment[]>();
   if (!meshes.length) return out;
   // Limites em planta (x, z da cena).
@@ -78,7 +78,7 @@ export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number,
   const TOL = 0.025;
   for (const m of meshes) {
     const segs: CutSegment[] = [];
-    for (const e of topOutline(m.positions, m.indices)) {
+    for (const e of outline(m.positions, m.indices)) {
       const len = Math.hypot(e.b[0] - e.a[0], e.b[2] - e.a[2]);
       if (len < 1e-4) continue;
       const n = Math.max(1, Math.ceil(len / (cell * 0.75)));
@@ -99,5 +99,38 @@ export function visibleTopEdges(meshes: ProjMesh[], top = Infinity): Map<number,
     }
     out.set(m.id, segs);
   }
+  return out;
+}
+
+/**
+ * Contorno exato visto de cima de uma malha fechada: arestas entre uma face voltada para cima e
+ * outra voltada para baixo (ou de lado), mais as bordas soltas. Num tubo, as geratrizes extremas
+ * (no diâmetro real), não a borda da faixa de faces quase horizontais.
+ */
+export function topSilhouette(positions: Float32Array, indices: ArrayLike<number>): CutSegment[] {
+  const key = (i: number) => `${Math.round(positions[i * 3] * 1e4)},${Math.round(positions[i * 3 + 1] * 1e4)},${Math.round(positions[i * 3 + 2] * 1e4)}`;
+  const edges = new Map<string, { a: number; b: number; up: number; down: number }>();
+  for (let t = 0; t < indices.length; t += 3) {
+    const i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+    const ax = positions[i1 * 3] - positions[i0 * 3], ay = positions[i1 * 3 + 1] - positions[i0 * 3 + 1], az = positions[i1 * 3 + 2] - positions[i0 * 3 + 2];
+    const bx = positions[i2 * 3] - positions[i0 * 3], by = positions[i2 * 3 + 1] - positions[i0 * 3 + 1], bz = positions[i2 * 3 + 2] - positions[i0 * 3 + 2];
+    const ny = az * bx - ax * bz;
+    const nx = ay * bz - az * by, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (!len) continue;
+    const up = ny / len > 1e-3;
+    for (const [p, q] of [[i0, i1], [i1, i2], [i2, i0]]) {
+      const kp = key(p), kq = key(q);
+      if (kp === kq) continue;
+      const k = kp < kq ? `${kp}|${kq}` : `${kq}|${kp}`;
+      let e = edges.get(k);
+      if (!e) edges.set(k, (e = { a: p, b: q, up: 0, down: 0 }));
+      if (up) e.up++;
+      else e.down++;
+    }
+  }
+  const v = (i: number): Vec3 => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+  const out: CutSegment[] = [];
+  for (const e of edges.values()) if ((e.up > 0 && e.down > 0) || (e.up === 1 && e.down === 0)) out.push({ a: v(e.a), b: v(e.b) });
   return out;
 }

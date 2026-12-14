@@ -35,6 +35,8 @@ export interface ModelContext {
   runs: Run[];
   spaces?: Space[];
   boxes?: PullBox[];
+  /** Ajustes de instalação (modelo real das caixas de piso). */
+  installSettings?: import("./conduits").InstallSettings;
   drafts: DraftEntity[];
   views: ViewDef[];
   /** Disciplinas do projeto (vazio = todas as de instalações). */
@@ -133,6 +135,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       labels: view.labels ?? DEFAULT_LABELS,
       spaces: noModel ? [] : ctx.spaces,
       boxes: ctx.boxes,
+      installSettings: ctx.installSettings,
       drafts: ctx.drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
       beams: beamOptions(view),
