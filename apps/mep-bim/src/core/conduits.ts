@@ -1312,7 +1312,7 @@ export function routePoints(
       for (let k = 0; k < remaining.length; k++) {
         const i = remaining[k];
         if (!isWall(points[i])) continue;
-        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) ?? cornerWallLink(points[i], points[cur]);
+        const link = sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])], { others: points }) ?? cornerWallLink(points[i], points[cur]);
         const d = distance(at[i], curPos);
         if (link && d < bestD) {
           bestD = d;
@@ -1327,7 +1327,7 @@ export function routePoints(
     const i = remaining.splice(pick, 1)[0];
     const link =
       cur != null && isWall(points[i]) && isWall(points[cur])
-        ? (sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])]) ?? cornerWallLink(points[i], points[cur]))
+        ? (sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])], { others: points }) ?? cornerWallLink(points[i], points[cur]))
         : null;
     const nTo = cur != null ? nOf[cur] : targetPoint;
     out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: fitToBoxes(trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points), points) });
@@ -1377,37 +1377,85 @@ export function cornerWallLink(
 
 // ---- Ligação na mesma parede -------------------------------------------------------------
 
+/** Caminho entre caixas da mesma parede em alturas diferentes: sai pela lateral e entra por cima/baixo, ou o contrário. */
+export type WallLinkPath = "lateral" | "vertical";
+
 /**
- * Dois pontos de parede na mesma parede e na mesma altura (ex.: duas tomadas baixas): o
- * eletroduto vai reto de uma caixa à outra pela lateral, embutido na alvenaria (ou aparente,
- * entre conduletes), sem subir ao teto nem descer ao piso. Null se não for o caso.
- * `depth`: profundidade (m) de cada ponto, cujo centro fica à frente da face da parede.
+ * Dois pontos de parede na mesma parede (ex.: duas tomadas): o eletroduto vai de uma caixa à
+ * outra embutido na alvenaria (ou aparente, entre conduletes), sem subir ao teto nem descer ao piso.
+ * - Mesma altura: reto, da lateral de uma caixa à lateral da outra. Se outra caixa da parede estiver
+ *   no caminho (`opts.others`), sai pelo fundo das caixas e passa por trás dela (duas curvas de 90°
+ *   em cada caixa).
+ * - Alturas diferentes (só com `opts.heights`): em L — "lateral" sai pela lateral da primeira e
+ *   entra por cima/baixo da segunda; "vertical" sai por cima/baixo da primeira e entra pela lateral.
+ * Null se não for o caso. `depth`: profundidade (m) de cada ponto, cujo centro fica à frente da face da parede.
  */
 export function sameWallLink(
   a: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   b: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   depth: [number, number],
+  opts: { others?: PlacedPoint[]; dia?: number; heights?: boolean; path?: WallLinkPath } = {},
 ): { vertices: Vec3[]; mode: InstallMode } | null {
   const pa = a.position;
   const pb = b.position;
-  if (Math.abs(pa[1] - pb[1]) > 0.05) return null;
+  const dy = pb[1] - pa[1];
+  const level = Math.abs(dy) <= 0.05;
+  if (!level && !opts.heights) return null;
   // Mesma orientação (normal da parede para dentro do ambiente).
   if (Math.cos(a.rotation - b.rotation) < 0.99) return null;
   const n: Vec3 = [Math.sin(a.rotation), 0, Math.cos(a.rotation)];
   const d: Vec3 = [pb[0] - pa[0], 0, pb[2] - pa[2]];
   const along = Math.hypot(d[0], d[2]);
-  if (along < 0.05) return null;
+  if (along < 0.05 && level) return null;
   // Mesmo plano de parede: o afastamento entre os centros, na direção da normal, é pequeno.
   const off = d[0] * n[0] + d[2] * n[2] - (depth[1] - depth[0]) / 2;
   if (Math.abs(off) > 0.08) return null;
   const apparent = a.assembly?.install === "aparente" && b.assembly?.install === "aparente";
-  // Embutido: da lateral de uma caixa à lateral da outra, na alvenaria; aparente: entre os conduletes.
-  const y = (pa[1] + pb[1]) / 2;
   const ba = "componentId" in a ? embeddedBox(a as PlacedPoint) : null;
   const bb = "componentId" in b ? embeddedBox(b as PlacedPoint) : null;
+  if (!level) {
+    // Alturas diferentes: em L pela parede (precisa das caixas embutidas e de um afastamento lateral).
+    if (apparent || !ba || !bb || along < 0.05) return null;
+    const ca = ba.center;
+    const cb = bb.center;
+    const K: Vec3 = opts.path === "vertical" ? [ca[0], cb[1], ca[2]] : [cb[0], ca[1], cb[2]];
+    return { vertices: [boxExit(ba, K), K, boxExit(bb, K)], mode: "alvenaria" };
+  }
+  // Embutido: da lateral de uma caixa à lateral da outra, na alvenaria; aparente: entre os conduletes.
+  const y = (pa[1] + pb[1]) / 2;
   if (!apparent && ba && bb) {
     const ca: Vec3 = [ba.center[0], y, ba.center[2]];
     const cb: Vec3 = [bb.center[0], y, bb.center[2]];
+    const dia = opts.dia ?? 0.025;
+    // Outra caixa da mesma parede no caminho: passa por trás dela, saindo pelo fundo das caixas.
+    const dot = (v: Vec3, w: Vec3) => v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+    const r = ba.r;
+    const ta = dot(ca, r);
+    const tb = dot(cb, r);
+    let back = Infinity;
+    for (const o of opts.others ?? []) {
+      if (o === a || o === b || ("id" in a && o.id === (a as PlacedPoint).id) || ("id" in b && o.id === (b as PlacedPoint).id)) continue;
+      const bo = embeddedBox(o);
+      if (!bo || Math.cos(o.rotation - a.rotation) < 0.99) continue;
+      if (Math.abs(dot([bo.center[0] - ca[0], 0, bo.center[2] - ca[2]], n)) > 0.08) continue;
+      const to = dot(bo.center, r);
+      if (to <= Math.min(ta, tb) || to >= Math.max(ta, tb)) continue;
+      const half = bo.size[0] / 2;
+      if (to + half <= Math.min(ta, tb) || to - half >= Math.max(ta, tb)) continue;
+      if (Math.abs(bo.center[1] - y) >= bo.size[1] / 2 + dia / 2 + 0.005) continue;
+      back = Math.min(back, dot(bo.center, n) - bo.size[2] / 2);
+    }
+    if (back < Infinity) {
+      const fa: Vec3 = [ca[0] - n[0] * (ba.size[2] / 2), y, ca[2] - n[2] * (ba.size[2] / 2)];
+      const fb: Vec3 = [cb[0] - n[0] * (bb.size[2] / 2), y, cb[2] - n[2] * (bb.size[2] / 2)];
+      // Eixo do desvio atrás do fundo de todas as caixas envolvidas.
+      const s = Math.min(back, dot(fa, n), dot(fb, n)) - dia / 2 - 0.005;
+      const behind = (p: Vec3): Vec3 => {
+        const k = s - dot(p, n);
+        return [p[0] + n[0] * k, y, p[2] + n[2] * k];
+      };
+      return { vertices: [fa, behind(fa), behind(fb), fb], mode: "alvenaria" };
+    }
     return { vertices: [boxExit({ ...ba, center: ca }, cb), boxExit({ ...bb, center: cb }, ca)], mode: "alvenaria" };
   }
   const inset = (p: Vec3, dep: number): Vec3 => {

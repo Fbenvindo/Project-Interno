@@ -40,7 +40,7 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
+import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
@@ -236,7 +236,12 @@ export function App() {
     (id: string): ViewDef | null => store.views.find((v) => v.id === id) ?? floorPlanOfId(store.views, id),
     [store.views],
   );
-  const view3dDef = view3dId ? (store.views.find((v) => v.id === view3dId) ?? null) : null;
+  // Vistas 3D do navegador (geral e de cada pavimento): têm propriedades como as outras; a
+  // definição só é gravada no projeto quando alguma propriedade muda.
+  const builtin3dId = storeyView ? `${BUILTIN_3D_PREFIX}pav:${storeyView}` : `${BUILTIN_3D_PREFIX}geral`;
+  const view3dDef: ViewDef | null = view3dId
+    ? (store.views.find((v) => v.id === view3dId) ?? null)
+    : (store.views.find((v) => v.id === builtin3dId) ?? { id: builtin3dId, name: storeyView ?? "Geral", kind: "3d", section: "trabalho", storey: storeyView ?? undefined, scale: 100 });
   /** Ações de folhas da faixa (definidas mais abaixo, depois das funções de folha). */
   const sheetActionRef = useRef<((a: "nova" | "plantas") => void) | null>(null);
   const georefRef = useRef(georef);

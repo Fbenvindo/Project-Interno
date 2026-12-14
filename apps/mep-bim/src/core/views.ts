@@ -100,6 +100,8 @@ export interface ViewDef {
 export const DEFAULT_LABELS: PlanLabels = { tags: true, circuits: true, power: true, sizes: true };
 
 let seq = 0;
+/** Vistas 3D fixas do navegador (geral e por pavimento) gravadas com propriedades: não entram na lista das criadas. */
+export const BUILTIN_3D_PREFIX = "3d-builtin:";
 export const newViewId = (kind: ViewKind) => `${kind}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
 /** Piso, teto ou geral (do piso até o teto, com o forro hachurado). */
