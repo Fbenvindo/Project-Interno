@@ -264,14 +264,29 @@ export function renderSheetViews(
   const top = legendBox.y + (column ? 10 : 5);
   out.push(`<text x="${legendBox.x + 5}" y="${top}" font-size="${column ? 3.5 : 3}" font-weight="bold" ${FONT}>LEGENDA</text>`);
   const rowsTop = top + 2;
-  const perCol = Math.max(1, Math.floor((legendBox.y + legendBox.h - 3 - rowsTop) / rowH));
+  const bottom = legendBox.y + legendBox.h - 3;
   const cols = Math.max(1, Math.floor(legendBox.w / colW));
-  const capacity = perCol * cols;
-  drawing.legend.slice(0, capacity).forEach((item, i) => {
-    const cx = legendBox.x + Math.floor(i / perCol) * colW;
-    const cy = rowsTop + (i % perCol) * rowH + rowH / 2;
-    out.push(legendRow(item, cx + 12, cy, cx + 24));
+  // Cada item com a altura que precisa: símbolo (reduzido para caber na célula) e descrição em linhas.
+  const rows = drawing.legend.map((item) => {
+    const fit = fitLegendItem(item.prims, column ? LEGEND_SYM_H : 10);
+    const lines = wrapLegendLabel(item.label, colW - 27);
+    return { item, fit, lines, h: Math.max(rowH, fit.h + 1.5, lines.length * LEGEND_LINE + 2) };
   });
+  let col = 0;
+  let y = rowsTop;
+  let shown = 0;
+  for (const r of rows) {
+    if (y + r.h > bottom && y > rowsTop) {
+      col++;
+      y = rowsTop;
+    }
+    if (col >= cols || y + r.h > bottom) break;
+    const cx = legendBox.x + col * colW;
+    out.push(legendRow(r.item, r.fit, r.lines, cx + 12, y + r.h / 2, cx + 24));
+    y += r.h;
+    shown++;
+  }
+  const capacity = shown;
   if (!drawing.legend.length) {
     out.push(`<text x="${legendBox.x + 5}" y="${f2(rowsTop + 4)}" font-size="2.4" fill="#666" ${FONT}>Sem instalações nas vistas desta folha.</text>`);
   }
@@ -398,6 +413,59 @@ function legendSymbol(prims: SymbolPrim[], color: string, cx: number, cy: number
     .join("");
 }
 
-function legendRow(item: LegendItem, symX: number, cy: number, textX: number): string {
-  return legendSymbol(item.prims, item.color, symX, cy, item.dashed, item.dashdot) + `<text x="${textX}" y="${f2(cy)}" font-size="2.6" dominant-baseline="central" ${FONT}>${esc(item.label)}</text>`;
+const LEGEND_LINE = 3.1; // entrelinha da descrição (mm)
+const LEGEND_SYM_W = 18; // largura máxima do símbolo na legenda (mm)
+const LEGEND_SYM_H = 14; // altura máxima (coluna das folhas A0–A2; no rodapé das A3/A4, 10 mm)
+
+/** Caixa do símbolo e o fator que o faz caber na célula da legenda (nunca amplia). */
+function fitLegendItem(prims: SymbolPrim[], maxH = LEGEND_SYM_H): { k: number; cx: number; cy: number; h: number } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const add = (p: P2, r = 0) => {
+    xs.push(p[0] - r, p[0] + r);
+    ys.push(p[1] - r, p[1] + r);
+  };
+  for (const q of prims) {
+    if (q.t === "line") (add(q.a), add(q.b));
+    else if (q.t === "poly") q.pts.forEach((p) => add(p));
+    else if (q.t === "circle") add(q.c, q.r);
+    else add(q.p, q.height / 2);
+  }
+  if (!xs.length) return { k: 1, cx: 0, cy: 0, h: 0 };
+  const w = Math.max(...xs) - Math.min(...xs);
+  const h = Math.max(...ys) - Math.min(...ys);
+  const k = Math.min(1, LEGEND_SYM_W / Math.max(w, 1e-6), maxH / Math.max(h, 1e-6));
+  return { k, cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, h: h * k };
+}
+
+/** Descrição em linhas que cabem em `width` mm (quebra de preferência em " — " e " + "). */
+export function wrapLegendLabel(label: string, width: number): string[] {
+  const max = Math.max(12, Math.floor(width / (2.6 * 0.56)));
+  if (label.length <= max) return [label];
+  // Partes naturais: caixas ("+ … (h = …) — Caixa") e módulos; depois palavras.
+  const tokens = label.split(/(?<= —| \+)\s/);
+  const out: string[] = [];
+  let cur = "";
+  const push = (t: string) => {
+    if (!cur) cur = t;
+    else if ((cur + " " + t).length <= max) cur += " " + t;
+    else {
+      out.push(cur);
+      cur = t;
+    }
+  };
+  for (const t of tokens) {
+    if (t.length <= max) push(t);
+    else for (const w of t.split(" ")) push(w);
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function legendRow(item: LegendItem, fit: ReturnType<typeof fitLegendItem>, lines: string[], symX: number, cy: number, textX: number): string {
+  const sym = legendSymbol(item.prims, item.color, 0, 0, item.dashed, item.dashdot);
+  const tf = `translate(${f2(symX)} ${f2(cy)}) scale(${f2(fit.k)}) translate(${f2(-fit.cx)} ${f2(fit.cy)})`;
+  const y0 = cy - ((lines.length - 1) * LEGEND_LINE) / 2;
+  const text = lines.map((l, i) => `<text x="${textX}" y="${f2(y0 + i * LEGEND_LINE)}" font-size="2.6" dominant-baseline="central" ${FONT}>${esc(l)}</text>`).join("");
+  return `<g transform="${tf}">${sym}</g>` + text;
 }
