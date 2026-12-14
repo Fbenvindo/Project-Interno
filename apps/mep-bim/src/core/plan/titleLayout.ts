@@ -289,3 +289,81 @@ export function layoutFromSvgTemplate(content: string, viewBox: [number, number,
   const labels = texts.filter((t) => !used.has(t)).map((t) => ({ x: t.x, y: t.y, text: t.text, size: t.size, anchor: t.anchor }));
   return { width: W, height: H, lines, labels, fields, logos, revisions };
 }
+
+// ---- Carimbo padrão do SmartEasyBIM ------------------------------------------------------------
+// Modelo próprio do app (175 × 100 mm): sem carimbo importado, a folha usa este, com os mesmos
+// campos do projeto, da folha, as revisões e os dois logos.
+function buildDefaultLayout(): TitleLayout {
+  const W = 175;
+  const lines: TitleLayout["lines"] = [];
+  const labels: TitleLayout["labels"] = [];
+  const fields: TitleLayout["fields"] = [];
+  const h = (y: number, x1 = 0, x2 = W, w?: number) => lines.push(w ? [x1, y, x2, y, w] : [x1, y, x2, y]);
+  const v = (x: number, y1: number, y2: number) => lines.push([x, y1, x, y2]);
+  /** Célula com rótulo no alto e o campo na base. */
+  const cell = (x: number, y: number, w: number, hh: number, label: string, key: StampFieldKey, size = 3, anchor: "start" | "middle" = "start") => {
+    labels.push({ x: x + 1.2, y: y + 2.4, text: label, size: 1.7 });
+    fields.push({ key, x: anchor === "middle" ? x + w / 2 : x + 1.5, y: y + hh - 2, size, anchor, maxW: w - 3 });
+  };
+  // Revisões (4 linhas, a mais nova em cima) e o cabeçalho.
+  for (let y = 5; y <= 20; y += 5) h(y, 0, W, 0.13);
+  v(14, 0, 25);
+  v(34, 0, 25);
+  labels.push({ x: 7, y: 23.4, text: "REV.", size: 2, anchor: "middle" }, { x: 24, y: 23.4, text: "DATA", size: 2, anchor: "middle" }, { x: 36, y: 23.4, text: "DESCRIÇÃO DA MODIFICAÇÃO", size: 2 });
+  h(25, 0, W, 0.35);
+  // Projeto (todas as folhas) e logos.
+  cell(0, 25, 120, 12, "CLIENTE", "cliente", 3.5);
+  h(37, 0, 120);
+  cell(0, 37, 120, 12, "EMPREENDIMENTO", "empreendimento", 3.5);
+  v(120, 25, 66);
+  h(37, 120, W, 0.13);
+  h(49);
+  cell(0, 49, 120, 9, "ENDEREÇO", "endereco", 2.6);
+  cell(120, 49, 55, 9, "CÓDIGO DO EMPREENDIMENTO", "codigo", 2.6);
+  h(58);
+  cell(0, 58, 120, 8, "INSTALAÇÕES", "instalacoes", 2.8);
+  cell(120, 58, 55, 8, "FASE", "fase", 2.8);
+  h(66, 0, W, 0.35);
+  // Esta folha.
+  labels.push({ x: 1.2, y: 68.4, text: "TÍTULO DO DESENHO", size: 1.7 });
+  fields.push({ key: "titulo1", x: 1.5, y: 72.6, size: 3.2, maxW: 116 }, { key: "titulo2", x: 1.5, y: 77.4, size: 3.2, maxW: 116 }, { key: "titulo3", x: 1.5, y: 82.2, size: 3.2, maxW: 116 });
+  v(120, 66, 100);
+  cell(120, 66, 27.5, 18, "FOLHA", "folha", 5, "middle");
+  v(147.5, 66, 84);
+  cell(147.5, 66, 27.5, 18, "REVISÃO", "revisao", 5, "middle");
+  h(84);
+  cell(0, 84, 60, 8, "RESPONSÁVEL TÉCNICO", "responsavel", 2.6);
+  v(60, 84, 100);
+  cell(60, 84, 60, 8, "COORDENADOR", "coordenador", 2.6);
+  cell(120, 84, 55, 16, "ESCALA", "escala", 4, "middle");
+  h(92, 0, 120);
+  cell(0, 92, 60, 8, "DESENHISTA", "desenhista", 2.6);
+  cell(60, 92, 60, 8, "ARQUIVO", "arquivo", 2.4);
+  // Contorno.
+  lines.push([0, 0, W, 0, 0.5], [0, 100, W, 100, 0.5], [0, 0, 0, 100, 0.5], [W, 0, W, 100, 0.5]);
+  return {
+    width: W,
+    height: 100,
+    lines,
+    labels,
+    fields,
+    logos: [
+      { key: "logoCliente", x: 122, y: 26, w: 51, h: 10 },
+      { key: "logoEscritorio", x: 122, y: 38, w: 51, h: 10 },
+    ],
+    revisions: { bottom: 20, rowH: 5, rows: 4, size: 2.4, cols: [{ key: "rev", x: 7, anchor: "middle" }, { key: "data", x: 24, anchor: "middle" }, { key: "descricao", x: 36, maxW: 137 }] },
+  };
+}
+export const DEFAULT_LAYOUT: TitleLayout = buildDefaultLayout();
+
+/** Carimbo usado quando a folha não tem um modelo importado. */
+export const DEFAULT_TITLE_BLOCK: import("./titleBlock").TitleBlock = {
+  id: "",
+  name: "Padrão do SmartEasyBIM",
+  kind: "layout",
+  layout: DEFAULT_LAYOUT,
+  content: "",
+  viewBox: [0, 0, DEFAULT_LAYOUT.width, DEFAULT_LAYOUT.height],
+  width: DEFAULT_LAYOUT.width,
+  height: DEFAULT_LAYOUT.height,
+};

@@ -6,10 +6,11 @@ import { exportDxf } from "../../../core/plan/dxf";
 import { SHEETS, type SheetFormat, type SheetInfo, type SheetResult } from "../../../core/plan/sheet";
 import type { SheetDef } from "../../../core/viewDrawing";
 import { SECTION_LABEL, type ViewDef } from "../../../core/views";
-import { saveFile, savePdf } from "../platform";
+import { saveDwg, saveFile, savePdf } from "../platform";
+import { sheetSvgToDxf } from "../../../core/plan/svgToDxf";
 import { extraFields, STANDARD_FIELDS } from "../../../core/plan/titleBlock";
 import { defaultTitleBlockId, importTitleBlock, readImage, removeTitleBlock, setDefaultTitleBlockId, setOfficeLogo, upsertTitleBlock, useOfficeLogo, useTitleBlocks } from "./titleBlocks";
-import { nextRevision, PHASES, PROJECT_FIELDS, SHEET_FIELDS, type ProjectStamp, type SheetStamp, type StampRevision } from "../../../core/plan/titleLayout";
+import { DEFAULT_TITLE_BLOCK, nextRevision, PHASES, PROJECT_FIELDS, SHEET_FIELDS, type ProjectStamp, type SheetStamp, type StampRevision } from "../../../core/plan/titleLayout";
 
 interface Props {
   sheet: SheetDef;
@@ -65,6 +66,8 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
     inp.click();
   };
   const current = blocks.find((b) => b.id === sheet.titleBlockId) ?? null;
+  const isLayout = (current ?? DEFAULT_TITLE_BLOCK).kind === "layout";
+  const [editProject, setEditProject] = useState(false);
   const extras = extraFields(current);
   const fileInput = useRef<HTMLInputElement>(null);
   const [isDefault, setIsDefault] = useState(() => defaultTitleBlockId());
@@ -95,6 +98,15 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
   const exportSvg = async () => {
     const saved = await saveFile({ defaultName: `${base}.svg`, content: rendered.svg, filters: [{ name: "SVG", extensions: ["svg"] }] });
     if (saved) setMessage(`SVG: ${saved}`);
+  };
+  const exportSheetDxf = async () => {
+    const saved = await saveFile({ defaultName: `${base}.dxf`, content: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h), filters: [{ name: "DXF", extensions: ["dxf"] }] });
+    if (saved) setMessage(`DXF da folha: ${saved}`);
+  };
+  const exportSheetDwg = async () => {
+    const r = await saveDwg({ defaultName: `${base}.dwg`, dxf: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h) });
+    if (r && typeof r === "object") setMessage(r.error);
+    else if (r) setMessage(`DWG da folha: ${r}`);
   };
   const [dxfCoords, setDxfCoords] = useState<"projeto" | "mapa">("projeto");
   const exportDxfOf = async (viewId: string) => {
@@ -132,6 +144,11 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             </select>
           </label>
         </div>
+        {sheet.format !== "A4" && (
+          <label className="inline-check" title="Marcas nas margens para dobrar a cópia no formato A4 (NBR 16752)">
+            <input type="checkbox" checked={sheet.folds !== false} onChange={(e) => set("folds", e.target.checked)} /> Marcas de dobra (NBR 16752)
+          </label>
+        )}
         {!rendered.fits && <div className="status warn">As vistas não cabem na área de desenho da folha {sheet.format}. Aumente o formato, reduza a escala ou reposicione as vistas.</div>}
       </section>
 
@@ -238,7 +255,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
           <label className="span-2">
             Modelo de carimbo
             <select value={sheet.titleBlockId ?? ""} onChange={(e) => set("titleBlockId", e.target.value || null)}>
-              <option value="">Padrão do SmartEasyBIM</option>
+              <option value="">Padrão do SmartEasyBIM (com campos)</option>
               {blocks.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name} ({b.kind === "image" ? "imagem" : "vetorial"})
@@ -306,54 +323,16 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             e.target.value = "";
           }}
         />
-        {current?.kind === "layout" && (
+        {isLayout && (
           <>
-            <h3>Dados do projeto (todas as folhas)</h3>
-            <div className="form-grid">
-              {PROJECT_FIELDS.map((f) => (
-                <label key={f.key}>
-                  {f.label}
-                  <input
-                    value={projectStamp[f.key] ?? ""}
-                    list={f.key === "fase" ? "carimbo-fases" : undefined}
-                    onChange={(e) => onProjectStamp((s) => ({ ...s, [f.key]: e.target.value }), f.key)}
-                  />
-                </label>
-              ))}
-              {(["responsavel", "coordenador", "desenhista"] as const).map((k) => (
-                <label key={k} title="Padrão das folhas (cada folha pode trocar)">
-                  {k === "responsavel" ? "Responsável" : k === "coordenador" ? "Coordenador" : "Desenhista"} (padrão)
-                  <input value={projectStamp[k] ?? ""} onChange={(e) => onProjectStamp((s) => ({ ...s, [k]: e.target.value }), k)} />
-                </label>
-              ))}
+            <div className="panel-head">
+              <h3>Dados do empreendimento (todas as folhas)</h3>
+              <button className="btn small" onClick={() => setEditProject(true)}>
+                Editar…
+              </button>
             </div>
-            <datalist id="carimbo-fases">
-              {PHASES.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-            <div className="logo-row">
-              {(
-                [
-                  ["Logo do cliente (deste projeto)", projectStamp.logoCliente, (u: string | null) => onProjectStamp((s) => ({ ...s, logoCliente: u ?? undefined }))],
-                  ["Logo da Interativa (todos os projetos, neste computador)", officeLogo, (u: string | null) => setMessage(setOfficeLogo(u))],
-                ] as [string, string | null | undefined, (u: string | null) => void][]
-              ).map(([label, url, apply]) => (
-                <div key={label} className="logo-slot">
-                  <div className="field-label">{label}</div>
-                  {url ? <img src={url} alt={label} /> : <div className="muted small">sem imagem</div>}
-                  <div className="inline-row">
-                    <button className="btn small" onClick={() => pickImage(apply)}>
-                      {url ? "Trocar" : "Inserir imagem"}
-                    </button>
-                    {url && (
-                      <button className="link danger-link" onClick={() => apply(null)}>
-                        remover
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+            <div className="muted small">
+              {[projectStamp.cliente, projectStamp.empreendimento, projectStamp.fase].filter(Boolean).join(" · ") || "Ainda não preenchidos: clique em Editar para informar cliente, empreendimento, endereço, fase e os logos."}
             </div>
             <h3>Esta folha</h3>
             <div className="form-grid">
@@ -363,7 +342,11 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                   <input
                     value={stamp[f.key] ?? ""}
                     placeholder={
-                      f.key === "arquivo"
+                      f.key === "titulo1"
+                        ? sheet.info.conteudo || sheet.name
+                        : f.key === "folha"
+                          ? sheet.info.folha
+                        : f.key === "arquivo"
                         ? (docName ? docName.replace(/_/g, "-") : "")
                         : f.key === "responsavel" || f.key === "coordenador" || f.key === "desenhista"
                           ? (projectStamp[f.key] ?? "")
@@ -419,7 +402,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             )}
           </>
         )}
-        {current?.kind !== "layout" && (
+        {!isLayout && (
         <div className="form-grid">
           {(
             [
@@ -447,25 +430,86 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
         <details className="small">
           <summary>Como preparar o carimbo do empreendimento</summary>
           <p className="muted">
-            <b>Carimbo padronizado (.json)</b>: o modelo é montado a partir da imagem ou do DXF do escritório e o app desenha o carimbo. Os dados
-            do projeto (cliente, empreendimento, endereço, código, disciplina, fase e logos) valem para todas as folhas; título, folha, arquivo,
-            pessoas e revisões são de cada folha.
+            O carimbo padrão do app já tem os campos. Para usar o do escritório, importe um <b>DXF</b> (texto ou binário, desenhado em mm, 1:1) ou{" "}
+            <b>SVG</b> em que os textos das células tenham o nome do campo: CLIENTE, EMPREENDIMENTO, ENDEREÇO, CÓDIGO, INSTALAÇÕES, FASE, TÍTULO 1,
+            TÍTULO 2, TÍTULO 3, FOLHA, REVISÃO, ESCALA, ARQUIVO, RESPONSÁVEL, COORDENADOR, DESENHISTA; LOGO CLIENTE e LOGO para as áreas dos logos; e uma linha de exemplo da tabela
+            de revisões (R00, data, descrição). O app reconhece as células e passa a preencher o carimbo com os dados acima.
           </p>
           <p className="muted">
-            Também é possível importar o carimbo pronto em <b>DXF</b> (no AutoCAD: Salvar como › DXF, desenhado em mm, 1:1), <b>SVG</b> ou imagem <b>PNG/JPG</b>. Ele
-            é posicionado no canto inferior direito da folha e fica guardado neste computador para as próximas folhas.
-          </p>
-          <p className="muted">
-            Nos textos do DXF/SVG, escreva campos entre chaves duplas para preenchimento automático:{" "}
-            {STANDARD_FIELDS.map((f) => `{{${f.key}}}`).join(", ")}. Qualquer outro nome, como {"{{cliente}}"} ou {"{{art}}"}, vira um campo
-            para preencher aqui.
+            Também dá para usar campos entre chaves duplas nos textos, como {STANDARD_FIELDS.slice(0, 4).map((f) => `{{${f.key}}}`).join(", ")}: qualquer
+            outro nome, como {"{{art}}"}, vira um campo para preencher aqui. Imagens PNG/JPG entram como estão, sem campos.
           </p>
         </details>
       </section>
 
+      {editProject && (
+        <div className="dlg-backdrop" style={{ position: "fixed" }} role="dialog" aria-modal="true" aria-label="Dados do empreendimento" onClick={(e) => e.target === e.currentTarget && setEditProject(false)}>
+          <div className="dlg" style={{ width: "min(640px, 100%)" }}>
+            <div className="panel-head">
+              <h2>Dados do empreendimento</h2>
+              <button className="btn" onClick={() => setEditProject(false)}>
+                Fechar
+              </button>
+            </div>
+            <p className="muted small">Valem para o carimbo de todas as folhas deste projeto. Responsável, coordenador e desenhista são o padrão: cada folha pode trocar.</p>
+            <div className="form-grid">
+              {PROJECT_FIELDS.map((f) => (
+                <label key={f.key}>
+                  {f.label}
+                  <input
+                    value={projectStamp[f.key] ?? ""}
+                    list={f.key === "fase" ? "carimbo-fases" : undefined}
+                    onChange={(e) => onProjectStamp((s) => ({ ...s, [f.key]: e.target.value }), f.key)}
+                  />
+                </label>
+              ))}
+              {(["responsavel", "coordenador", "desenhista"] as const).map((k) => (
+                <label key={k} title="Padrão das folhas (cada folha pode trocar)">
+                  {k === "responsavel" ? "Responsável" : k === "coordenador" ? "Coordenador" : "Desenhista"} (padrão)
+                  <input value={projectStamp[k] ?? ""} onChange={(e) => onProjectStamp((s) => ({ ...s, [k]: e.target.value }), k)} />
+                </label>
+              ))}
+            </div>
+            <datalist id="carimbo-fases">
+              {PHASES.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            <div className="logo-row">
+              {(
+                [
+                  ["Logo do cliente (deste projeto)", projectStamp.logoCliente, (u: string | null) => onProjectStamp((s) => ({ ...s, logoCliente: u ?? undefined }))],
+                  ["Logo da Interativa (todos os projetos, neste computador)", officeLogo, (u: string | null) => setMessage(setOfficeLogo(u))],
+                ] as [string, string | null | undefined, (u: string | null) => void][]
+              ).map(([label, url, apply]) => (
+                <div key={label} className="logo-slot">
+                  <div className="field-label">{label}</div>
+                  {url ? <img src={url} alt={label} /> : <div className="muted small">sem imagem</div>}
+                  <div className="inline-row">
+                    <button className="btn small" onClick={() => pickImage(apply)}>
+                      {url ? "Trocar" : "Inserir imagem"}
+                    </button>
+                    {url && (
+                      <button className="link danger-link" onClick={() => apply(null)}>
+                        remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="btn-row wrap">
         <button className="btn primary" onClick={exportPdf}>
           Exportar PDF
+        </button>
+        <button className="btn" onClick={exportSheetDwg} title="Folha inteira em DWG (mm, 1:1), pelo ODA File Converter instalado">
+          Exportar DWG
+        </button>
+        <button className="btn" onClick={exportSheetDxf} title="Folha inteira em DXF (mm, 1:1): quadro, vistas, legenda, carimbo e marcas de dobra">
+          Exportar DXF
         </button>
         <button className="btn" onClick={exportSvg}>
           Exportar SVG
@@ -478,7 +522,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
         )}
       </div>
       {message && <div className="status small">{message}</div>}
-      <p className="muted small">O DXF é exportado por vista (botão DXF de cada uma), em escala real. A simbologia elétrica segue a prática baseada na NBR 5444; confira com o padrão gráfico do escritório antes de emitir.</p>
+      <p className="muted small">DXF/DWG da folha: tudo em mm de papel (1:1); vistas 3D e logos entram só como contorno. Para o desenho de uma vista em escala real, use o botão DXF da vista. A simbologia elétrica segue a prática baseada na NBR 5444; confira com o padrão gráfico do escritório antes de emitir.</p>
     </div>
   );
 }

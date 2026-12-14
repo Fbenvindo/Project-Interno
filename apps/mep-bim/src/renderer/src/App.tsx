@@ -74,7 +74,7 @@ import { levelBelow, applyInstall, boxElements, ceilingBoxKind, boxIndexOf, boxP
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useOfficeLogo, useTitleBlocks } from "./planta/titleBlocks";
-import { stampValues } from "../../core/plan/titleLayout";
+import { DEFAULT_TITLE_BLOCK, stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
@@ -525,11 +525,20 @@ export function App() {
     // Carimbo padronizado: globais do projeto + folha; escala pelas vistas (na montagem da folha).
     const revs = sheet.stamp?.revisoes ?? [];
     const stamp = {
-      values: stampValues(store.stamp, sheet.stamp ?? {}, { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined }),
+      values: (() => {
+        // Folhas antigas (campos Projeto/Conteúdo/Folha…): servem de padrão para o carimbo com campos.
+        const s0 = sheet.stamp ?? {};
+        const v = stampValues(
+          { ...store.stamp, empreendimento: store.stamp.empreendimento || sheet.info.projeto || undefined },
+          { ...s0, titulo1: s0.titulo1 || info.conteudo, folha: s0.folha || sheet.info.folha || undefined, responsavel: s0.responsavel || sheet.info.responsavel || undefined },
+          { escala: "", arquivo: meta ? `${docCode(store.cde.coding, meta)}-${revs[revs.length - 1]?.rev ?? meta.revisao}` : undefined },
+        );
+        return { ...v, revisao: v.revisao || info.revisao || "" };
+      })(),
       revisions: revs,
       logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
     };
-    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? null, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg);
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds });
     return { result, drawings };
   }, [model, planModel, meshById, store.points, store.runs, store.drafts, store.views, store.disciplines, boxes, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, hiddenFor, ghostFor, store.doors, store.cde, store.sheets, sheetDefaults, store.underlays, store.visibility, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);

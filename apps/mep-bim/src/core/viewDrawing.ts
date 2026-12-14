@@ -205,6 +205,8 @@ export interface SheetDef {
   cde?: import("./cde").DocMeta;
   /** Campos e revisões do carimbo padronizado desta folha. */
   stamp?: import("./plan/titleLayout").SheetStamp;
+  /** Marcas de dobra (NBR 16752) nas margens; padrão: sim. */
+  folds?: boolean;
 }
 
 let sheetSeq = 0;

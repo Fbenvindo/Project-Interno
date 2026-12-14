@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { foldMarks, FOLDS, renderSheetViews, SHEETS } from "../src/core/plan/sheet";
+import { DEFAULT_TITLE_BLOCK } from "../src/core/plan/titleLayout";
+import { sheetSvgToDxf } from "../src/core/plan/svgToDxf";
+import { readDxf } from "../src/core/dxf/readDxf";
+
+const info = {
+  projeto: "",
+  conteudo: "",
+  responsavel: "",
+  data: "",
+  folha: "",
+  revisao: "",
+  stamp: { values: { cliente: "ACME ÇÃO", titulo1: "PLANTA BAIXA", folha: "01/02" }, revisions: [{ rev: "R00", data: "01/12/2026", descricao: "EMISSÃO INICIAL" }], logos: {} },
+};
+
+describe("folha: dobras, carimbo padrão e DXF", () => {
+  it("dobras da NBR 16752 somam o formato e deixam painéis de até 210 × 297", () => {
+    for (const f of ["A0", "A1", "A2", "A3"] as const) {
+      const F = FOLDS[f]!;
+      const xs = [0, ...F.v, SHEETS[f].w];
+      for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeLessThanOrEqual(210);
+      const ys = [0, ...F.h, SHEETS[f].h];
+      for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeLessThanOrEqual(297);
+      expect(ys[ys.length - 1] - ys[ys.length - 2]).toBe(297); // painel de baixo (com o carimbo) com 297
+      expect(xs[xs.length - 1] - xs[xs.length - 2]).toBeLessThanOrEqual(192); // painel da frente
+    }
+    expect(foldMarks("A4")).toBe("");
+    expect(renderSheetViews([], "A1", info).svg).toContain('id="dobras"');
+    expect(renderSheetViews([], "A1", info, null, null, { folds: false }).svg).not.toContain('id="dobras"');
+  });
+
+  it("carimbo padrão preenche os campos e a folha vira DXF em mm", () => {
+    const r = renderSheetViews([{ id: "v", title: "PLANTA", subtitle: "ESCALA 1:50", image: { href: "data:image/png;base64,AA", widthMm: 200, aspect: 2 } }], "A1", info, DEFAULT_TITLE_BLOCK);
+    expect(r.svg).toContain(">ACME ÇÃO<");
+    expect(r.svg).toContain(">PLANTA BAIXA<");
+    expect(r.svg).toContain(">EMISSÃO INICIAL<");
+    const dxf = sheetSvgToDxf(r.svg, SHEETS.A1.h);
+    const d = readDxf(dxf);
+    const texts = d.items.filter((i) => i.k === "tx").map((i) => (i.k === "tx" ? i.text : ""));
+    expect(texts).toContain("ACME ÇÃO");
+    expect(texts).toContain("PLANTA BAIXA");
+    expect(texts).toContain("PLANTA");
+    const layers = new Set(d.items.map((i) => i.layer));
+    for (const l of ["FOLHA", "CARIMBO", "DOBRAS", "IMAGENS", "VISTA-1"]) expect(layers).toContain(l);
+    // Quadro: de 25 a 831 em x, 10 a 584 em y (Y para cima no DXF).
+    const xs = d.items.flatMap((i) => (i.k === "pl" ? i.pts.map((p) => p[0]) : []));
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(841);
+    // Carimbo no canto inferior direito.
+    const cli = d.items.find((i) => i.k === "tx" && i.text === "ACME ÇÃO");
+    expect(cli && cli.k === "tx" && cli.p[0] > 600 && cli.p[1] < 120).toBe(true);
+  });
+});

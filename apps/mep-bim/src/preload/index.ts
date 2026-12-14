@@ -12,6 +12,7 @@ const api: DesktopApi = {
   openTextFile: (filters) => ipcRenderer.invoke("file:openText", filters),
   openDrawings: () => ipcRenderer.invoke("file:openDrawings"),
   savePdf: (req) => ipcRenderer.invoke("file:savePdf", req),
+  saveDwg: (req) => ipcRenderer.invoke("file:saveDwg", req),
   pdfBytes: (req) => ipcRenderer.invoke("file:pdfBytes", req),
   http: (req) => ipcRenderer.invoke("net:http", req),
   license: {
