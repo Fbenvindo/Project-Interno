@@ -1461,6 +1461,8 @@ export function cornerWallLink(
  * na parede); "lateral" sai pela lateral e entra por cima/baixo; "vertical", o contrário.
  */
 export type WallLinkPath = "piso-teto" | "lateral" | "vertical";
+/** Desvio de uma caixa no caminho entre duas caixas da mesma parede e altura. */
+export type WallDetour = "fundo" | "cima" | "baixo";
 
 /**
  * Dois pontos de parede na mesma parede (ex.: duas tomadas): o eletroduto vai de uma caixa à
@@ -1481,6 +1483,8 @@ export function sameWallLink(
     dia?: number;
     heights?: boolean;
     path?: WallLinkPath;
+    /** Caixa da mesma parede no caminho (mesma altura): desvia por trás (fundo, padrão), por cima ou por baixo. */
+    detour?: WallDetour;
     /** Cota (Y) dos horizontais no piso e na laje do teto, para o caminho "piso-teto". */
     levels?: { piso: number; teto: number };
   } = {},
@@ -1531,6 +1535,8 @@ export function sameWallLink(
     const ta = dot(ca, r);
     const tb = dot(cb, r);
     let back = Infinity;
+    let obstTop = -Infinity;
+    let obstBot = Infinity;
     for (const o of opts.others ?? []) {
       if (o === a || o === b || ("id" in a && o.id === (a as PlacedPoint).id) || ("id" in b && o.id === (b as PlacedPoint).id)) continue;
       const bo = embeddedBox(o);
@@ -1542,6 +1548,19 @@ export function sameWallLink(
       if (to + half <= Math.min(ta, tb) || to - half >= Math.max(ta, tb)) continue;
       if (Math.abs(bo.center[1] - y) >= bo.size[1] / 2 + dia / 2 + 0.005) continue;
       back = Math.min(back, dot(bo.center, n) - bo.size[2] / 2);
+      obstTop = Math.max(obstTop, bo.center[1] + bo.size[1] / 2);
+      obstBot = Math.min(obstBot, bo.center[1] - bo.size[1] / 2);
+    }
+    if (back < Infinity && (opts.detour === "cima" || opts.detour === "baixo")) {
+      // Desvio por cima (ou por baixo) da caixa no caminho: sai pelo topo (base) das caixas,
+      // passa acima (abaixo) dela, na parede, e entra pelo topo (base) da outra.
+      const up = opts.detour === "cima";
+      const clear = dia / 2 + 0.005;
+      const ends = [ba, bb].map((bx) => bx.center[1] + ((up ? 1 : -1) * bx.size[1]) / 2);
+      const yd = up ? Math.max(obstTop + clear, ...ends.map((e) => e + 0.05)) : Math.min(obstBot - clear, ...ends.map((e) => e - 0.05));
+      const ea: Vec3 = [ca[0], ends[0], ca[2]];
+      const eb: Vec3 = [cb[0], ends[1], cb[2]];
+      return { vertices: [ea, [ca[0], yd, ca[2]], [cb[0], yd, cb[2]], eb], mode: "alvenaria" };
     }
     if (back < Infinity) {
       const fa: Vec3 = [ca[0] - n[0] * (ba.size[2] / 2), y, ca[2] - n[2] * (ba.size[2] / 2)];
