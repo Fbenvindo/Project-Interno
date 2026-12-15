@@ -818,6 +818,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   // Botão direito sobre um elemento (em Selecionar): arrasta a seleção para movê-la.
   const [moveDrag, setMoveDrag] = useState<{ a: P2; b: P2 } | null>(null);
   const moveDragRef = useRef<{ a: P2 } | null>(null);
+  // Botão esquerdo sobre um elemento: pressionar e arrastar move (depois de alguns pixels); soltar sem
+  // arrastar é o clique de seleção.
+  const pressRef = useRef<{ id: number; x: number; y: number; a: P2; add: boolean } | null>(null);
   // O ortogonal, o passo (PASSO/F9) e o polar já vêm do encaixe; aqui só arredonda a 0,1 mm.
   const moveDelta = (a: P2, b: P2): P2 => [Math.round((b[0] - a[0]) * 1e4) / 1e4, Math.round((b[1] - a[1]) * 1e4) / 1e4];
   // ---- Alças de cotas e linhas selecionadas (arrastar a ponta ou a linha de cota) ------------------
@@ -1002,6 +1005,16 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       setVb({ x: cx - W / 2, y: cy - Hh / 2, w: W, h: Hh });
       return;
     }
+    // Pressionar sobre um elemento (Selecionar): arrastar move o elemento (e a seleção de que faz parte).
+    if (e.button === 0 && selectMode && onMoveBy && !isSection && !zoomWin && !viewer.getPlacementHandler()) {
+      const pm = toModel(e.clientX, e.clientY);
+      const id = hitAt(e.clientX, e.clientY, pm);
+      if (id != null) {
+        pressRef.current = { id, x: e.clientX, y: e.clientY, a: resolvePointSelect(e.clientX, e.clientY), add: e.ctrlKey || e.metaKey || e.shiftKey };
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     if (e.button === 2 && selectMode && onMoveBy && !isSection) {
       const pm = toModel(e.clientX, e.clientY);
       const id = hitAt(e.clientX, e.clientY, pm);
@@ -1041,6 +1054,19 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       const g = grips.find((x) => x.key === gripRef.current!.key);
       // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
       setGripDrag({ key: gripRef.current.key, p: resolvePointSelect(e.clientX, e.clientY, gripRef.current.key === "at" ? undefined : g?.p, e.shiftKey) });
+      return;
+    }
+    const pr = pressRef.current;
+    if (pr && e.buttons & 1) {
+      if (!moveDragRef.current) {
+        if (Math.hypot(e.clientX - pr.x, e.clientY - pr.y) <= 4) return;
+        // Começou a arrastar: o elemento entra na seleção (sozinho, se não fazia parte dela).
+        if (!selection.includes(pr.id)) onPick(pr.id, pr.add);
+        moveDragRef.current = { a: pr.a };
+      }
+      const b = resolvePointSelect(e.clientX, e.clientY, pr.a, e.shiftKey);
+      const dd = moveDelta(pr.a, b);
+      setMoveDrag({ a: pr.a, b: [pr.a[0] + dd[0], pr.a[1] + dd[1]] });
       return;
     }
     if (moveDragRef.current && e.buttons & 2) {
@@ -1116,6 +1142,15 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         store.setDrafts((ds) => ds.map((x) => (x.id === next.id ? next : x)));
       }
       return;
+    }
+    const pr = pressRef.current;
+    if (pr) {
+      pressRef.current = null;
+      if (!moveDragRef.current) {
+        // Não arrastou: clique de seleção.
+        onPick(pr.id, pr.add);
+        return;
+      }
     }
     if (moveDragRef.current) {
       const a = moveDragRef.current.a;
@@ -1241,6 +1276,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     ? `${selection.map((id) => `#editor-planta [data-id="${id}"]`).join(",")}{stroke:#00a3c4 !important}` +
       `${selection.map((id) => `#editor-planta text[data-id="${id}"]`).join(",")}{fill:#00a3c4 !important;stroke:none !important}`
     : "";
+  // Arrastando para mover: a seleção acompanha o cursor (prévia; o modelo muda ao soltar).
+  const dragGhost =
+    moveDrag && selection.length
+      ? (() => {
+          const [a, b] = [T.to(moveDrag.a), T.to(moveDrag.b)];
+          return `${selection.map((id) => `#editor-planta [data-id="${id}"]`).join(",")}{translate:${f3(b[0] - a[0])}px ${f3(-(b[1] - a[1]))}px;opacity:.8}`;
+        })()
+      : "";
 
   const toolSvg = planTool
     ? (() => {
@@ -1280,7 +1323,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (!editDraftText(e.clientX, e.clientY)) fit();
       }}
     >
-      <style>{highlight + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
+      <style>{highlight + dragGhost + (moveDrag ? "#editor-planta{cursor:move}" : "") + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
       <svg id="editor-planta" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%">
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="#ffffff" />
         <g dangerouslySetInnerHTML={{ __html: baseSvg }} />
