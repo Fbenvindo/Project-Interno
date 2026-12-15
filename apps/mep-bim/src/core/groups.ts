@@ -322,3 +322,137 @@ export function readGroups(raw: unknown, fromFile: (v: Vec3) => Vec3): GroupData
     .map((i) => ({ id: i.id, typeId: i.tipo, origin: fromFile(i.origem), rotation: Number(i.giro) || 0, mirror: !!i.espelhada, members: i.membros.map(String) }));
   return { types: types.filter((t) => instances.some((i) => i.typeId === t.id)), instances };
 }
+
+// ---- Bloco: transformação da cópia acompanha o movimento -----------------------------------
+
+type Pair = [Vec3, Vec3];
+const lin = (m: number[], v: [number, number]): [number, number] => [m[0] * v[0] + m[1] * v[1], m[2] * v[0] + m[3] * v[1]];
+
+/**
+ * A cópia movida, girada ou espelhada como um bloco (todos os membros com o mesmo movimento
+ * rígido): a origem, o giro e o espelhamento dela acompanham, para que editar o grupo depois
+ * continue correto. Cópias alteradas só em parte (edição) ficam como estão.
+ */
+export function syncGroupTransforms(groups: GroupData, prevPoints: PlacedPoint[], prevRuns: Run[], points: PlacedPoint[], runs: Run[]): GroupData {
+  if (!groups.instances.length) return groups;
+  const pp = new Map(prevPoints.map((p) => [p.guid, p]));
+  const pr = new Map(prevRuns.map((r) => [r.guid, r]));
+  const np = new Map(points.map((p) => [p.guid, p]));
+  const nr = new Map(runs.map((r) => [r.guid, r]));
+  let changed = false;
+  const instances = groups.instances.map((inst) => {
+    const pairs: Pair[] = [];
+    for (const g of inst.members) {
+      const a = pp.get(g);
+      const b = np.get(g);
+      if (a && b) {
+        if (a === b) continue;
+        pairs.push([a.position, b.position]);
+        continue;
+      }
+      const ra = pr.get(g);
+      const rb = nr.get(g);
+      if (ra && rb) {
+        if (ra === rb) continue;
+        if (ra.vertices.length !== rb.vertices.length) return inst;
+        ra.vertices.forEach((v, i) => pairs.push([v, rb.vertices[i]]));
+        continue;
+      }
+      return inst;
+    }
+    // Só vale se todos os membros mudaram (os que não mudaram não entram em `pairs`).
+    const moved = inst.members.every((g) => (pp.get(g) && pp.get(g) !== np.get(g)) || (pr.get(g) && pr.get(g) !== nr.get(g)));
+    if (!pairs.length || !moved) return inst;
+    const dy = pairs[0][1][1] - pairs[0][0][1];
+    if (pairs.some(([a, b]) => Math.abs(b[1] - a[1] - dy) > 1e-4)) return inst;
+    const [A, A2] = pairs[0];
+    let B: Pair | null = null;
+    let best = 0.01;
+    for (const q of pairs) {
+      const d = Math.hypot(q[0][0] - A[0], q[0][2] - A[2]);
+      if (d > best) (best = d), (B = q);
+    }
+    const xz = (p: Vec3, o: Vec3): [number, number] => [p[0] - o[0], p[2] - o[2]];
+    const cands: { m: number[]; flip: boolean }[] = [];
+    if (!B) cands.push({ m: [1, 0, 0, 1], flip: false });
+    else {
+      const u = xz(B[0], A);
+      const v = xz(B[1], A2);
+      const t = Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]);
+      cands.push({ m: [Math.cos(t), -Math.sin(t), Math.sin(t), Math.cos(t)], flip: false });
+      const f = Math.atan2(v[1], v[0]) + Math.atan2(u[1], u[0]);
+      cands.push({ m: [Math.cos(f), Math.sin(f), Math.sin(f), -Math.cos(f)], flip: true });
+    }
+    const fit = cands.find(({ m }) =>
+      pairs.every(([a, b]) => {
+        const q = lin(m, xz(a, A));
+        return Math.hypot(A2[0] + q[0] - b[0], A2[2] + q[1] - b[2]) < 1e-3;
+      }),
+    );
+    if (!fit) return inst;
+    const map = (p: Vec3): Vec3 => {
+      const q = lin(fit.m, xz(p, A));
+      return [A2[0] + q[0], p[1] + dy, A2[2] + q[1]];
+    };
+    const origin = map(inst.origin);
+    const mirror = inst.mirror !== fit.flip;
+    // Direção do X local na cena, depois do movimento → giro (com o espelhamento novo).
+    const ux = toWorld(inst, [1, 0, 0]);
+    const u = lin(fit.m, xz(ux, inst.origin));
+    const sx = mirror ? -1 : 1;
+    const rotation = Math.atan2(-u[1] * sx, u[0] * sx);
+    changed = true;
+    return { ...inst, origin, rotation, mirror };
+  });
+  return changed ? { ...groups, instances } : groups;
+}
+
+/** Ids (pontos e segmentos de trechos) de cada membro de grupo → todos os ids da sua cópia. */
+export function groupBlocks(groups: GroupData, points: PlacedPoint[], runs: Run[], segId: (runId: number, i: number) => number): Map<number, number[]> {
+  const out = new Map<number, number[]>();
+  for (const inst of groups.instances) {
+    const ids: number[] = [];
+    for (const m of instanceMembers(inst, points, runs)) {
+      if (m?.kind === "p") ids.push(m.point.id);
+      else if (m?.kind === "r") m.run.vertices.slice(1).forEach((_, i) => ids.push(segId(m.run.id, i)));
+    }
+    for (const id of ids) out.set(id, ids);
+  }
+  return out;
+}
+
+// ---- Acrescentar ao grupo e ponto de inserção ----------------------------------------------
+
+/**
+ * Acrescenta pontos e trechos soltos (`guids`) a uma cópia do grupo: entram nela e as demais
+ * cópias ganham os equivalentes, na mesma posição relativa (como concluir uma edição).
+ */
+export function addToGroup(part: ProjectPart, instanceId: string, guids: string[], levels: StoreyLevel[]): ProjectPart {
+  if (!guids.length) return part;
+  return finishEdit(part, instanceId, guids, levels);
+}
+
+/**
+ * Novo ponto de inserção do grupo, escolhido na cópia `instanceId` (ponto `p` da cena; a altura
+ * da origem fica no piso). Nenhum elemento sai do lugar: a origem de todas as cópias passa para
+ * o ponto equivalente, e as próximas cópias são inseridas por ele.
+ */
+export function setInsertionPoint(groups: GroupData, instanceId: string, p: Vec3): GroupData {
+  const inst = groups.instances.find((i) => i.id === instanceId);
+  if (!inst) return groups;
+  const l = toLocal(inst, p);
+  const L: Vec3 = [l[0], 0, l[2]];
+  return { ...groups, instances: groups.instances.map((i) => (i.typeId === inst.typeId ? { ...i, origin: toWorld(i, L) } : i)) };
+}
+
+/** Cópia do grupo mais próxima (em planta) de um ponto. */
+export function nearestCopy(groups: GroupData, typeId: string, p: Vec3): GroupInstance | null {
+  let best: GroupInstance | null = null;
+  let d = Infinity;
+  for (const i of groups.instances) {
+    if (i.typeId !== typeId) continue;
+    const di = Math.hypot(i.origin[0] - p[0], i.origin[2] - p[2]);
+    if (di < d) (d = di), (best = i);
+  }
+  return best;
+}

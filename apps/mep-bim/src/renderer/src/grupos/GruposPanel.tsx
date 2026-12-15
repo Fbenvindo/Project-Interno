@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { COMPONENT_BY_ID } from "../../../core/library";
 import { pointSize, storeyAt, type StoreyLevel } from "../../../core/points";
 import { runIdOfElement, segmentElementId } from "../../../core/runs";
-import { angleToLocal, angleToWorld, createGroup, deleteCopy, instanceMembers, instanceOfGuid, placeCopy, renameGroup, toLocal, toWorld, ungroup, type GroupInstance } from "../../../core/groups";
+import { addToGroup, angleToLocal, angleToWorld, createGroup, deleteCopy, instanceMembers, instanceOfGuid, nearestCopy, placeCopy, renameGroup, setInsertionPoint, toLocal, toWorld, ungroup, type GroupInstance } from "../../../core/groups";
 import type { Vec3 } from "../../../core/types";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { PreviewItem, Viewer } from "../viewer/Viewer";
@@ -48,6 +48,29 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
     const g = sel.points[0]?.guid ?? sel.runs[0]?.guid;
     return g ? instanceOfGuid(groups, g) : null;
   }, [sel, groups]);
+  /** Pontos e trechos da seleção que não são de nenhum grupo (podem ser acrescentados a um). */
+  const loose = useMemo(() => [...sel.points.map((p) => p.guid), ...sel.runs.map((r) => r.guid)].filter((g) => !instanceOfGuid(groups, g)), [sel, groups]);
+  /** Cópia da seleção (do grupo `typeId`) ou a mais próxima dos elementos soltos selecionados. */
+  const targetCopy = (typeId: string): GroupInstance | null => {
+    for (const g of [...sel.points.map((p) => p.guid), ...sel.runs.map((r) => r.guid)]) {
+      const i = instanceOfGuid(groups, g);
+      if (i?.typeId === typeId) return i;
+    }
+    const pts = [...sel.points.filter((p) => loose.includes(p.guid)).map((p) => p.position), ...sel.runs.filter((r) => loose.includes(r.guid)).flatMap((r) => r.vertices)];
+    if (!pts.length) return null;
+    const c: Vec3 = [pts.reduce((s, p) => s + p[0], 0) / pts.length, 0, pts.reduce((s, p) => s + p[2], 0) / pts.length];
+    return nearestCopy(groups, typeId, c);
+  };
+  const addSelection = (typeId: string) => {
+    const inst = targetCopy(typeId);
+    if (!inst || !loose.length) return;
+    const n = loose.length;
+    store.mutate((cur) => ({ ...cur, ...addToGroup(cur, inst.id, loose, storeyLevels) }));
+    const others = groups.instances.filter((i) => i.typeId === typeId).length - 1;
+    onMessage(`${n} elemento(s) acrescentado(s) ao grupo${others ? `; as outras ${others} cópia(s) também os receberam` : ""}.`);
+  };
+  /** Escolha do ponto de inserção do grupo (na cópia dada). */
+  const [basePick, setBasePick] = useState<string | null>(null);
   const levelOf = (y: number) => {
     const n = storeyAt(y, storeyLevels);
     return storeyLevels.find((s) => s.name === n)?.level ?? 0;
@@ -142,6 +165,38 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
   }, [viewer, placing?.typeId]);
   useEffect(() => viewer?.refreshPlacement(), [viewer, placing?.rotation, placing?.mirror]);
 
+  // ---- Ponto de inserção: clique na planta ou no 3D --------------------------------------
+  useEffect(() => {
+    if (!viewer || !basePick) return;
+    const mark = (p: Vec3, ok: boolean): PreviewItem[] => [
+      { kind: "segmento", profile: "circular", width: 0.02, height: 0.02, start: [p[0] - 0.25, p[1], p[2]], end: [p[0] + 0.25, p[1], p[2]], ok },
+      { kind: "segmento", profile: "circular", width: 0.02, height: 0.02, start: [p[0], p[1], p[2] - 0.25], end: [p[0], p[1], p[2] + 0.25], ok },
+    ];
+    viewer.setPlacementHandler({
+      surface: () => "piso",
+      hover(hit, ctx) {
+        const inst = live.current.store.groups.instances.find((i) => i.id === basePick);
+        const cur = inst ? mark(inst.origin, false) : [];
+        const p = ctx.objectPoint ?? hit?.point;
+        return p ? [...cur, ...mark([p[0], inst?.origin[1] ?? p[1], p[2]], true)] : cur;
+      },
+      click(hit, ctx) {
+        const p = ctx.objectPoint ?? hit?.point;
+        if (!p) return;
+        live.current.store.mutate((cur) => ({ ...cur, groups: setInsertionPoint(cur.groups, basePick, p) }));
+        setBasePick(null);
+        onMessage("Ponto de inserção do grupo definido: as próximas cópias são inseridas por ele (nenhum elemento saiu do lugar).");
+      },
+    });
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setBasePick(null);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      viewer.setPlacementHandler(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewer, basePick]);
+
   /** Repete o grupo nos pavimentos marcados, na mesma posição em planta. */
   const copyToFloors = (typeId: string) => {
     const type = groups.types.find((t) => t.id === typeId);
@@ -198,6 +253,13 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
               title="Edite esta cópia; ao concluir, as demais acompanham"
             >
               Editar grupo
+            </button>
+            <button
+              className={`btn small ${basePick === selInstance.id ? "on" : ""}`}
+              onClick={() => setBasePick(basePick === selInstance.id ? null : selInstance.id)}
+              title="Clique na planta ou no 3D (num ponto, canto ou no piso) para definir o ponto por onde o grupo é inserido; Esc cancela"
+            >
+              {basePick === selInstance.id ? "Clique o ponto… (Esc)" : "Ponto de inserção"}
             </button>
             <button className="btn small" onClick={() => store.mutate((cur) => ({ ...cur, groups: ungroup(cur.groups, selInstance.id) }))} title="Os pontos e trechos ficam, fora do grupo">
               Desagrupar
@@ -261,6 +323,14 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
                 </button>
                 <button className="btn small" onClick={() => onSelect(copies.flatMap(idsOf))}>
                   Selecionar todas
+                </button>
+                <button
+                  className="btn small"
+                  disabled={!!editing || !loose.length}
+                  onClick={() => addSelection(t.id)}
+                  title="Acrescenta ao grupo os pontos e trechos selecionados que não são de grupo (entram na cópia selecionada ou na mais próxima; as outras cópias também os recebem)"
+                >
+                  Acrescentar seleção{loose.length ? ` (${loose.length})` : ""}
                 </button>
               </div>
               {isPlacing && placing && (

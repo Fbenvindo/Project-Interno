@@ -160,6 +160,26 @@ describe("caixas embutidas na mesma parede: L e desvio pelo fundo", () => {
     expect(ka[2] + 0.0125).toBeLessThan(backMid);
     for (const v of link.vertices) expect(v[1]).toBeCloseTo(0.3);
   });
+
+  it("caixa no caminho: desvio por cima ou por baixo dela, na parede", () => {
+    const a = box(0, 0.3);
+    const b = box(1.2, 0.3);
+    const mid = box(0.6, 0.3);
+    const top = 0.3 + 0.102 / 2; // topo da caixa 4×2 do meio
+    const cima = sameWallLink(a, b, D, { others: [a, mid, b], dia: 0.025, detour: "cima" })!;
+    expect(cima.vertices).toHaveLength(4);
+    const [ea, ka, kb, eb] = cima.vertices;
+    expect(ea[1]).toBeGreaterThan(0.3); // sai pelo topo
+    expect(ka[1] - 0.0125).toBeGreaterThan(top);
+    expect(kb[1]).toBeCloseTo(ka[1]);
+    expect(ka[0]).toBeCloseTo(0);
+    expect(kb[0]).toBeCloseTo(1.2);
+    expect(eb[1]).toBeGreaterThan(0.3);
+    expect(ka[2]).toBeCloseTo(ea[2]); // na parede, sem ir para trás
+    const baixo = sameWallLink(a, b, D, { others: [a, mid, b], dia: 0.025, detour: "baixo" })!;
+    expect(baixo.vertices[0][1]).toBeLessThan(0.3);
+    expect(baixo.vertices[1][1] + 0.0125).toBeLessThan(0.3 - 0.102 / 2);
+  });
 });
 
 describe("visibilidade por disciplina e transparência", () => {

@@ -58,6 +58,7 @@ import { levelBelow,
   typeAllowed,
   sameWallLink,
   type WallLinkPath,
+  type WallDetour,
   pointAnchor,
   wallNormalOf,
   isJunctionBox,
@@ -136,6 +137,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
   /** Caixas na parede em alturas diferentes: sai pela lateral (horizontal antes) ou por cima/baixo (vertical antes). */
   const [wallPath, setWallPath] = useState<WallLinkPath>("piso-teto");
+  const [wallDetour, setWallDetour] = useState<WallDetour>("fundo");
   /** Prumada: trecho vertical entre pavimentos, num clique (null = desenho normal). */
   const [riser, setRiser] = useState<Riser | null>(null);
   const conduit = isConduitType(type);
@@ -350,8 +352,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath };
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour };
   // O ponto do arco pendente vale só para o último vértice atual.
   useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
@@ -525,6 +527,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         dia: L.size.width / 1000,
         heights: true,
         path: L.wallPath,
+        detour: L.wallDetour,
         levels,
       });
     },
@@ -720,7 +723,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
             link.mode === "piso" || link.mode === "laje"
               ? `descendo/subindo na parede e ${link.mode === "piso" ? "pelo piso" : "pela laje do teto"}`
               : link.vertices.length === 4
-              ? "pelo fundo das caixas, desviando da caixa no caminho"
+              ? L.wallDetour === "cima"
+                ? "por cima da caixa no caminho"
+                : L.wallDetour === "baixo"
+                  ? "por baixo da caixa no caminho"
+                  : "pelo fundo das caixas, desviando da caixa no caminho"
               : link.vertices.length === 3
                 ? L.wallPath === "vertical"
                   ? "pela parede, saindo por cima/baixo da caixa"
@@ -1049,6 +1056,22 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                   </button>
                   <button className={wallPath === "vertical" ? "on" : ""} onClick={() => setWallPath("vertical")}>
                     Sai por cima/baixo
+                  </button>
+                </div>
+              </div>
+            )}
+            {conduit && (
+              <div className="field">
+                <span className="muted small">Caixa no caminho (mesma parede e altura)</span>
+                <div className="segmented" title="Desvio de uma caixa entre duas caixas ligadas pela parede">
+                  <button className={wallDetour === "fundo" ? "on" : ""} onClick={() => setWallDetour("fundo")}>
+                    Por trás
+                  </button>
+                  <button className={wallDetour === "cima" ? "on" : ""} onClick={() => setWallDetour("cima")}>
+                    Por cima
+                  </button>
+                  <button className={wallDetour === "baixo" ? "on" : ""} onClick={() => setWallDetour("baixo")}>
+                    Por baixo
                   </button>
                 </div>
               </div>
