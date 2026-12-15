@@ -19,7 +19,7 @@ import { runSystemColor } from "./systemColor";
 import { pontosAtivos } from "../hidr/catalogo";
 import type { PontoPeca } from "../hidr/pecas";
 import { assemblySymbol, pontosSymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
-import { assemblyCircuitLabels, assemblyKey, hasModuleWiring } from "../devices";
+import { assemblyCircuitLabels, assemblyKey, boxCircuitLabels, hasModuleWiring } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
@@ -535,8 +535,28 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Circuito: por módulo quando a caixa tem circuitos próprios ("3, 1a, 1b1"); luminária com o comando ("1a").
     const circ = String(p.params["Circuito"] ?? "");
     const cmd = String(p.params["Comando"] ?? "").trim();
+    // Caixas em alturas diferentes no mesmo ponto: o circuito de cada uma junto ao seu símbolo
+    // (na mesma caixa, separados por vírgula), não todos juntos na etiqueta do ponto.
+    const perBox =
+      labels.circuits && p.assembly && (p.assembly.extra?.length ?? 0) > 0 && !own && !(real && !symToo) && "boxSpans" in sym
+        ? boxCircuitLabels(p.assembly, p.height, hasModuleWiring(p.assembly) ? circ : circ ? `${circ}${cmd}` : "")
+        : null;
     const circText = p.assembly && hasModuleWiring(p.assembly) ? assemblyCircuitLabels(p.assembly, circ).join(", ") : circ ? `${circ}${cmd}` : "";
-    if (labels.circuits && circText) parts.push(circText);
+    if (perBox) {
+      const spans = (sym as unknown as { boxSpans: { mid: number; half: number }[] }).boxSpans;
+      const o = sym.footprint ? center : origin;
+      // Lado do texto: abaixo do risco (parede na vertical da planta) ou à direita (na horizontal).
+      let n: P2 = [f[1], -f[0]];
+      const horiz = Math.abs(f[0]) >= Math.abs(f[1]);
+      if (horiz ? n[1] > 0 : n[0] < 0) n = [-n[0], -n[1]];
+      perBox.forEach((ls, i) => {
+        const sp = spans[i];
+        if (!sp || !ls.length) return;
+        const dist = sp.half * m + (horiz ? textH * 1.1 : 0.6 * m);
+        const q: P2 = [o[0] + f[0] * sp.mid * m + n[0] * dist, o[1] + f[1] * sp.mid * m + n[1] * dist - (horiz ? 0 : textH / 3)];
+        prims.push({ t: "text", p: q, text: ls.join(", "), height: textH, anchor: horiz ? "middle" : "start", layer: `${prefix}-TEXTOS`, color, id: p.id });
+      });
+    } else if (labels.circuits && circText) parts.push(circText);
     // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
     const ident = String(p.params[IDENT_PARAM] ?? "").trim();
     if (parts.length || ident) {

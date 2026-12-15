@@ -331,7 +331,15 @@ export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
  * - Riscos e símbolos dos módulos: tamanho-base de 1:50, ampliados por `assemblyScaleFactor`.
  * - 4×2: um risco do meio da caixa. 4×4: risco único que se abre em dois.
  */
-export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50): Omit<SymbolDef, "description"> & { description: string } {
+export function assemblySymbol(
+  asm: DeviceAssembly,
+  heightMm: number,
+  scale = 50,
+): Omit<SymbolDef, "description"> & {
+  description: string;
+  /** Centro (ao longo do risco) e meia largura dos símbolos de cada caixa, mm de papel, da mais baixa à mais alta. */
+  boxSpans: { mid: number; half: number }[];
+} {
   const { lado, haste } = BOX_SYMBOL;
   const k = SYMBOL_SIZE * assemblyPaperFactor(scale);
   const boxes = assemblyBoxes(asm, heightMm);
@@ -349,7 +357,10 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
   // depois dela, o risco segue pelo meio até a próxima.
   const sym: SymbolPrim[] = [];
   let y = 0;
+  /** Faixa de cada caixa ao longo do risco (início e fim, tamanho-base) e meia largura dos símbolos. */
+  const spans: { a: number; b: number; half: number }[] = [];
   boxes.forEach((b, i) => {
+    const y0 = y;
     const level = heightLevel(b.height);
     const mods = b.modules.length ? b.modules : (["cego"] as ModuleKind[]);
     if (b.box !== "4x4") {
@@ -357,6 +368,7 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
       const st = stack(mods, level, 0, y + haste);
       sym.push(...st.prims);
       y = st.top;
+      spans.push({ a: y0 + haste, b: y, half: 2.4 });
       return;
     }
     const yb = y + haste / 2;
@@ -374,6 +386,7 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     }
     // Caixa seguinte: o risco sai do meio dos símbolos da 4×4 (sem o trecho entre a barra e eles).
     if (i < boxes.length - 1) sym.push({ t: "line", a: [0, y + haste], b: [0, top] });
+    spans.push({ a: y0 + haste, b: top, half: lado / 2 + 2.4 });
     y = top;
   });
   prims.push(...shiftPrims(scalePrims(sym, k), out));
@@ -383,5 +396,6 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     prims,
     labelOffset: out + (y + 1.8) * k,
     description: assemblyText(asm, heightMm),
+    boxSpans: spans.map((sp) => ({ mid: out + ((sp.a + sp.b) / 2) * k, half: sp.half * k })),
   };
 }
