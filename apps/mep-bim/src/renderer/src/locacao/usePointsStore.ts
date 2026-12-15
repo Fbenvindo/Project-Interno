@@ -22,7 +22,7 @@ import type { DoorOverride } from "../../../core/plan/build";
 import type { ArchElement } from "../../../core/arch";
 import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
-import { EMPTY_GROUPS, type GroupData } from "../../../core/groups";
+import { EMPTY_GROUPS, syncGroupTransforms, type GroupData } from "../../../core/groups";
 
 interface ProjectState {
   points: PlacedPoint[];
@@ -111,6 +111,11 @@ export function usePointsStore() {
       if (proj && next.points !== s.present.points) {
         const drafts = syncDims(next.drafts, s.present.points, next.points, proj);
         if (drafts !== next.drafts) next = { ...next, drafts };
+      }
+      // Cópia de grupo movida/girada/espelhada como bloco: a transformação dela acompanha.
+      if (next.groups.instances.length && (next.points !== s.present.points || next.runs !== s.present.runs)) {
+        const groups = syncGroupTransforms(next.groups, s.present.points, s.present.runs, next.points, next.runs);
+        if (groups !== next.groups) next = { ...next, groups };
       }
       if ((Object.keys(next) as (keyof ProjectState)[]).every((k) => next[k] === s.present[k])) return s;
       if (key && key === s.lastKey) return { ...s, present: next, future: [] };

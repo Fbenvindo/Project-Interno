@@ -49,7 +49,7 @@ import { newDraftId, setDimProjector } from "../../core/draft";
 import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
 import { VistaPanel } from "./shell/VistaPanel";
-import { connectedPairs, runElements, runIdOfElement, segmentIndexOf, runProperties } from "../../core/runs";
+import { connectedPairs, runElements, runIdOfElement, segmentElementId, segmentIndexOf, runProperties } from "../../core/runs";
 import { usePointsStore } from "./locacao/usePointsStore";
 import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type LinkMeta } from "../../ifc/federate";
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
@@ -93,7 +93,7 @@ import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
-import { finishEdit } from "../../core/groups";
+import { finishEdit, groupBlocks, instanceOfGuid } from "../../core/groups";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
 
@@ -174,9 +174,17 @@ export function App() {
   const [selection, setSelectionRaw] = useState<number[]>([]);
   /** Travados na vista ativa (Visibilidade nesta vista › cadeado): não entram na seleção. */
   const lockedRef = useRef<{ ids: Set<number>; notify: (n: number) => void }>({ ids: new Set(), notify: () => {} });
+  /** Grupos como bloco: id de um membro → todos os ids da sua cópia (null durante a edição do grupo). */
+  const blockRef = useRef<Map<number, number[]> | null>(null);
   const setSelection = useCallback((next: number[] | ((cur: number[]) => number[])) => {
     setSelectionRaw((cur) => {
-      const ids = typeof next === "function" ? next(cur) : next;
+      let ids = typeof next === "function" ? next(cur) : next;
+      const blocks = blockRef.current;
+      if (blocks?.size && ids.some((id) => blocks.has(id))) {
+        const all = new Set(ids);
+        for (const id of ids) for (const b of blocks.get(id) ?? []) all.add(b);
+        if (all.size !== ids.length) ids = [...all];
+      }
       const { ids: locked, notify } = lockedRef.current;
       if (!locked.size) return ids;
       const ok = ids.filter((id) => !locked.has(id));
@@ -222,6 +230,45 @@ export function App() {
   const libraryVersion = useSyncExternalStore(onLibraryChange, getLibraryVersion, getLibraryVersion);
 
   const store = usePointsStore();
+  const groupBlockMap = useMemo(
+    () => (store.groups.instances.length ? groupBlocks(store.groups, store.points, store.runs, segmentElementId) : null),
+    [store.groups, store.points, store.runs],
+  );
+  blockRef.current = groupEdit ? null : groupBlockMap;
+  /** Projeto antes de abrir a edição do grupo: "Cancelar" volta a ele (nada da edição fica). */
+  const groupSnapRef = useRef<{ points: typeof store.points; runs: typeof store.runs; groups: typeof store.groups } | null>(null);
+  const startGroupEdit = useCallback(
+    (e: GroupEdit | null) => {
+      groupSnapRef.current = e ? { points: store.points, runs: store.runs, groups: store.groups } : null;
+      setGroupEdit(e);
+    },
+    [store.points, store.runs, store.groups],
+  );
+  /**
+   * Edição do grupo em ambiente próprio (como o editor de grupos/famílias do Revit): só os pontos e
+   * trechos do grupo (e os criados durante a edição) ficam à vista; as demais instalações saem.
+   */
+  const groupEditHidden = useMemo(() => {
+    if (!groupEdit) return null;
+    const inst = store.groups.instances.find((i) => i.id === groupEdit.instanceId);
+    const keep = new Set(inst?.members ?? []);
+    const out = new Set<number>();
+    for (const p of store.points) if (!keep.has(p.guid) && groupEdit.start.has(p.guid)) out.add(p.id);
+    for (const r of store.runs) if (!keep.has(r.guid) && groupEdit.start.has(r.guid)) r.vertices.slice(1).forEach((_, i) => out.add(segmentElementId(r.id, i)));
+    return out;
+  }, [groupEdit, store.groups, store.points, store.runs]);
+  /** Seleção que é exatamente uma cópia de grupo (o bloco inteiro). */
+  const selectedBlock = useMemo(() => {
+    if (!groupBlockMap || !selection.length) return null;
+    const ids = groupBlockMap.get(selection[0]);
+    if (!ids || ids.length !== new Set(selection).size || !selection.every((id) => ids.includes(id))) return null;
+    const p = store.points.find((x) => x.id === selection[0]);
+    const rid = runIdOfElement(selection[0]);
+    const guid = p?.guid ?? store.runs.find((r) => r.id === rid)?.guid;
+    const inst = guid ? instanceOfGuid(store.groups, guid) : null;
+    if (!inst) return null;
+    return { instanceId: inst.id, name: store.groups.types.find((t) => t.id === inst.typeId)?.name ?? "" };
+  }, [groupBlockMap, selection, store.points, store.runs, store.groups]);
   const fedLinks = useMemo(
     () => store.links.filter((m) => linkData.has(m.id)).map((meta) => ({ meta, data: linkData.get(meta.id)! })),
     [store.links, linkData],
@@ -647,7 +694,9 @@ export function App() {
     setSelection((cur) => {
       if (id == null) return additive ? cur : [];
       if (!additive) return [id];
-      return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      // Ctrl+clique num membro de grupo tira o bloco inteiro da seleção.
+      const block = new Set(blockRef.current?.get(id) ?? [id]);
+      return cur.includes(id) ? cur.filter((x) => !block.has(x)) : [...cur, id];
     });
   }, []);
   useEffect(() => {
@@ -1374,6 +1423,7 @@ export function App() {
     const hidden = hiddenFor(view === "3d" ? view3dDef : view === "planta" ? activeViewDef : null);
     return allElements.filter((e) => {
       if (hidden.has(e.expressID)) return false;
+      if (groupEditHidden?.has(e.expressID)) return false;
       if (doc3d && !doc3d.show.has(e.discipline)) return false;
       if (filters.hiddenDisciplines.has(e.discipline)) return false;
       if (filters.hiddenStoreys.has(e.storey ?? NO_STOREY)) return false;
@@ -1384,7 +1434,7 @@ export function App() {
       }
       return true;
     });
-  }, [model, allElements, filters, view, view3dDef, store.disciplines, hiddenFor, activeViewDef]);
+  }, [model, allElements, filters, view, view3dDef, store.disciplines, hiddenFor, activeViewDef, groupEditHidden]);
 
   useEffect(() => {
     if (!model) return;
@@ -1404,7 +1454,10 @@ export function App() {
           ? "Prancha"
           : "Fluxograma";
   /** Ids ocultos na planta aberta (visibilidade da vista e geral). */
-  const planHidden = useMemo(() => hiddenFor(activeViewDef), [hiddenFor, activeViewDef]);
+  const planHidden = useMemo(() => {
+    const h = hiddenFor(activeViewDef);
+    return groupEditHidden?.size ? new Set([...h, ...groupEditHidden]) : h;
+  }, [hiddenFor, activeViewDef, groupEditHidden]);
   const planGhost = useMemo(() => ghostFor(activeViewDef), [ghostFor, activeViewDef]);
   // 3D: transparência da vista 3D aberta (e da geral).
   useEffect(() => {
@@ -2111,7 +2164,7 @@ export function App() {
             storeyLevels={model.storeyLevels}
             storey={storey}
             editing={groupEdit}
-            onEdit={setGroupEdit}
+            onEdit={startGroupEdit}
             onMessage={files.setMessage}
           />
         );
@@ -2793,8 +2846,8 @@ export function App() {
             {groupEdit && model && (
               <div className="group-edit-bar" role="status">
                 <span>
-                  Editando o grupo <b>{store.groups.types.find((t) => t.id === store.groups.instances.find((i) => i.id === groupEdit.instanceId)?.typeId)?.name ?? ""}</b>: altere esta cópia
-                  (pontos e trechos criados agora entram no grupo).
+                  Editor do grupo <b>{store.groups.types.find((t) => t.id === store.groups.instances.find((i) => i.id === groupEdit.instanceId)?.typeId)?.name ?? ""}</b>: só o grupo está à vista. Altere os
+                  elementos (os criados agora entram no grupo); ao concluir, todas as cópias acompanham.
                 </span>
                 <button
                   className="btn small primary"
@@ -2803,14 +2856,41 @@ export function App() {
                     const added = [...store.points.map((p) => p.guid), ...store.runs.map((r) => r.guid)].filter((g) => !groupEdit.start.has(g));
                     const others = inst ? store.groups.instances.filter((i) => i.typeId === inst.typeId && i.id !== inst.id).length : 0;
                     store.mutate((cur) => ({ ...cur, ...finishEdit(cur, groupEdit.instanceId, added, model.storeyLevels) }));
-                    setGroupEdit(null);
+                    startGroupEdit(null);
+                    setSelection([]);
                     files.setMessage(`Grupo atualizado: ${others} outra(s) cópia(s) acompanharam a edição.`);
                   }}
                 >
                   Concluir
                 </button>
-                <button className="btn small" onClick={() => setGroupEdit(null)} title="Sai da edição sem atualizar as outras cópias">
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    const snap = groupSnapRef.current;
+                    if (snap) store.mutate((cur) => ({ ...cur, points: snap.points, runs: snap.runs, groups: snap.groups }));
+                    startGroupEdit(null);
+                    setSelection([]);
+                    files.setMessage("Edição do grupo cancelada: nada foi alterado.");
+                  }}
+                  title="Fecha o editor e descarta as alterações feitas no grupo"
+                >
                   Cancelar
+                </button>
+              </div>
+            )}
+            {!groupEdit && model && selectedBlock && (
+              <div className="group-edit-bar block-bar" role="status">
+                <span>
+                  Grupo <b>{selectedBlock.name}</b> selecionado (bloco): mova, gire, espelhe ou copie como uma peça só.
+                </span>
+                <button
+                  className="btn small primary"
+                  onClick={() => {
+                    startGroupEdit({ instanceId: selectedBlock.instanceId, start: new Set([...store.points.map((p) => p.guid), ...store.runs.map((r) => r.guid)]) });
+                  }}
+                  title="Abre o grupo no editor: só ele fica à vista; ao concluir, todas as cópias acompanham"
+                >
+                  Editar grupo
                 </button>
               </div>
             )}
