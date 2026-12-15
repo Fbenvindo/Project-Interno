@@ -794,9 +794,28 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const L = live.current;
         if (L.mode === "desenhar" && L.draft.length >= 2) finishRun(L.draft);
       },
+      stacked(ctx) {
+        if (live.current.riser || ctx.objectId == null) return [];
+        const ref = objectCandidate(ctx)?.point ?? ctx.objectPoint;
+        if (!ref) return [];
+        const floor = floorAt(ref[1]);
+        const near = (q: Vec3) => Math.hypot(q[0] - ref[0], q[2] - ref[2]) < 0.06 && floorAt(q[1]) === floor;
+        const items: { id: number; label: string; point: Vec3 }[] = [];
+        for (const p of store.points) {
+          const a = pointAnchor(p);
+          if (near(a)) items.push({ id: p.id, label: `${p.tag} — ${COMPONENT_BY_ID[p.componentId]?.label ?? p.componentId}`, point: a });
+        }
+        for (const b of autoBoxes) if (near(b.position)) items.push({ id: boxElementId(b.index), label: `${b.tag} — caixa de passagem`, point: b.position });
+        // Só pergunta quando há alturas diferentes (caixas lado a lado na mesma altura não contam).
+        const ys = items.map((i) => i.point[1]);
+        if (items.length < 2 || Math.max(...ys) - Math.min(...ys) < 0.05) return [];
+        return items
+          .sort((a, b) => b.point[1] - a.point[1])
+          .map((i) => ({ ...i, label: `${i.label}, h = ${formatNumber(i.point[1] - floor, 2)} m` }));
+      },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault, riserPath, finishRiser]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault, riserPath, finishRiser, autoBoxes]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());

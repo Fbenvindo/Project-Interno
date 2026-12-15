@@ -1187,6 +1187,12 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     const h = isIso ? null : viewer.getPlacementHandler();
     if (h) {
       const { hit, ctx } = probe(e.clientX, e.clientY, e.shiftKey);
+      // Caixas empilhadas (mesma posição em planta, alturas diferentes): pergunta qual usar.
+      const stack = h.stacked?.(ctx) ?? [];
+      if (stack.length > 1) {
+        setStackMenu({ x: e.clientX, y: e.clientY, items: stack, hit, ctx });
+        return;
+      }
       h.click(hit, ctx);
       lastPointer.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
       requestAnimationFrame(updateHover);
@@ -1194,6 +1200,30 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     }
     const id = hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY));
     onPick(id, e.ctrlKey || e.metaKey || e.shiftKey);
+  };
+
+  /** Escolha entre caixas empilhadas sob o clique (ver PlacementHandler.stacked). */
+  const [stackMenu, setStackMenu] = useState<{
+    x: number;
+    y: number;
+    items: { id: number; label: string; point: Vec3 }[];
+    hit: SurfaceHit | null;
+    ctx: PointerContext;
+  } | null>(null);
+  useEffect(() => {
+    if (!stackMenu) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setStackMenu(null));
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [!!stackMenu]);
+  const chooseStacked = (it: { id: number; point: Vec3 }) => {
+    const m = stackMenu;
+    setStackMenu(null);
+    const h = viewer.getPlacementHandler();
+    if (!m || !h) return;
+    const c = m.ctx.cursor;
+    h.click(m.hit, { ...m.ctx, objectId: it.id, objectPoint: it.point, cursor: c ? [c[0], it.point[1], c[2]] : it.point });
+    requestAnimationFrame(updateHover);
   };
 
   // ---- Edição de texto no local (duplo clique num texto, ou comando Texto) -----------------------
@@ -1421,6 +1451,23 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
           />
         )}
       </svg>
+      {stackMenu && (
+        <div
+          className="aid-menu stack-menu"
+          style={{ left: Math.min(stackMenu.x + 8, window.innerWidth - 270), top: Math.min(stackMenu.y + 8, window.innerHeight - 40 - stackMenu.items.length * 26) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <div className="aid-menu-head">Caixas no mesmo alinhamento: qual ligar?</div>
+          {stackMenu.items.map((it) => (
+            <button key={it.id} className="stack-item" onClick={() => chooseStacked(it)}>
+              {it.label}
+            </button>
+          ))}
+          <p className="muted small">Esc cancela</p>
+        </div>
+      )}
       {(edit || textEdit) &&
         (() => {
           const at = edit ? edit.at : textEdit!.at;
