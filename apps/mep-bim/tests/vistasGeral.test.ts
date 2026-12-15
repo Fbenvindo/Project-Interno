@@ -111,6 +111,27 @@ describe("caixas embutidas na mesma parede: L e desvio pelo fundo", () => {
     for (const l of [lat, ver]) for (const v of l.vertices) expect(v[2]).toBeLessThan(0);
   });
 
+  it("pelo piso/teto: só verticais na parede, horizontal no piso ou na laje", () => {
+    const levels = { piso: -0.05, teto: 2.9 };
+    // Tomada baixa e tomada média: desce das duas e corre no piso.
+    const baixo = sameWallLink(box(0, 0.3), box(2, 1.3), D, { heights: true, path: "piso-teto", levels })!;
+    expect(baixo.mode).toBe("piso");
+    expect(baixo.vertices).toHaveLength(4);
+    const [a0, a1, b1, b0] = baixo.vertices;
+    expect(a0[0]).toBeCloseTo(0);
+    expect(a0[1]).toBeLessThan(0.3);
+    expect(a1[1]).toBeCloseTo(-0.05);
+    expect(b1[1]).toBeCloseTo(-0.05);
+    expect(b1[0]).toBeCloseTo(2);
+    expect(b0[0]).toBeCloseTo(2);
+    expect(b0[1]).toBeLessThan(1.3);
+    // Pontos altos: sobe das duas e corre na laje do teto.
+    const alto = sameWallLink(box(0, 2.2), box(1, 2.0), D, { heights: true, path: "piso-teto", levels })!;
+    expect(alto.mode).toBe("laje");
+    expect(alto.vertices[1][1]).toBeCloseTo(2.9);
+    expect(alto.vertices[0][1]).toBeGreaterThan(2.2);
+  });
+
   it("mesma altura sem caixa no meio: reto entre as laterais", () => {
     const a = box(0, 0.3);
     const b = box(1.2, 0.3);

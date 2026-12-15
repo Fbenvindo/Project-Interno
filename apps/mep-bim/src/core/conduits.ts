@@ -1446,8 +1446,12 @@ export function cornerWallLink(
 
 // ---- Ligação na mesma parede -------------------------------------------------------------
 
-/** Caminho entre caixas da mesma parede em alturas diferentes: sai pela lateral e entra por cima/baixo, ou o contrário. */
-export type WallLinkPath = "lateral" | "vertical";
+/**
+ * Caminho entre caixas da mesma parede em alturas diferentes: "piso-teto" desce (ou sobe) na
+ * vertical de cada caixa e faz o horizontal embutido no piso ou na laje do teto (sem horizontal
+ * na parede); "lateral" sai pela lateral e entra por cima/baixo; "vertical", o contrário.
+ */
+export type WallLinkPath = "piso-teto" | "lateral" | "vertical";
 
 /**
  * Dois pontos de parede na mesma parede (ex.: duas tomadas): o eletroduto vai de uma caixa à
@@ -1463,7 +1467,14 @@ export function sameWallLink(
   a: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   b: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   depth: [number, number],
-  opts: { others?: PlacedPoint[]; dia?: number; heights?: boolean; path?: WallLinkPath } = {},
+  opts: {
+    others?: PlacedPoint[];
+    dia?: number;
+    heights?: boolean;
+    path?: WallLinkPath;
+    /** Cota (Y) dos horizontais no piso e na laje do teto, para o caminho "piso-teto". */
+    levels?: { piso: number; teto: number };
+  } = {},
 ): { vertices: Vec3[]; mode: InstallMode } | null {
   const pa = a.position;
   const pb = b.position;
@@ -1487,6 +1498,15 @@ export function sameWallLink(
     if (apparent || !ba || !bb || along < 0.05) return null;
     const ca = ba.center;
     const cb = bb.center;
+    if (opts.path === "piso-teto" && opts.levels) {
+      // Só verticais na parede: o horizontal vai pelo piso ou pelo teto, o que der menos vertical.
+      const { piso, teto } = opts.levels;
+      const viaPiso = ca[1] - piso + (cb[1] - piso) <= teto - ca[1] + (teto - cb[1]);
+      const yh = viaPiso ? piso : teto;
+      const Ka: Vec3 = [ca[0], yh, ca[2]];
+      const Kb: Vec3 = [cb[0], yh, cb[2]];
+      return { vertices: [boxExit(ba, Ka), Ka, Kb, boxExit(bb, Kb)], mode: viaPiso ? "piso" : "laje" };
+    }
     const K: Vec3 = opts.path === "vertical" ? [ca[0], cb[1], ca[2]] : [cb[0], ca[1], cb[2]];
     return { vertices: [boxExit(ba, K), K, boxExit(bb, K)], mode: "alvenaria" };
   }

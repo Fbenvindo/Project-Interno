@@ -135,7 +135,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [ortho, setOrtho] = useState(() => !isConduitType(RUN_TYPE_BY_ID[preset?.typeId ?? typeIds?.[0] ?? "eletroduto-pvc"]));
   const [install, setInstall] = useState<ConduitInstall>(DEFAULT_INSTALL);
   /** Caixas na parede em alturas diferentes: sai pela lateral (horizontal antes) ou por cima/baixo (vertical antes). */
-  const [wallPath, setWallPath] = useState<WallLinkPath>("lateral");
+  const [wallPath, setWallPath] = useState<WallLinkPath>("piso-teto");
   /** Prumada: trecho vertical entre pavimentos, num clique (null = desenho normal). */
   const [riser, setRiser] = useState<Riser | null>(null);
   const conduit = isConduitType(type);
@@ -511,14 +511,24 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const da = COMPONENT_BY_ID[a.componentId];
       const db = COMPONENT_BY_ID[b.componentId];
       if (da?.mounting !== "parede" || db?.mounting !== "parede") return null;
+      // Cotas dos horizontais embutidos no piso e na laje do teto, no meio entre as duas caixas.
+      const x = (a.position[0] + b.position[0]) / 2;
+      const z = (a.position[2] + b.position[2]) / 2;
+      const floorY = floorAt(a.position[1]);
+      const slab = slabAt(x, z, floorY);
+      const levels = {
+        piso: runElevation(L.type, { ...L.install, mode: "piso" }, floorY, slab, L.size, L.settings, floorSlabAt(x, z, floorY)),
+        teto: runElevation(L.type, { ...L.install, mode: "laje" }, floorY, slab, L.size, L.settings),
+      };
       return sameWallLink(a, b, [pointSize(a, da)[1] / 1000, pointSize(b, db)[1] / 1000], {
         others: store.points,
         dia: L.size.width / 1000,
         heights: true,
         path: L.wallPath,
+        levels,
       });
     },
-    [store.points],
+    [store.points, floorAt, slabAt, floorSlabAt],
   );
 
   const finishRun = useCallback(
@@ -707,7 +717,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const link = wallLink(L.draft, c);
         if (link) {
           const how =
-            link.vertices.length === 4
+            link.mode === "piso" || link.mode === "laje"
+              ? `descendo/subindo na parede e ${link.mode === "piso" ? "pelo piso" : "pela laje do teto"}`
+              : link.vertices.length === 4
               ? "pelo fundo das caixas, desviando da caixa no caminho"
               : link.vertices.length === 3
                 ? L.wallPath === "vertical"
@@ -1009,7 +1021,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
             {conduit && (
               <div className="field">
                 <span className="muted small">Caixas na mesma parede em alturas diferentes</span>
-                <div className="segmented" title="Caminho em L entre caixas de parede em alturas diferentes">
+                <div className="segmented" title="Caminho entre caixas de parede em alturas diferentes">
+                  <button className={wallPath === "piso-teto" ? "on" : ""} onClick={() => setWallPath("piso-teto")} title="Só verticais na parede; o horizontal vai embutido no piso ou na laje do teto (o que for mais perto)">
+                    Pelo piso/teto
+                  </button>
                   <button className={wallPath === "lateral" ? "on" : ""} onClick={() => setWallPath("lateral")}>
                     Sai pela lateral
                   </button>
