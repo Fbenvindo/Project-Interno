@@ -363,48 +363,89 @@ export function syncGroupTransforms(groups: GroupData, prevPoints: PlacedPoint[]
     // Só vale se todos os membros mudaram (os que não mudaram não entram em `pairs`).
     const moved = inst.members.every((g) => (pp.get(g) && pp.get(g) !== np.get(g)) || (pr.get(g) && pr.get(g) !== nr.get(g)));
     if (!pairs.length || !moved) return inst;
-    const dy = pairs[0][1][1] - pairs[0][0][1];
-    if (pairs.some(([a, b]) => Math.abs(b[1] - a[1] - dy) > 1e-4)) return inst;
-    const [A, A2] = pairs[0];
-    let B: Pair | null = null;
-    let best = 0.01;
-    for (const q of pairs) {
-      const d = Math.hypot(q[0][0] - A[0], q[0][2] - A[2]);
-      if (d > best) (best = d), (B = q);
-    }
-    const xz = (p: Vec3, o: Vec3): [number, number] => [p[0] - o[0], p[2] - o[2]];
-    const cands: { m: number[]; flip: boolean }[] = [];
-    if (!B) cands.push({ m: [1, 0, 0, 1], flip: false });
-    else {
-      const u = xz(B[0], A);
-      const v = xz(B[1], A2);
-      const t = Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]);
-      cands.push({ m: [Math.cos(t), -Math.sin(t), Math.sin(t), Math.cos(t)], flip: false });
-      const f = Math.atan2(v[1], v[0]) + Math.atan2(u[1], u[0]);
-      cands.push({ m: [Math.cos(f), Math.sin(f), Math.sin(f), -Math.cos(f)], flip: true });
-    }
-    const fit = cands.find(({ m }) =>
-      pairs.every(([a, b]) => {
-        const q = lin(m, xz(a, A));
-        return Math.hypot(A2[0] + q[0] - b[0], A2[2] + q[1] - b[2]) < 1e-3;
-      }),
-    );
+    const fit = fitTransform(inst, pairs);
     if (!fit) return inst;
-    const map = (p: Vec3): Vec3 => {
-      const q = lin(fit.m, xz(p, A));
-      return [A2[0] + q[0], p[1] + dy, A2[2] + q[1]];
-    };
-    const origin = map(inst.origin);
-    const mirror = inst.mirror !== fit.flip;
-    // Direção do X local na cena, depois do movimento → giro (com o espelhamento novo).
-    const ux = toWorld(inst, [1, 0, 0]);
-    const u = lin(fit.m, xz(ux, inst.origin));
-    const sx = mirror ? -1 : 1;
-    const rotation = Math.atan2(-u[1] * sx, u[0] * sx);
     changed = true;
-    return { ...inst, origin, rotation, mirror };
+    return { ...inst, ...fit };
   });
   return changed ? { ...groups, instances } : groups;
+}
+
+/**
+ * Movimento rígido (deslocamento, giro, espelhamento) que leva cada par antes→depois, aplicado à
+ * transformação da cópia. Null se os pares não formam um movimento rígido.
+ */
+function fitTransform(inst: GroupInstance, pairs: Pair[]): Pick<GroupInstance, "origin" | "rotation" | "mirror"> | null {
+  const dy = pairs[0][1][1] - pairs[0][0][1];
+  if (pairs.some(([a, b]) => Math.abs(b[1] - a[1] - dy) > 1e-4)) return null;
+  const [A, A2] = pairs[0];
+  let B: Pair | null = null;
+  let best = 0.01;
+  for (const q of pairs) {
+    const d = Math.hypot(q[0][0] - A[0], q[0][2] - A[2]);
+    if (d > best) (best = d), (B = q);
+  }
+  const xz = (p: Vec3, o: Vec3): [number, number] => [p[0] - o[0], p[2] - o[2]];
+  const cands: { m: number[]; flip: boolean }[] = [];
+  if (!B) cands.push({ m: [1, 0, 0, 1], flip: false });
+  else {
+    const u = xz(B[0], A);
+    const v = xz(B[1], A2);
+    const t = Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]);
+    cands.push({ m: [Math.cos(t), -Math.sin(t), Math.sin(t), Math.cos(t)], flip: false });
+    const f = Math.atan2(v[1], v[0]) + Math.atan2(u[1], u[0]);
+    cands.push({ m: [Math.cos(f), Math.sin(f), Math.sin(f), -Math.cos(f)], flip: true });
+  }
+  const fit = cands.find(({ m }) =>
+    pairs.every(([a, b]) => {
+      const q = lin(m, xz(a, A));
+      return Math.hypot(A2[0] + q[0] - b[0], A2[2] + q[1] - b[2]) < 1e-3;
+    }),
+  );
+  if (!fit) return null;
+  const map = (p: Vec3): Vec3 => {
+    const q = lin(fit.m, xz(p, A));
+    return [A2[0] + q[0], p[1] + dy, A2[2] + q[1]];
+  };
+  const origin = map(inst.origin);
+  const mirror = inst.mirror !== fit.flip;
+  // Direção do X local na cena, depois do movimento → giro (com o espelhamento novo).
+  const ux = toWorld(inst, [1, 0, 0]);
+  const u = lin(fit.m, xz(ux, inst.origin));
+  const sx = mirror ? -1 : 1;
+  const rotation = Math.atan2(-u[1] * sx, u[0] * sx);
+  return { origin, rotation, mirror };
+}
+
+/**
+ * Cópias de membros de grupo (copiar, colar, matriz, espelhar com cópia): cada mapa liga o
+ * GlobalId do original ao da cópia. Uma cópia de grupo copiada por inteiro vira nova cópia do
+ * mesmo grupo, com a origem, o giro e o espelhamento do movimento.
+ */
+export function cloneGroupCopies(groups: GroupData, maps: Map<string, string>[], points: PlacedPoint[], runs: Run[]): GroupData {
+  if (!groups.instances.length || !maps.length) return groups;
+  const pos = new Map<string, Vec3[]>([...points.map((p) => [p.guid, [p.position]] as [string, Vec3[]]), ...runs.map((r) => [r.guid, r.vertices] as [string, Vec3[]])]);
+  const added: GroupInstance[] = [];
+  for (const map of maps) {
+    for (const inst of groups.instances) {
+      if (!inst.members.length || !inst.members.every((g) => map.has(g))) continue;
+      const pairs: Pair[] = [];
+      let ok = true;
+      for (const g of inst.members) {
+        const a = pos.get(g);
+        const b = pos.get(map.get(g)!);
+        if (!a || !b || a.length !== b.length) {
+          ok = false;
+          break;
+        }
+        a.forEach((v, i) => pairs.push([v, b[i]]));
+      }
+      const fit = ok && pairs.length ? fitTransform(inst, pairs) : null;
+      if (!fit) continue;
+      added.push({ ...inst, ...fit, id: newGroupId("copia"), members: inst.members.map((g) => map.get(g)!) });
+    }
+  }
+  return added.length ? { ...groups, instances: [...groups.instances, ...added] } : groups;
 }
 
 /** Ids (pontos e segmentos de trechos) de cada membro de grupo → todos os ids da sua cópia. */
