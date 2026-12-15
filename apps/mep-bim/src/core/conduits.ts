@@ -924,7 +924,7 @@ export const SIDE_BY_SIDE_GAP = 0.015;
 /**
  * Pontos de parede (quadros, tomadas, interruptores…) onde chegam dois ou mais eletrodutos: em vez
  * de todos no mesmo ponto (choque), entram lado a lado ao longo da parede, afastados o diâmetro do
- * tubo + 15 mm (ou `minGap`, m, se maior), na ordem de onde cada um vem, para não se cruzarem.
+ * tubo + 15 mm (ou `minGap`, m, se maior), na ordem de para onde cada um segue, para não se cruzarem.
  */
 export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 0): Run[] {
   const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
@@ -944,16 +944,25 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
       for (const end of ["start", "end"] as const) {
         const e = end === "start" ? v[0] : v[v.length - 1];
         if (!at(e)) continue;
-        // De onde vem: o vértice depois do primeiro trecho horizontal a partir da ponta.
         const seq = end === "start" ? v : [...v].reverse();
-        const i = seq.findIndex((q) => Math.hypot(q[0] - e[0], q[2] - e[2]) > 0.05);
-        const far = i < 0 ? e : seq[Math.min(i + 1, seq.length - 1)];
-        const near = i < 0 ? e : seq[i];
         const lat = (q: Vec3) => (q[0] - p.position[0]) * t[0] + (q[2] - p.position[2]) * t[2];
+        // Para que lado da parede o eletroduto segue (onde se afasta mais de 10 cm na lateral) e
+        // quanto percorre antes de virar: dos que vão para o mesmo lado, o que vira antes fica por
+        // fora (mais para aquele lado), para não cruzar com o que segue reto e vira depois.
+        let walked = 0;
+        let key = 0;
+        for (let j = 1; j < seq.length; j++) {
+          const dl = lat(seq[j]) - lat(e);
+          if (Math.abs(dl) > 0.1) {
+            key = Math.sign(dl) * (1000 - walked);
+            break;
+          }
+          walked += distance(seq[j - 1], seq[j]);
+        }
         // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado).
         const nx = seq.find((q) => distance(q, e) > 1e-3) ?? e;
         const side = Math.abs(nx[1] - e[1]) > Math.hypot(nx[0] - e[0], nx[2] - e[2]) ? (nx[1] > e[1] ? "cima" : "baixo") : "frente";
-        entries.push({ run, end, side, lateral: lat(far) * 1000 + lat(near) });
+        entries.push({ run, end, side, lateral: key + lat(seq[seq.length - 1]) * 1e-6 });
       }
     }
     for (const side of ["cima", "baixo", "frente"]) {

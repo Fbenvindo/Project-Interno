@@ -108,4 +108,23 @@ describe("eletrodutos lado a lado na chegada a um ponto de parede", () => {
     expect(out[0].vertices).toEqual(a.vertices);
     expect(out[1].vertices).toEqual(b.vertices);
   });
+
+  it("os dois saem por cima para o mesmo lado: o que vira antes fica por fora, sem cruzar", () => {
+    // A sobe até o forro e segue para a direita; B (flexível) vira para a direita logo acima do quadro.
+    const a = run(1, [
+      [0, 1.5, 0],
+      [0, 2.8, 0],
+      [3, 2.8, 0],
+    ]);
+    const b = run(2, [
+      [0, 1.5, 0],
+      [0, 2.0, 0],
+      [2, 2.0, 0],
+    ]);
+    const [ra, rb] = spreadRunsAtPoints([a, b], [qd]);
+    expect(rb.vertices[0][0]).toBeGreaterThan(ra.vertices[0][0]);
+    // Na ordem inversa da lista, o mesmo resultado.
+    const [rb2, ra2] = spreadRunsAtPoints([b, a], [qd]);
+    expect(rb2.vertices[0][0]).toBeGreaterThan(ra2.vertices[0][0]);
+  });
 });
