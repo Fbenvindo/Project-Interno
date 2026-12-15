@@ -139,6 +139,20 @@ export function symbolFor(def: ComponentDef): SymbolDef {
   return { ...s, description: `${def.label}${HEIGHT_TEXT(def)}` };
 }
 
+/**
+ * Só pontos da hidráulica (sem a peça): AF e AQ como os pontos avulsos (círculo com a sigla) e o
+ * esgoto como a saída de esgoto (círculo cheio), lado a lado ao longo da parede.
+ */
+export function pontosSymbol(tipos: ("AF" | "AQ" | "ES")[], description: string): SymbolDef {
+  const gap = 3.6;
+  const x0 = (-(tipos.length - 1) * gap) / 2;
+  const prims = tipos.flatMap((t, i): SymbolPrim[] => {
+    const c: P2 = [x0 + i * gap, 1.5];
+    return t === "ES" ? [circle(1.5, true, c)] : [circle(1.5, false, c), text(t, c, 1.1)];
+  });
+  return { footprint: false, prims, labelOffset: 4.5, description };
+}
+
 /** Componentes com símbolo próprio (os demais usam contorno + círculo). */
 export const SYMBOL_IDS = Object.keys(SYMBOLS);
 
@@ -317,7 +331,15 @@ export function scalePrims(prims: SymbolPrim[], k: number): SymbolPrim[] {
  * - Riscos e símbolos dos módulos: tamanho-base de 1:50, ampliados por `assemblyScaleFactor`.
  * - 4×2: um risco do meio da caixa. 4×4: risco único que se abre em dois.
  */
-export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50): Omit<SymbolDef, "description"> & { description: string } {
+export function assemblySymbol(
+  asm: DeviceAssembly,
+  heightMm: number,
+  scale = 50,
+): Omit<SymbolDef, "description"> & {
+  description: string;
+  /** Centro (ao longo do risco) e meia largura dos símbolos de cada caixa, mm de papel, da mais baixa à mais alta. */
+  boxSpans: { mid: number; half: number }[];
+} {
   const { lado, haste } = BOX_SYMBOL;
   const k = SYMBOL_SIZE * assemblyPaperFactor(scale);
   const boxes = assemblyBoxes(asm, heightMm);
@@ -335,7 +357,10 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
   // depois dela, o risco segue pelo meio até a próxima.
   const sym: SymbolPrim[] = [];
   let y = 0;
+  /** Faixa de cada caixa ao longo do risco (início e fim, tamanho-base) e meia largura dos símbolos. */
+  const spans: { a: number; b: number; half: number }[] = [];
   boxes.forEach((b, i) => {
+    const y0 = y;
     const level = heightLevel(b.height);
     const mods = b.modules.length ? b.modules : (["cego"] as ModuleKind[]);
     if (b.box !== "4x4") {
@@ -343,6 +368,7 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
       const st = stack(mods, level, 0, y + haste);
       sym.push(...st.prims);
       y = st.top;
+      spans.push({ a: y0 + haste, b: y, half: 2.4 });
       return;
     }
     const yb = y + haste / 2;
@@ -360,6 +386,7 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     }
     // Caixa seguinte: o risco sai do meio dos símbolos da 4×4 (sem o trecho entre a barra e eles).
     if (i < boxes.length - 1) sym.push({ t: "line", a: [0, y + haste], b: [0, top] });
+    spans.push({ a: y0 + haste, b: top, half: lado / 2 + 2.4 });
     y = top;
   });
   prims.push(...shiftPrims(scalePrims(sym, k), out));
@@ -369,5 +396,6 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     prims,
     labelOffset: out + (y + 1.8) * k,
     description: assemblyText(asm, heightMm),
+    boxSpans: spans.map((sp) => ({ mid: out + ((sp.a + sp.b) / 2) * k, half: sp.half * k })),
   };
 }

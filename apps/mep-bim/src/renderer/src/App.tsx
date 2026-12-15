@@ -63,8 +63,8 @@ import { DEFAULT_TITLE_BLOCK, stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
-import { DrawAidsBar, useDrawAidsKeys } from "./shell/DrawAidsBar";
-import { useDrawAids } from "./desenho/drawAids";
+import { DrawAidsBar, STEP_EVENT, useDrawAidsKeys } from "./shell/DrawAidsBar";
+import { getDrawAids, useDrawAids } from "./desenho/drawAids";
 import { FlowCanvas, FlowPanel, FlowSidebar, type FlowMode, type FlowSel } from "./fluxo/FlowEditor";
 import { applyProfile, blockStorey as blockStoreyOf, checkFlow, flowPrims, flowSystem, newFlow, newFlowId, type FlowContext, type FlowData, type FlowSystem } from "../../core/flow";
 import { PerfilPanel } from "./shell/PerfilPanel";
@@ -1258,6 +1258,8 @@ export function App() {
             await clearPlanBases();
             window.alert("Cache de modelos limpo.");
           })();
+        case "definirPasso":
+          return void window.dispatchEvent(new Event(STEP_EVENT));
         case "desfazer":
           return store.undo();
         case "refazer":
@@ -1815,12 +1817,14 @@ export function App() {
       const k = keys[e.key];
       if (!k || moveKeyBlocked.current) return;
       e.preventDefault();
-      // Passo: 50 mm; Shift = 10 mm (fino); Ctrl = 500 mm.
-      const step = e.shiftKey ? 0.01 : e.ctrlKey || e.metaKey ? 0.5 : 0.05;
+      // Passo: o do PASSO (F9) quando ligado, senão 50 mm; Shift = 1/5 (fino); Ctrl = 10×.
+      const aids = getDrawAids();
+      const base = aids.stepOn && aids.step > 0 ? aids.step / 1000 : 0.05;
+      const step = e.shiftKey ? base / 5 : e.ctrlKey || e.metaKey ? base * 10 : base;
       const d = planDeltaToScene(k[0] * step, k[1] * step);
       d[1] = k[2] * step;
       const dir = k[2] ? (k[2] > 0 ? "para cima" : "para baixo") : e.key === "ArrowRight" ? "para +X" : e.key === "ArrowLeft" ? "para −X" : e.key === "ArrowUp" ? "para +Y" : "para −Y";
-      moveRef.current(d, `${Math.round(step * 1000)} mm ${dir}`);
+      moveRef.current(d, `${String(Math.round(step * 1e4) / 10).replace(".", ",")} mm ${dir}`);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

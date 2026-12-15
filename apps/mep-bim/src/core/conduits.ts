@@ -924,7 +924,7 @@ export const SIDE_BY_SIDE_GAP = 0.015;
 /**
  * Pontos de parede (quadros, tomadas, interruptores…) onde chegam dois ou mais eletrodutos: em vez
  * de todos no mesmo ponto (choque), entram lado a lado ao longo da parede, afastados o diâmetro do
- * tubo + 15 mm (ou `minGap`, m, se maior), na ordem de onde cada um vem, para não se cruzarem.
+ * tubo + 15 mm (ou `minGap`, m, se maior), na ordem de para onde cada um segue, para não se cruzarem.
  */
 export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 0): Run[] {
   const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
@@ -944,16 +944,25 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
       for (const end of ["start", "end"] as const) {
         const e = end === "start" ? v[0] : v[v.length - 1];
         if (!at(e)) continue;
-        // De onde vem: o vértice depois do primeiro trecho horizontal a partir da ponta.
         const seq = end === "start" ? v : [...v].reverse();
-        const i = seq.findIndex((q) => Math.hypot(q[0] - e[0], q[2] - e[2]) > 0.05);
-        const far = i < 0 ? e : seq[Math.min(i + 1, seq.length - 1)];
-        const near = i < 0 ? e : seq[i];
         const lat = (q: Vec3) => (q[0] - p.position[0]) * t[0] + (q[2] - p.position[2]) * t[2];
+        // Para que lado da parede o eletroduto segue (onde se afasta mais de 10 cm na lateral) e
+        // quanto percorre antes de virar: dos que vão para o mesmo lado, o que vira antes fica por
+        // fora (mais para aquele lado), para não cruzar com o que segue reto e vira depois.
+        let walked = 0;
+        let key = 0;
+        for (let j = 1; j < seq.length; j++) {
+          const dl = lat(seq[j]) - lat(e);
+          if (Math.abs(dl) > 0.1) {
+            key = Math.sign(dl) * (1000 - walked);
+            break;
+          }
+          walked += distance(seq[j - 1], seq[j]);
+        }
         // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado).
         const nx = seq.find((q) => distance(q, e) > 1e-3) ?? e;
         const side = Math.abs(nx[1] - e[1]) > Math.hypot(nx[0] - e[0], nx[2] - e[2]) ? (nx[1] > e[1] ? "cima" : "baixo") : "frente";
-        entries.push({ run, end, side, lateral: lat(far) * 1000 + lat(near) });
+        entries.push({ run, end, side, lateral: key + lat(seq[seq.length - 1]) * 1e-6 });
       }
     }
     for (const side of ["cima", "baixo", "frente"]) {
@@ -1446,8 +1455,12 @@ export function cornerWallLink(
 
 // ---- Ligação na mesma parede -------------------------------------------------------------
 
-/** Caminho entre caixas da mesma parede em alturas diferentes: sai pela lateral e entra por cima/baixo, ou o contrário. */
-export type WallLinkPath = "lateral" | "vertical";
+/**
+ * Caminho entre caixas da mesma parede em alturas diferentes: "piso-teto" desce (ou sobe) na
+ * vertical de cada caixa e faz o horizontal embutido no piso ou na laje do teto (sem horizontal
+ * na parede); "lateral" sai pela lateral e entra por cima/baixo; "vertical", o contrário.
+ */
+export type WallLinkPath = "piso-teto" | "lateral" | "vertical";
 
 /**
  * Dois pontos de parede na mesma parede (ex.: duas tomadas): o eletroduto vai de uma caixa à
@@ -1463,7 +1476,14 @@ export function sameWallLink(
   a: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   b: Pick<PlacedPoint, "position" | "rotation" | "assembly">,
   depth: [number, number],
-  opts: { others?: PlacedPoint[]; dia?: number; heights?: boolean; path?: WallLinkPath } = {},
+  opts: {
+    others?: PlacedPoint[];
+    dia?: number;
+    heights?: boolean;
+    path?: WallLinkPath;
+    /** Cota (Y) dos horizontais no piso e na laje do teto, para o caminho "piso-teto". */
+    levels?: { piso: number; teto: number };
+  } = {},
 ): { vertices: Vec3[]; mode: InstallMode } | null {
   const pa = a.position;
   const pb = b.position;
@@ -1487,6 +1507,15 @@ export function sameWallLink(
     if (apparent || !ba || !bb || along < 0.05) return null;
     const ca = ba.center;
     const cb = bb.center;
+    if (opts.path === "piso-teto" && opts.levels) {
+      // Só verticais na parede: o horizontal vai pelo piso ou pelo teto, o que der menos vertical.
+      const { piso, teto } = opts.levels;
+      const viaPiso = ca[1] - piso + (cb[1] - piso) <= teto - ca[1] + (teto - cb[1]);
+      const yh = viaPiso ? piso : teto;
+      const Ka: Vec3 = [ca[0], yh, ca[2]];
+      const Kb: Vec3 = [cb[0], yh, cb[2]];
+      return { vertices: [boxExit(ba, Ka), Ka, Kb, boxExit(bb, Kb)], mode: viaPiso ? "piso" : "laje" };
+    }
     const K: Vec3 = opts.path === "vertical" ? [ca[0], cb[1], ca[2]] : [cb[0], ca[1], cb[2]];
     return { vertices: [boxExit(ba, K), K, boxExit(bb, K)], mode: "alvenaria" };
   }

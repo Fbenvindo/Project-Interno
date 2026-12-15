@@ -47,6 +47,11 @@ export interface PlacementHandler {
   click(hit: SurfaceHit | null, ctx: PointerContext): void;
   /** Duplo clique (ex.: finalizar um trecho). */
   doubleClick?(): void;
+  /**
+   * Na planta, pontos/caixas empilhados (mesma posição em planta, alturas diferentes) sob o
+   * clique: com dois ou mais, a planta pergunta qual usar antes do clique.
+   */
+  stacked?(ctx: PointerContext): { id: number; label: string; point: Vec3 }[];
 }
 
 interface Entry {

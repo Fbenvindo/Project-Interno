@@ -108,6 +108,23 @@ export function assemblyCircuitLabels(a: DeviceAssembly, pointCircuit = ""): str
   return out;
 }
 
+/**
+ * Identificações dos circuitos por caixa, na ordem de `assemblyBoxes` (da mais baixa para a mais
+ * alta): na planta, cada altura leva a sua etiqueta; na mesma caixa, separadas por vírgula.
+ */
+export function boxCircuitLabels(a: DeviceAssembly, heightMm: number, pointCircuit = ""): string[][] {
+  const boxes = [{ modules: a.modules, wiring: a.wiring, height: heightMm }, ...(a.extra ?? []).map((e) => ({ modules: e.modules, wiring: e.wiring, height: e.height }))].sort((x, y) => x.height - y.height);
+  return boxes.map((b) => {
+    const out: string[] = [];
+    b.modules.forEach((m, i) => {
+      if (!isWiredModule(m)) return;
+      const l = moduleCircuitLabel(m, b.wiring?.[i], pointCircuit);
+      if (l && !out.includes(l)) out.push(l);
+    });
+    return out;
+  });
+}
+
 /** Algum módulo com circuito próprio? */
 export const hasModuleWiring = (a: DeviceAssembly) => [a.wiring, ...(a.extra ?? []).map((e) => e.wiring)].some((w) => w?.some((x) => !!(x?.circuit || x?.command)));
 

@@ -58,6 +58,7 @@ export type ActionId =
   | "exportarIfc"
   | "limparCache"
   | "desfazer"
+  | "definirPasso"
   | "refazer"
   | "temaClaro"
   | "temaEscuro"
@@ -245,6 +246,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz"), draw("espelhar", "Espelhar", "mEspelhar")],
     },
     {
+      label: "Passo",
+      buttons: [{ key: "passo", label: "Passo", icon: "mMover", action: "definirPasso" }],
+    },
+    {
       label: "Repetir",
       buttons: [{ key: "grupos", label: "Grupos", icon: "predio", tool: { kind: "grupos" }, needsModel: true }],
     },
@@ -414,12 +419,23 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     {
       label: "Pontos",
       buttons: [
-        loc("lavatorio", "Lavatório", "lavatorio", "lavatorio"),
-        loc("bacia", "Bacia", "bacia", "bacia-sanitaria"),
-        loc("chuveiro", "Chuveiro", "chuveiro", "chuveiro"),
-        loc("pia", "Pia", "pia", "pia-cozinha"),
-        loc("registro", "Registro", "registro", "registro-gaveta"),
+        // Só os pontos de AF, AQ (se aplicável) e esgoto, sem a peça.
+        loc("pt-bacia-cx", "Bacia c/ caixa", "bacia", "pontos-bacia-caixa-acoplada"),
+        loc("pt-bacia-vd", "Bacia c/ válvula", "bacia", "pontos-bacia-valvula-descarga"),
+        loc("pt-lavatorio", "Lavatório", "lavatorio", "pontos-lavatorio-suspenso"),
+        loc("pt-pia", "Pia", "pia", "pontos-pia-cozinha-bancada"),
+        loc("pt-tanque", "Tanque", "pia", "pontos-tanque-coluna"),
+        loc("pt-chuveiro", "Chuveiro", "chuveiro", "pontos-chuveiro-registros"),
+        loc("pt-mlr", "Máq. roupa", "equipamento", "pontos-maquina-lavar-roupa"),
+        loc("pt-mll", "Máq. louça", "equipamento", "pontos-maquina-lavar-louca"),
+        loc("pt-ducha", "Ducha hig.", "chuveiro", "pontos-ducha-higienica"),
+        loc("pt-mictorio", "Mictório", "bacia", "pontos-mictorio"),
+        loc("pt-af", "Água fria", "registro", "ponto-agua-fria"),
+        loc("pt-aq", "Água quente", "registro", "ponto-agua-quente"),
+        loc("pt-es", "Esgoto parede", "ralo", "saida-esgoto-parede"),
+        loc("pt-esp", "Esgoto piso", "ralo", "ponto-esgoto"),
         loc("ralo", "Ralo", "ralo", "ralo-sifonado"),
+        loc("registro", "Registro", "registro", "registro-gaveta"),
       ],
     },
     {

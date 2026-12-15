@@ -2499,8 +2499,12 @@ h3 {
 .status-bar .aid-btn.caret {
   color: #fbbf24;
 }
-.aid-menu label {
+.aid-menu label,
+.aid-menu p {
   white-space: normal;
+}
+.aid-menu {
+  box-sizing: border-box;
 }
 .aid-menu-head {
   font-weight: 600;
@@ -3257,4 +3261,22 @@ h3 {
   margin-left: auto;
   min-width: 32px;
   text-align: right;
+}
+
+.stack-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 6px;
+  margin: 2px 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  white-space: normal;
+}
+.stack-item:hover {
+  background: var(--hover, rgba(59, 130, 246, 0.12));
+  border-color: var(--border);
 }
