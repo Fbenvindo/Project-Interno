@@ -93,7 +93,7 @@ import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
-import { finishEdit, groupBlocks, instanceOfGuid } from "../../core/groups";
+import { addToGroup, finishEdit, groupBlocks, instanceOfGuid } from "../../core/groups";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
 
@@ -257,17 +257,30 @@ export function App() {
     for (const r of store.runs) if (!keep.has(r.guid) && groupEdit.start.has(r.guid)) r.vertices.slice(1).forEach((_, i) => out.add(segmentElementId(r.id, i)));
     return out;
   }, [groupEdit, store.groups, store.points, store.runs]);
-  /** Seleção que é exatamente uma cópia de grupo (o bloco inteiro). */
+  /**
+   * Seleção com uma cópia de grupo (o bloco inteiro), e os pontos/trechos soltos selecionados junto
+   * (que podem ser acrescentados ao grupo).
+   */
   const selectedBlock = useMemo(() => {
     if (!groupBlockMap || !selection.length) return null;
-    const ids = groupBlockMap.get(selection[0]);
-    if (!ids || ids.length !== new Set(selection).size || !selection.every((id) => ids.includes(id))) return null;
-    const p = store.points.find((x) => x.id === selection[0]);
-    const rid = runIdOfElement(selection[0]);
-    const guid = p?.guid ?? store.runs.find((r) => r.id === rid)?.guid;
-    const inst = guid ? instanceOfGuid(store.groups, guid) : null;
-    if (!inst) return null;
-    return { instanceId: inst.id, name: store.groups.types.find((t) => t.id === inst.typeId)?.name ?? "" };
+    const ids = new Set(selection);
+    const guids = new Set<string>();
+    for (const p of store.points) if (ids.has(p.id)) guids.add(p.guid);
+    const runIds = new Set(selection.map(runIdOfElement).filter((x): x is number => x != null));
+    for (const r of store.runs) if (runIds.has(r.id)) guids.add(r.guid);
+    const insts = new Set<string>();
+    const loose: string[] = [];
+    for (const g of guids) {
+      const i = instanceOfGuid(store.groups, g);
+      if (i) insts.add(i.id);
+      else loose.push(g);
+    }
+    if (insts.size !== 1) return null;
+    const inst = store.groups.instances.find((i) => i.id === [...insts][0])!;
+    // O bloco inteiro precisa estar na seleção.
+    const block = groupBlockMap.get(selection.find((id) => groupBlockMap.has(id))!) ?? [];
+    if (!block.every((id) => ids.has(id))) return null;
+    return { instanceId: inst.id, name: store.groups.types.find((t) => t.id === inst.typeId)?.name ?? "", loose };
   }, [groupBlockMap, selection, store.points, store.runs, store.groups]);
   const fedLinks = useMemo(
     () => store.links.filter((m) => linkData.has(m.id)).map((meta) => ({ meta, data: linkData.get(meta.id)! })),
@@ -2881,8 +2894,23 @@ export function App() {
             {!groupEdit && model && selectedBlock && (
               <div className="group-edit-bar block-bar" role="status">
                 <span>
-                  Grupo <b>{selectedBlock.name}</b> selecionado (bloco): mova, gire, espelhe ou copie como uma peça só.
+                  Grupo <b>{selectedBlock.name}</b> selecionado (bloco)
+                  {selectedBlock.loose.length ? ` + ${selectedBlock.loose.length} elemento(s) fora do grupo.` : ": mova, gire, espelhe ou copie como uma peça só."}
                 </span>
+                {selectedBlock.loose.length > 0 && (
+                  <button
+                    className="btn small primary"
+                    onClick={() => {
+                      const n = selectedBlock.loose.length;
+                      store.mutate((cur) => ({ ...cur, ...addToGroup(cur, selectedBlock.instanceId, selectedBlock.loose, model.storeyLevels) }));
+                      setSelection([]);
+                      files.setMessage(`${n} elemento(s) acrescentado(s) ao grupo ${selectedBlock.name}; as outras cópias também os receberam.`);
+                    }}
+                    title="Os elementos selecionados entram no grupo; as outras cópias recebem os equivalentes"
+                  >
+                    Acrescentar ao grupo
+                  </button>
+                )}
                 <button
                   className="btn small primary"
                   onClick={() => {

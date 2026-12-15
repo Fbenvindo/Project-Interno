@@ -420,3 +420,39 @@ export function groupBlocks(groups: GroupData, points: PlacedPoint[], runs: Run[
   }
   return out;
 }
+
+// ---- Acrescentar ao grupo e ponto de inserção ----------------------------------------------
+
+/**
+ * Acrescenta pontos e trechos soltos (`guids`) a uma cópia do grupo: entram nela e as demais
+ * cópias ganham os equivalentes, na mesma posição relativa (como concluir uma edição).
+ */
+export function addToGroup(part: ProjectPart, instanceId: string, guids: string[], levels: StoreyLevel[]): ProjectPart {
+  if (!guids.length) return part;
+  return finishEdit(part, instanceId, guids, levels);
+}
+
+/**
+ * Novo ponto de inserção do grupo, escolhido na cópia `instanceId` (ponto `p` da cena; a altura
+ * da origem fica no piso). Nenhum elemento sai do lugar: a origem de todas as cópias passa para
+ * o ponto equivalente, e as próximas cópias são inseridas por ele.
+ */
+export function setInsertionPoint(groups: GroupData, instanceId: string, p: Vec3): GroupData {
+  const inst = groups.instances.find((i) => i.id === instanceId);
+  if (!inst) return groups;
+  const l = toLocal(inst, p);
+  const L: Vec3 = [l[0], 0, l[2]];
+  return { ...groups, instances: groups.instances.map((i) => (i.typeId === inst.typeId ? { ...i, origin: toWorld(i, L) } : i)) };
+}
+
+/** Cópia do grupo mais próxima (em planta) de um ponto. */
+export function nearestCopy(groups: GroupData, typeId: string, p: Vec3): GroupInstance | null {
+  let best: GroupInstance | null = null;
+  let d = Infinity;
+  for (const i of groups.instances) {
+    if (i.typeId !== typeId) continue;
+    const di = Math.hypot(i.origin[0] - p[0], i.origin[2] - p[2]);
+    if (di < d) (d = di), (best = i);
+  }
+  return best;
+}

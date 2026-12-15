@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  addToGroup,
   createGroup,
+  nearestCopy,
+  placeCopy,
+  setInsertionPoint,
   EMPTY_GROUPS,
   groupBlocks,
   syncGroupTransforms,
@@ -105,5 +109,34 @@ describe("grupo como bloco", () => {
     expect(ids).toContain(c.id);
     expect(ids).toContain(-(r.id * 100 + 2));
     expect(blocks.get(-(r.id * 100))).toBe(ids);
+  });
+});
+
+describe("acrescentar ao grupo e ponto de inserção", () => {
+  const levels = [{ name: "Térreo", level: 0 }];
+  const a = tomada(0, 0);
+  const b = tomada(1, 0);
+  const made = createGroup(EMPTY_GROUPS, "B", [a, b], [], 0)!;
+  const copy = placeCopy(made.groups, made.type.id, { origin: [10.5, 0, 0], rotation: 0, mirror: false }, [a, b], [], levels)!;
+  const part = { points: [a, b, ...copy.points], runs: [] as Run[], groups: copy.groups };
+
+  it("o elemento novo entra no grupo e aparece nas outras cópias", () => {
+    const c = tomada(0.5, 1);
+    const out = addToGroup({ ...part, points: [...part.points, c] }, made.instance.id, [c.guid], levels);
+    const other = out.groups.instances.find((i) => i.id === copy.instance.id)!;
+    expect(other.members).toHaveLength(3);
+    expect(out.points.some((p) => Math.abs(p.position[0] - 10.5) < 1e-6 && Math.abs(p.position[2] - 1) < 1e-6)).toBe(true);
+  });
+
+  it("ponto de inserção: nada sai do lugar e as origens de todas as cópias mudam juntas", () => {
+    const g = setInsertionPoint(part.groups, made.instance.id, [0, 0.3, 0]);
+    const i0 = g.instances.find((i) => i.id === made.instance.id)!;
+    const i1 = g.instances.find((i) => i.id === copy.instance.id)!;
+    expect(i0.origin).toEqual([0, 0, 0]);
+    expect(i1.origin[0]).toBeCloseTo(10, 6);
+    // Os membros continuam batendo com a origem nova.
+    const lb = toLocal(i0, b.position);
+    toWorld(i1, lb).forEach((v, k) => expect(v).toBeCloseTo(copy.points[1].position[k], 6));
+    expect(nearestCopy(g, made.type.id, [9, 0, 0])!.id).toBe(copy.instance.id);
   });
 });
