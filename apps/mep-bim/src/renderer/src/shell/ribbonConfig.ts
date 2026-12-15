@@ -58,6 +58,7 @@ export type ActionId =
   | "exportarIfc"
   | "limparCache"
   | "desfazer"
+  | "definirPasso"
   | "refazer"
   | "temaClaro"
   | "temaEscuro"
@@ -243,6 +244,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     {
       label: "Modificar",
       buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz"), draw("espelhar", "Espelhar", "mEspelhar")],
+    },
+    {
+      label: "Passo",
+      buttons: [{ key: "passo", label: "Passo", icon: "mMover", action: "definirPasso" }],
     },
     {
       label: "Repetir",

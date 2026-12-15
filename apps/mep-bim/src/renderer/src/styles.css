@@ -2499,8 +2499,12 @@ h3 {
 .status-bar .aid-btn.caret {
   color: #fbbf24;
 }
-.aid-menu label {
+.aid-menu label,
+.aid-menu p {
   white-space: normal;
+}
+.aid-menu {
+  box-sizing: border-box;
 }
 .aid-menu-head {
   font-weight: 600;

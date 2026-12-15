@@ -43,6 +43,9 @@ export function useDrawAidsKeys() {
   }, []);
 }
 
+/** Pedido para abrir a escolha do passo (comando Modificar › Passo). */
+export const STEP_EVENT = "smarteasybim:passo";
+
 export function DrawAidsBar({ up = true }: { up?: boolean }) {
   const a = useDrawAids();
   const [open, setOpen] = useState<null | "snap" | "step" | "polar">(null);
@@ -56,6 +59,20 @@ export function DrawAidsBar({ up = true }: { up?: boolean }) {
     return () => window.removeEventListener("pointerdown", close, true);
   }, [open]);
   const on = SNAP_MODES.filter((m) => a.snaps[m]);
+  // Comando Passo: abre a escolha junto ao botão PASSO (só na barra visível).
+  const stepBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const show = () => {
+      const el = stepBtn.current;
+      if (!el || !el.offsetParent) return;
+      const r = el.getBoundingClientRect();
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - 272));
+      setAt(up ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
+      setOpen("step");
+    };
+    window.addEventListener(STEP_EVENT, show);
+    return () => window.removeEventListener(STEP_EVENT, show);
+  }, [up]);
   const openMenu = (which: "snap" | "step" | "polar", el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     const left = Math.max(8, Math.min(r.left, window.innerWidth - 272));
@@ -85,6 +102,7 @@ export function DrawAidsBar({ up = true }: { up?: boolean }) {
         {on.length ? on.map((m) => SNAP_ICON[m]).join("") : "—"} ▾
       </button>
       <button
+        ref={stepBtn}
         className={`aid-btn ${a.stepOn ? "on" : ""}`}
         title="Passo (F9): copiar, mover e desenhar em múltiplos da distância escolhida a partir do ponto anterior. Desligado: distância livre."
         onClick={() => setDrawAids((s) => ({ ...s, stepOn: !s.stepOn }))}
@@ -122,8 +140,11 @@ export function DrawAidsBar({ up = true }: { up?: boolean }) {
               autoFocus
               defaultValue={a.step}
               onChange={(e) => {
-                const v = Number(e.target.value);
+                const v = Number(e.target.value.replace(",", "."));
                 if (v > 0) setDrawAids((s) => ({ ...s, step: v, stepOn: true }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === "Escape") (e.preventDefault(), e.stopPropagation(), setOpen(null));
               }}
             />
             mm
@@ -134,7 +155,7 @@ export function DrawAidsBar({ up = true }: { up?: boolean }) {
               {fmt(v)} mm
             </label>
           ))}
-          <p className="muted small">Vale para a distância a partir do ponto anterior (copiar, mover, linhas…). O encaixe a objetos tem prioridade quando o cursor está sobre um ponto.</p>
+          <p className="muted small">Vale para a distância a partir do ponto anterior (copiar, mover, arrastar, linhas…) e para as setas do teclado (Shift: 1/5 do passo; Ctrl: 10×). O encaixe a objetos tem prioridade quando o cursor está sobre um ponto.</p>
         </div>
       )}
       {open === "polar" && (
