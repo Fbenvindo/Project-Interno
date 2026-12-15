@@ -57,11 +57,12 @@ export function lockedIds(elements: ElementInfo[], modelOf: (id: number) => stri
 }
 
 /** Indicações das vistas que podem ser ocultadas. */
-export type AnnotationKind = "eixos" | "cortes" | "ambientes" | "area-livre";
+export type AnnotationKind = "eixos" | "cortes" | "ambientes" | "cotas" | "area-livre";
 export const ANNOTATIONS: { key: AnnotationKind; label: string }[] = [
   { key: "eixos", label: "Eixos" },
   { key: "cortes", label: "Cortes e ampliações" },
   { key: "ambientes", label: "Nomes dos ambientes" },
+  { key: "cotas", label: "Cotas" },
   { key: "area-livre", label: "Área livre dos quadros" },
 ];
 /** A indicação aparece (nenhuma das regras a oculta). */

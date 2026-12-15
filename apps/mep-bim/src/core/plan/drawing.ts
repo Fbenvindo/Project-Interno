@@ -22,13 +22,22 @@ export type Prim = Base &
     | { t: "line"; a: P2; b: P2; weight: number; dashed?: boolean; dashdot?: boolean }
     | { t: "poly"; pts: P2[]; closed: boolean; weight: number; fill?: string | null; dashed?: boolean; dashdot?: boolean }
     | { t: "circle"; c: P2; r: number; weight: number; fill?: string | null }
-    | { t: "text"; p: P2; text: string; height: number; anchor: "start" | "middle" | "end"; angle?: number }
+    | {
+        t: "text";
+        p: P2;
+        text: string;
+        height: number;
+        anchor: "start" | "middle" | "end";
+        angle?: number;
+        /** Rótulo de várias linhas: centro do rótulo. Na vista girada, gira só o centro e as linhas seguem empilhadas. */
+        stack?: P2;
+      }
   );
 
 /** Primitivas de símbolo em milímetros de papel, num sistema local (Y para cima). */
 export type SymbolPrim =
   | { t: "line"; a: P2; b: P2 }
-  | { t: "poly"; pts: P2[]; closed: boolean; fill?: boolean }
+  | { t: "poly"; pts: P2[]; closed: boolean; fill?: boolean; /** Fundo translúcido (0–1), sem contorno. */ opacity?: number }
   | { t: "circle"; c: P2; r: number; fill?: boolean }
   | { t: "text"; p: P2; text: string; height: number };
 
@@ -41,6 +50,8 @@ export interface LegendItem {
   dashed?: boolean;
   /** Traço-ponto (eletroduto aparente). */
   dashdot?: boolean;
+  /** Seção da legenda: pontos (padrão) ou infraestrutura (trechos, caixas de passagem, prumadas). */
+  group?: "pontos" | "infra";
 }
 
 export interface PlanDrawing {

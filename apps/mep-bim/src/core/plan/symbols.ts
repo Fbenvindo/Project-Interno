@@ -6,7 +6,7 @@
 // tracejado no piso). Demais disciplinas: símbolos simples com sigla. Confira
 // com o padrão gráfico do escritório antes de emitir pranchas.
 import type { ComponentDef } from "../library";
-import { assemblyBoxes, boxLabel, heightLevel, MODULES, modulesText, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
+import { assemblyBoxes, assemblyText, heightLevel, MODULES, type DeviceAssembly, type HeightLevel, type ModuleKind } from "../devices";
 import type { SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 
@@ -143,7 +143,7 @@ export function symbolFor(def: ComponentDef): SymbolDef {
 export const SYMBOL_IDS = Object.keys(SYMBOLS);
 
 /** Riscos de legenda para trechos (linha de 8 mm) e marcas de subida/descida. */
-export const LEGEND_LINE: SymbolPrim[] = [{ t: "line", a: [-4, 0], b: [4, 0] }];
+export const LEGEND_LINE: SymbolPrim[] = [{ t: "line", a: [-8, 0], b: [8, 0] }];
 export const RISER_UP: SymbolPrim[] = [circle(1.1, true)];
 export const RISER_DOWN: SymbolPrim[] = [circle(1.1, false), { t: "circle", c: [0, 0], r: 0.35, fill: true }];
 /** Prumada que passa pelo pavimento (vem de baixo e segue para cima): círculo com um X. */
@@ -368,9 +368,6 @@ export function assemblySymbol(asm: DeviceAssembly, heightMm: number, scale = 50
     footprint: false,
     prims,
     labelOffset: out + (y + 1.8) * k,
-    description: boxes
-      .map((b) => `${modulesText(b.modules)} (h = ${Math.round(b.height)} mm) — ${boxLabel({ install: asm.install, box: b.box })}`)
-      .join(" + ")
-      .concat(asm.weatherproof ? " — à prova de tempo IP55" : ""),
+    description: assemblyText(asm, heightMm),
   };
 }

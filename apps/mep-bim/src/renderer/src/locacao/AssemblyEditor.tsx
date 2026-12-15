@@ -1,7 +1,14 @@
 // Montagem do ponto em caixa: embutida (caixa 4×2/4×4) ou aparente (condulete simples/duplo)
 // e os módulos do conjunto (tomadas, interruptores, força, telecom e TV).
 import { useState, type ReactNode } from "react";
-import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, HEIGHT_PRESETS, heightLevel, MODULE_KINDS, MODULES, newExtraBox, normalizeAssembly, slotsUsed, type BoxSize, type DeviceAssembly, type ExtraBox, type ModuleKind } from "../../../core/devices";
+import { assemblyProblem, boxLabel, DEFAULT_WALL_FINISH, capacity, HEIGHT_PRESETS, heightLevel, MODULE_KINDS, MODULES, newExtraBox, isSequencedModule, isWiredModule, moduleCircuitLabel, normalizeAssembly, slotsUsed, type BoxSize, type DeviceAssembly, type ExtraBox, type ModuleKind, type ModuleWiring } from "../../../core/devices";
+
+type Wiring = (ModuleWiring | null)[] | undefined;
+/** Circuito do ponto (padrão dos módulos) e a próxima ordem livre de um comando (paralelos). */
+interface WiringCtx {
+  pointCircuit?: string;
+  suggestOrder?: (circuit: string, command: string) => number;
+}
 
 const CHIP: Record<string, (code: string) => string> = {
   tomada: (c) => `T ${c}`,
@@ -19,7 +26,8 @@ const GROUPS: [string, string[]][] = [
   ["Outros", ["cego"]],
 ];
 
-export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow }: { value: DeviceAssembly; onChange: (a: DeviceAssembly) => void; compact?: boolean; /** Altura do ponto (mm): habilita as caixas em outras alturas. */ heightMm?: number; /** Linha extra da caixa principal (ex.: altura), antes das caixas adicionais. */ mainRow?: ReactNode }) {
+export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow, pointCircuit, suggestOrder }: { value: DeviceAssembly; onChange: (a: DeviceAssembly) => void; compact?: boolean; /** Altura do ponto (mm): habilita as caixas em outras alturas. */ heightMm?: number; /** Linha extra da caixa principal (ex.: altura), antes das caixas adicionais. */ mainRow?: ReactNode } & WiringCtx) {
+  const wctx: WiringCtx = { pointCircuit, suggestOrder };
   const problem = assemblyProblem(value);
   const set = (patch: Partial<DeviceAssembly>) => onChange({ ...value, ...patch });
   const caixa = (box: BoxSize) =>
@@ -74,7 +82,7 @@ export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow }: 
           <input type="checkbox" checked={!!value.weatherproof} onChange={(e) => set({ weatherproof: e.target.checked || undefined })} /> À prova de tempo IP55 (tampa articulada)
         </label>
       )}
-      <ModulesEditor box={value.box} modules={value.modules} onChange={(modules) => onChange(normalizeAssembly({ ...value, modules }))} />
+      <ModulesEditor box={value.box} modules={value.modules} wiring={value.wiring} ctx={wctx} onChange={(modules, wiring) => onChange(normalizeAssembly({ ...value, modules, wiring }))} />
       {mainRow}
       {heightMm != null && value.box !== "20x20" && (
         <>
@@ -84,6 +92,7 @@ export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow }: 
               index={i + 2}
               value={e}
               install={value.install}
+              ctx={wctx}
               onChange={(x) => set({ extra: (value.extra ?? []).map((o, k) => (k === i ? x : o)) })}
               onRemove={() => set({ extra: (value.extra ?? []).filter((_, k) => k !== i) })}
             />
@@ -113,7 +122,7 @@ export function AssemblyEditor({ value, onChange, compact, heightMm, mainRow }: 
 }
 
 /** Módulos de uma caixa: chips (com remover) e a escolha do próximo módulo. */
-function ModulesEditor({ box, modules, onChange }: { box: BoxSize; modules: ModuleKind[]; onChange: (m: ModuleKind[]) => void }) {
+function ModulesEditor({ box, modules, wiring, ctx, onChange }: { box: BoxSize; modules: ModuleKind[]; wiring: Wiring; ctx: WiringCtx; onChange: (m: ModuleKind[], w: Wiring) => void }) {
   const [adding, setAdding] = useState<ModuleKind>("tomada-10a");
   const used = slotsUsed(modules);
   const cap = capacity(box);
@@ -128,7 +137,7 @@ function ModulesEditor({ box, modules, onChange }: { box: BoxSize; modules: Modu
             <span key={i} className={`module-chip ${MODULES[m].kind}`} title={MODULES[m].label}>
               {CHIP[MODULES[m].kind](MODULES[m].code)}
               {MODULES[m].slots > 1 && <span className="muted"> ×{MODULES[m].slots}</span>}
-              <button className="link" onClick={() => onChange(modules.filter((_, k) => k !== i))} title="Remover módulo">
+              <button className="link" onClick={() => onChange(modules.filter((_, k) => k !== i), wiring?.filter((_, k) => k !== i))} title="Remover módulo">
                 ✕
               </button>
             </span>
@@ -152,18 +161,87 @@ function ModulesEditor({ box, modules, onChange }: { box: BoxSize; modules: Modu
         <button
           className="btn small-btn"
           disabled={used + MODULES[adding].slots > 6}
-          onClick={() => onChange([...modules, adding])}
+          onClick={() => onChange([...modules, adding], wiring ? [...wiring, null] : undefined)}
           title="Passa para 4×4 / condulete duplo automaticamente quando passar de 3 módulos"
         >
           + módulo
         </button>
       </div>
+      <ModuleCircuits modules={modules} wiring={wiring} ctx={ctx} onChange={(w) => onChange(modules, w)} />
     </>
   );
 }
 
+const ORDINAL = (n: number) => `${n}º`;
+
+/**
+ * Circuito de cada módulo: tomadas e força, o número do circuito; interruptores, o circuito da(s)
+ * luminária(s), a letra do comando e, em paralelos/intermediários, a ordem (1º, 2º…).
+ */
+function ModuleCircuits({ modules, wiring, ctx, onChange }: { modules: ModuleKind[]; wiring: Wiring; ctx: WiringCtx; onChange: (w: Wiring) => void }) {
+  const wired = modules.map((m, i) => [m, i] as const).filter(([m]) => isWiredModule(m));
+  if (!wired.length) return null;
+  const setAt = (i: number, patch: Partial<ModuleWiring>) => {
+    const next: (ModuleWiring | null)[] = modules.map((_, k) => wiring?.[k] ?? null);
+    const cur = { ...(next[i] ?? {}), ...patch };
+    // Paralelo/intermediário com comando novo: sugere a próxima ordem do comando.
+    const m = modules[i];
+    if (isSequencedModule(m) && "command" in patch && cur.command && !cur.order && ctx.suggestOrder) cur.order = ctx.suggestOrder((cur.circuit ?? "").trim() || (ctx.pointCircuit ?? ""), cur.command);
+    for (const k of Object.keys(cur) as (keyof ModuleWiring)[]) if (cur[k] === "" || cur[k] == null) delete cur[k];
+    next[i] = Object.keys(cur).length ? cur : null;
+    onChange(next.some((x) => x) ? next : undefined);
+  };
+  return (
+    <div className="module-circuits">
+      <div className="muted small">Circuito por módulo (vazio = circuito do ponto{ctx.pointCircuit ? ` ${ctx.pointCircuit}` : ""})</div>
+      {wired.map(([m, i]) => {
+        const w = wiring?.[i] ?? null;
+        const sw = MODULES[m].kind === "interruptor";
+        const label = moduleCircuitLabel(m, w, ctx.pointCircuit ?? "");
+        return (
+          <div key={i} className="module-circuit-row">
+            <span className={`module-chip ${MODULES[m].kind}`} title={MODULES[m].label}>
+              {CHIP[MODULES[m].kind](MODULES[m].code)}
+            </span>
+            <input
+              className="mc-circ"
+              value={w?.circuit ?? ""}
+              placeholder={ctx.pointCircuit || "circ."}
+              title={sw ? "Circuito da(s) luminária(s) que este interruptor comanda" : "Circuito desta tomada / ponto de força"}
+              onChange={(e) => setAt(i, { circuit: e.target.value })}
+            />
+            {sw && (
+              <input
+                className="mc-cmd"
+                value={w?.command ?? ""}
+                placeholder="a"
+                maxLength={3}
+                title="Letra do comando (a mesma das luminárias que ele acende)"
+                onChange={(e) => setAt(i, { command: e.target.value.toLowerCase() })}
+              />
+            )}
+            {isSequencedModule(m) && (
+              <select value={w?.order ?? ""} title="Ordem na sequência do comando: 1º paralelo, intermediários, último paralelo (para a fiação)" onChange={(e) => setAt(i, { order: e.target.value ? Number(e.target.value) : undefined })}>
+                <option value="">ordem</option>
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {ORDINAL(n)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="mc-label" title="Identificação na planta e na fiação">
+              {label || "—"}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Caixa adicional do ponto, em outra altura: tamanho, altura (baixa/média/alta ou em mm) e módulos. */
-function ExtraBoxEditor({ index, value, install, onChange, onRemove }: { index: number; value: ExtraBox; install: DeviceAssembly["install"]; onChange: (e: ExtraBox) => void; onRemove: () => void }) {
+function ExtraBoxEditor({ index, value, install, ctx, onChange, onRemove }: { index: number; value: ExtraBox; install: DeviceAssembly["install"]; ctx: WiringCtx; onChange: (e: ExtraBox) => void; onRemove: () => void }) {
   const set = (patch: Partial<ExtraBox>) => onChange({ ...value, ...patch });
   const level = heightLevel(value.height);
   return (
@@ -212,9 +290,11 @@ function ExtraBoxEditor({ index, value, install, onChange, onRemove }: { index: 
       <ModulesEditor
         box={value.box}
         modules={value.modules}
-        onChange={(modules) => {
-          const n = normalizeAssembly({ install, box: value.box, modules });
-          set({ modules: n.modules, box: n.box === "20x20" ? "4x4" : n.box });
+        wiring={value.wiring}
+        ctx={ctx}
+        onChange={(modules, wiring) => {
+          const n = normalizeAssembly({ install, box: value.box, modules, wiring });
+          set({ modules: n.modules, wiring: n.wiring, box: n.box === "20x20" ? "4x4" : n.box });
         }}
       />
     </div>

@@ -15,15 +15,16 @@ import { visibleTopEdges, visibleTopEdgesExact } from "./projection";
 import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
+import { runSystemColor } from "./systemColor";
 import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
-import { assemblyKey } from "../devices";
+import { assemblyCircuitLabels, assemblyKey, hasModuleWiring } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
-import { isTray, trayPlan } from "./trayPlan";
-import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
+import { isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
+import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, modeLabel, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
 
@@ -239,6 +240,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
   const prims: Prim[] = [];
   const legend = new Map<string, LegendItem>();
+  /** Dimensões de cada eletrocalha/perfilado na legenda. */
+  const traySizes = new Map<string, Set<string>>();
   const real = input.mepStyle === "real";
   /**
    * Real: as mesmas peças do 3D (eletrodutos com curvas e luvas, conexões, caixas, equipamentos),
@@ -525,8 +528,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (labels.tags) parts.push(p.tag);
     const pot = p.params["Potência"];
     if (labels.power && pot !== undefined && pot !== "") parts.push(`${pot}${def.params.find((x) => x.name === "Potência")?.unit ?? ""}`);
-    const circ = p.params["Circuito"];
-    if (labels.circuits && circ) parts.push(String(circ));
+    // Circuito: por módulo quando a caixa tem circuitos próprios ("3, 1a, 1b1"); luminária com o comando ("1a").
+    const circ = String(p.params["Circuito"] ?? "");
+    const cmd = String(p.params["Comando"] ?? "").trim();
+    const circText = p.assembly && hasModuleWiring(p.assembly) ? assemblyCircuitLabels(p.assembly, circ).join(", ") : circ ? `${circ}${cmd}` : "";
+    if (labels.circuits && circText) parts.push(circText);
     // Identificação livre (opcional): uma linha a mais, além da etiqueta, com a mesma altura de texto.
     const ident = String(p.params[IDENT_PARAM] ?? "").trim();
     if (parts.length || ident) {
@@ -556,14 +562,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       });
     }
 
+    const infraGroup = def.ifcType === "IFCJUNCTIONBOX" ? ({ group: "infra" } as const) : {};
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : def.id;
     if (real && !own && !symToo) {
-      if (!legend.has(legendKey)) legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
+      if (!legend.has(legendKey)) legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
     } else if (!legend.has(legendKey) && own) {
-      legend.set(legendKey, { key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
+      legend.set(legendKey, { ...infraGroup, key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
     } else if (!legend.has(legendKey)) {
       const lp: SymbolPrim[] = sym.footprint ? [{ t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }, ...sym.prims] : sym.prims.map((s) => shiftSymbol(s, wall ? -1.5 : 0));
-      legend.set(legendKey, { key: legendKey, label: sym.description, color, prims: lp });
+      legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: lp });
     }
   }
 
@@ -607,7 +614,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   };
 
   // Dois eletrodutos pelo mesmo lado da caixa: entram lado a lado (como na obra), não no mesmo ponto.
-  const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m) : input.runs;
+  const drawnRuns = real ? realRuns(input.runs, input.boxes ?? [], input.points) : input.disciplines.has("eletrica") ? layRuns(input.runs, input.boxes ?? [], input.points, PORT_OFFSET_MM * m, 2 * PORT_OFFSET_MM * m) : input.runs;
   /** Eletrocalhas e perfilados: os trechos visíveis (desenhados juntos, com curvas, tês e cruzetas). */
   const trayParts: Run[] = [];
   for (const run of drawnRuns) {
@@ -616,7 +623,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const tray = isTray(run);
     let trayVerts: Vec3[] = [];
     let trayLast = -2;
-    const color = PRINT_COLOR[t.discipline];
+    // Cor pelo sistema (alimentadores, água fria, esgoto…); a legenda separa os sistemas.
+    const sys = runSystemColor(run);
+    const color = sys?.color ?? PRINT_COLOR[t.discipline];
+    const sysKey = sys ? `-${sys.label}` : "";
+    // O sistema entra na descrição quando o nome do tipo não o diz ("Água fria — PVC" já diz).
+    const sysText = sys && !norm(t.label).includes(norm(sys.label).split(" ").pop()!) ? ` — ${sys.label}` : "";
     const prefix = LAYER_PREFIX[t.discipline];
     const isConduit = t.segmentType === "IFCCABLECARRIERSEGMENT";
     const segs = runSegments(run);
@@ -626,10 +638,15 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Eletrodutos: o eixo igual ao do 3D (trechos recuados e as curvas com o raio da peça).
     const axis = hasConduitModel(run) ? conduitAxis(run) : null;
     /** Estilo de linha do eletroduto pela instalação (piso tracejado, laje contínuo, aparente traço-ponto). */
+    // Tubulações (hidráulica, incêndio, gás) seguem a elétrica; ar condicionado e bandejas não.
+    const styled = isConduit || (t.discipline !== "hvac" && !tray);
     const lineStyle = (meanY: number) => {
-      const mode = isConduit ? (run.install?.mode ?? null) : null;
-      const onFloor = isConduit && (mode ? INSTALL_ZONE[mode] === "piso" : meanY < level + 0.5);
-      return { mode, onFloor, dashdot: isApparent(mode ?? undefined), style: isConduit ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
+      const mode = styled ? (run.install?.mode ?? null) : null;
+      // Gás em cobre "na laje" fica no contrapiso: é rede de piso.
+      const floorMode = mode && (INSTALL_ZONE[mode] === "piso" || (mode === "laje" && !isConduit));
+      const onFloor = styled && (mode ? !!floorMode : meanY < level + 0.5);
+      // Hidráulica: aparente no teto também contínuo (só o piso tracejado).
+      return { mode, onFloor, dashdot: isApparent(mode ?? undefined) && t.discipline !== "hidraulica", style: styled ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
     };
 
     segs.forEach((s, i) => {
@@ -651,8 +668,11 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const b = plan(s.end);
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (!labelSeg || l > labelSeg.len) labelSeg = l < 1e-3 ? { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 } : { a, b, len: l };
-        const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}`;
-        if (!legend.has(key)) legend.set(key, { key, label: t.label, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }] });
+        const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}${sysKey}`;
+        // Eletrocalha/perfilado: contorno com a linha de centro (como na planta) e as dimensões usadas.
+        const sizes = (traySizes.get(key) ?? new Set<string>()).add(run.size.label);
+        traySizes.set(key, sizes);
+        legend.set(key, { group: "infra", key, label: `${t.label} ${[...sizes].sort((x, y) => x.localeCompare(y, "pt-BR", { numeric: true })).join(", ")} mm${sysText}`, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: trayLegend(run.typeId === "perfilado" ? 1.2 : 2.4, run.typeId !== "perfilado") });
         return;
       }
       const a0 = plan(axis ? axis[i].a : s.start);
@@ -672,8 +692,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         if (tail && Math.hypot(tail[0] - a0[0], tail[1] - a0[1]) < 1e-5) last.pts.push(b0, ...arc);
         else chains.push({ pts: [a0, b0, ...arc], id });
         if (!labelSeg || len0 > labelSeg.len) labelSeg = { a: a0, b: b0, len: len0 };
-        const key = `${t.id}-real`;
-        if (!legend.has(key)) legend.set(key, { key, label: t.label, color, prims: [{ t: "poly", pts: [[-4, -0.9], [4, -0.9], [4, 0.9], [-4, 0.9]], closed: true }] });
+        const key = `${t.id}-real${sysKey}`;
+        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: `${t.label}${sysText}`, color, prims: [{ t: "poly", pts: [[-8, -0.9], [8, -0.9], [8, 0.9], [-8, 0.9]], closed: true }] });
         return;
       }
       // Eletroduto flexível: chega ao centro da caixa (não é recortado no contorno do símbolo).
@@ -703,7 +723,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         pushSymbol(sym, a, [1, 0], [0, 1], `${prefix}-TRECHOS`, color, id);
         if (!neighbor && !labelSeg) labelSeg = { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 };
         const key = `riser-${kind}`;
-        if (!legend.has(key)) legend.set(key, { key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
+        if (!legend.has(key)) legend.set(key, { group: "infra", key, label: kind === "pass" ? "Prumada que passa" : kind === "up" ? "Trecho que sobe" : "Trecho que desce", color: "#333333", prims: sym });
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
@@ -715,14 +735,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         prims.push({ t: "line", a, b, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
       }
       if (!labelSeg || len > labelSeg.len) labelSeg = { a, b, len };
-      const key = `${t.id}-${style}`;
+      const key = `${t.id}-${style}${sysKey}`;
       if (!legend.has(key)) {
-        const where = mode ? ` — ${INSTALL_LABEL[mode]}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
+        const where = mode ? ` — ${isConduit ? INSTALL_LABEL[mode] : modeLabel(t, mode)}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
         const lp: SymbolPrim[] =
           t.profile === "retangular"
-            ? [{ t: "poly", pts: [[-4, -0.8], [4, -0.8], [4, 0.8], [-4, 0.8]], closed: true }]
+            ? [{ t: "poly", pts: [[-8, -0.8], [8, -0.8], [8, 0.8], [-8, 0.8]], closed: true }]
             : LEGEND_LINE;
-        legend.set(key, { key, label: `${t.label}${where}`, color, prims: lp, dashed: onFloor, dashdot });
+        legend.set(key, { group: "infra", key, label: `${t.label}${where}${sysText}`, color, prims: lp, dashed: onFloor, dashdot });
       }
     });
     if (tray && trayVerts.length >= 2) trayParts.push({ ...run, vertices: trayVerts });
@@ -754,7 +774,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     conduits: drawnRuns.filter((r) => !isTray(r) && RUN_TYPE_BY_ID[r.typeId]?.profile !== "retangular" && input.disciplines.has(RUN_TYPE_BY_ID[r.typeId].discipline)),
     plan,
     real,
-    colorOf: (r) => (real && isTray(r) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline]),
+    colorOf: (r) => (real && isTray(r) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : (runSystemColor(r)?.color ?? PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline])),
     layerOf: (r) => `${LAYER_PREFIX[RUN_TYPE_BY_ID[r.typeId].discipline]}-TRECHOS`,
     m,
   });
@@ -767,7 +787,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     if (t.segmentPredefined === "CABLETRAYSEGMENT") continue; // bandejas: o tê sai do encontro dos contornos
     if (real) continue; // real: o tê aparece no encontro das faixas
     pushSymbol(TEE_MARK, plan(fit.position), [1, 0], [0, 1], `${LAYER_PREFIX[t.discipline]}-TRECHOS`, PRINT_COLOR[t.discipline]);
-    if (!legend.has("te")) legend.set("te", { key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
+    if (!legend.has("te")) legend.set("te", { group: "infra", key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
   }
 
   // ---- Caixas de passagem -------------------------------------------------------------------
@@ -793,7 +813,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         prims.push({ t: "text", p: [at[0] + f[0] * 3.6 * m, at[1] + f[1] * 3.6 * m], text: b.tag, height: 1.5 * m, anchor: "middle", layer: "ELE-TEXTOS", color, id });
       }
       const key = `caixa-${b.spec.kind}`;
-      if (!legend.has(key)) legend.set(key, { key, label: BOX_LABEL[b.spec.kind], color, prims: BOX_SYMBOL[b.spec.kind] });
+      if (!legend.has(key)) legend.set(key, { group: "infra", key, label: BOX_LABEL[b.spec.kind], color, prims: BOX_SYMBOL[b.spec.kind] });
     }
   }
 
@@ -822,8 +842,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const options = [0, -0.18, 0.18, -0.3, 0.3, -0.4, 0.4].map((k): P2 => [c[0], c[1] + k * H]);
       const best =
         options.find((o) => pointInPolygon(o, sp.polygon) && free(o[0] - halfW, o[1] - 1.6 * h, o[0] + halfW, o[1] + 1.6 * h)) ?? c;
-      prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333" });
-      prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555" });
+      prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333", stack: best });
+      prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555", stack: best });
     }
   }
 
@@ -1029,8 +1049,27 @@ function shiftSymbol(s: SymbolPrim, dy: number): SymbolPrim {
 }
 
 const LEGEND_ORDER = DISCIPLINES.map((d) => PRINT_COLOR[d.id]);
+/** Eletrocalha/perfilado na legenda (mm de papel): contorno e linha de centro em traço-ponto; a eletrocalha com fundo a 50%. */
+/** Texto sem acentos e em minúsculas (para comparar nomes). */
+const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+function trayLegend(half: number, filled: boolean): SymbolPrim[] {
+  const centre: SymbolPrim[] = [];
+  for (let x = -8; x < 8; x += 3) {
+    centre.push({ t: "line", a: [x, 0], b: [Math.min(x + 1.8, 8), 0] });
+    if (x + 2.4 < 8) centre.push({ t: "line", a: [x + 2.3, 0], b: [x + 2.5, 0] });
+  }
+  const rect: P2[] = [[-8, -half], [8, -half], [8, half], [-8, half]];
+  return [...(filled ? [{ t: "poly" as const, pts: rect, closed: true, opacity: TRAY_FILL_OPACITY }] : []), { t: "poly", pts: rect, closed: true }, ...centre];
+}
+
 function sortLegend(items: LegendItem[]): LegendItem[] {
-  return items.sort((a, b) => LEGEND_ORDER.indexOf(a.color) - LEGEND_ORDER.indexOf(b.color) || a.label.localeCompare(b.label, "pt-BR"));
+  // Pontos primeiro, depois a infraestrutura (eletrodutos, eletrocalhas, caixas, prumadas).
+  const g = (l: LegendItem) => (l.group === "infra" ? 1 : 0);
+  // Na infraestrutura, as marcas (tê, prumadas) depois das redes.
+  const mark = (l: LegendItem) => (l.key === "te" || l.key.startsWith("riser-") ? 1 : 0);
+  const order = (l: LegendItem) => LEGEND_ORDER.indexOf(l.color) + 1 || 99;
+  return items.sort((a, b) => g(a) - g(b) || mark(a) - mark(b) || (g(a) ? 0 : order(a) - order(b)) || a.label.localeCompare(b.label, "pt-BR"));
 }
 
 export function boundsOf(prims: Prim[]): PlanDrawing["bounds"] {

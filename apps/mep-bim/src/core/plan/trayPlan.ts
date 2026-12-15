@@ -15,6 +15,9 @@ import { PEN, type Prim } from "./drawing";
 const TRAY_RADIUS = 0.1;
 const EPS = 1e-4;
 
+/** Opacidade do fundo da eletrocalha na planta (o perfilado não tem fundo). */
+export const TRAY_FILL_OPACITY = 0.5;
+
 export const isTray = (r: Pick<Run, "typeId">) =>
   RUN_TYPE_BY_ID[r.typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
 
@@ -361,6 +364,27 @@ export function trayPlan(input: TrayPlanInput): {
   const edges = unionOutline(all);
   const prims: Prim[] = [];
   const byRun = new Map(input.trays.map((r) => [r.id, r]));
+  // Eletrocalha: fundo sólido na cor dela, a 50% (o perfilado fica só com o contorno).
+  const solid = all.filter((b) => byRun.get(b.runId)?.typeId !== "perfilado");
+  if (solid.length) {
+    const own = new Map<number, [P2, P2][]>();
+    for (const e of unionOutline(solid)) own.set(e.owner, [...(own.get(e.owner) ?? []), [e.a, e.b]]);
+    const segs = [...own.values()].flat();
+    const first = byRun.get(solid[0].runId)!;
+    for (const ch of chainSegments(segs, 1e-5))
+      if (ch.closed && ch.points.length >= 3)
+        prims.push({
+          t: "poly",
+          pts: ch.points,
+          closed: true,
+          weight: 0.01,
+          fill: input.colorOf(first),
+          opacity: TRAY_FILL_OPACITY,
+          layer: input.layerOf(first),
+          color: input.colorOf(first),
+          id: segmentElementId(first.id, 0),
+        });
+  }
   const groups = new Map<number, [P2, P2][]>();
   for (const e of edges)
     groups.set(e.owner, [...(groups.get(e.owner) ?? []), [e.a, e.b]]);

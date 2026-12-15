@@ -79,6 +79,9 @@ export function autoRotation(prims: Prim[]): number {
   return Math.abs(ang) < 1e-4 ? 0 : ang;
 }
 
+/** Giro extra da vista (rad): `turns` × 90°, anti-horário. */
+export const turnsAngle = (turns: number | undefined) => ((((turns ?? 0) % 4) + 4) % 4) * (Math.PI / 2);
+
 /** Ângulo (rad) da vista. */
 export function viewAngle(rotation: ViewRotation | undefined | null, prims: Prim[]): number {
   if (rotation == null || rotation === "auto") return autoRotation(prims);
@@ -115,6 +118,11 @@ export function transformPrims(prims: Prim[], t: DisplayTransform): Prim[] {
     if (p.t === "line") return { ...p, a: t.to(p.a), b: t.to(p.b) };
     if (p.t === "poly") return { ...p, pts: p.pts.map(t.to) };
     if (p.t === "circle") return { ...p, c: t.to(p.c) };
+    if (p.stack && !p.angle) {
+      // Linhas do rótulo continuam uma embaixo da outra na tela: gira o centro, não o afastamento.
+      const c = t.to(p.stack);
+      return { ...p, p: [c[0] + p.p[0] - p.stack[0], c[1] + p.p[1] - p.stack[1]] as P2, stack: c };
+    }
     return { ...p, p: t.to(p.p), ...(p.angle ? { angle: readable(p.angle + t.angle) } : {}) };
   });
 }

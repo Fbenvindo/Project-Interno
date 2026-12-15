@@ -135,7 +135,7 @@ export function buildIsometric(input: IsoInput): PlanDrawing {
     const t = RUN_TYPE_BY_ID[run.typeId];
     const color = colorOf(run.system, t.discipline);
     const prefix = LAYER_PREFIX[t.discipline];
-    if (!legend.has(run.system)) legend.set(run.system, { key: `iso-${run.system}`, label: run.system, color, prims: [{ t: "line", a: [-4, 0], b: [4, 0] }] });
+    if (!legend.has(run.system)) legend.set(run.system, { group: "infra", key: `iso-${run.system}`, label: run.system, color, prims: [{ t: "line", a: [-4, 0], b: [4, 0] }] });
     runSegments(run).forEach((sg, i) => {
       if (sg.length < 1e-4) return;
       const a = local(sg.start);

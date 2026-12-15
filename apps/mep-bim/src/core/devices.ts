@@ -65,6 +65,66 @@ export interface DeviceAssembly {
    * 4×2 baixa e outra alta). Mesma instalação, acabamento e proteção da caixa principal.
    */
   extra?: ExtraBox[];
+  /** Circuito de cada módulo (mesma ordem de `modules`); vazio = o circuito do ponto. */
+  wiring?: (ModuleWiring | null)[];
+}
+
+/**
+ * Circuito de um módulo. Tomadas e força: o número do circuito. Interruptores: o circuito da(s)
+ * luminária(s) que comandam, a letra do comando e, em paralelos e intermediários, a ordem na
+ * sequência do comando (1º, 2º…), usada na fiação: "1a" (simples), "1b1", "1b2" (paralelos).
+ */
+export interface ModuleWiring {
+  circuit?: string;
+  command?: string;
+  order?: number;
+}
+
+/** Módulos que recebem circuito (tomadas, força e interruptores). */
+export const isWiredModule = (m: ModuleKind) => ["tomada", "forca", "interruptor"].includes(MODULES[m]?.kind);
+/** Interruptores que vêm em sequência no mesmo comando (paralelo e intermediário). */
+export const isSequencedModule = (m: ModuleKind) => m === "int-paralelo" || m === "int-intermediario";
+
+/** Identificação do módulo na planta e na fiação: "3" (tomada), "1a", "1b2" (interruptores). */
+export function moduleCircuitLabel(m: ModuleKind, w: ModuleWiring | null | undefined, pointCircuit = ""): string {
+  const circ = (w?.circuit ?? "").trim() || pointCircuit.trim();
+  if (MODULES[m]?.kind !== "interruptor") return circ;
+  const cmd = (w?.command ?? "").trim();
+  const ord = isSequencedModule(m) && w?.order ? String(w.order) : "";
+  return `${circ}${cmd}${cmd ? ord : ""}`;
+}
+
+/** Identificações dos módulos do ponto (todas as caixas), sem repetir. */
+export function assemblyCircuitLabels(a: DeviceAssembly, pointCircuit = ""): string[] {
+  const out: string[] = [];
+  const add = (mods: ModuleKind[], wiring: (ModuleWiring | null)[] | undefined) =>
+    mods.forEach((m, i) => {
+      if (!isWiredModule(m)) return;
+      const l = moduleCircuitLabel(m, wiring?.[i], pointCircuit);
+      if (l && !out.includes(l)) out.push(l);
+    });
+  add(a.modules, a.wiring);
+  for (const e of a.extra ?? []) add(e.modules, e.wiring);
+  return out;
+}
+
+/** Algum módulo com circuito próprio? */
+export const hasModuleWiring = (a: DeviceAssembly) => [a.wiring, ...(a.extra ?? []).map((e) => e.wiring)].some((w) => w?.some((x) => !!(x?.circuit || x?.command)));
+
+/**
+ * Próxima ordem livre de um comando (paralelos/intermediários) entre as montagens dadas: o
+ * primeiro paralelo é 1, o intermediário 2, o último paralelo 3…
+ */
+export function nextSwitchOrder(items: { assembly: DeviceAssembly; pointCircuit?: string }[], circuit: string, command: string): number {
+  let max = 0;
+  for (const { assembly: a, pointCircuit = "" } of items)
+    for (const [mods, wiring] of [[a.modules, a.wiring], ...(a.extra ?? []).map((e) => [e.modules, e.wiring] as const)] as const)
+      mods.forEach((m, i) => {
+        const w = wiring?.[i];
+        const circ = (w?.circuit ?? "").trim() || String(pointCircuit).trim();
+        if (isSequencedModule(m) && w?.order && circ === circuit.trim() && (w.command ?? "").trim() === command.trim()) max = Math.max(max, w.order);
+      });
+  return max + 1;
 }
 
 /** Caixa adicional do ponto: tamanho, módulos e altura do centro (mm, mesma referência do ponto). */
@@ -73,7 +133,8 @@ export interface ExtraBox {
   modules: ModuleKind[];
   height: number;
   /** Prever o eletroduto entre esta caixa e a vizinha do ponto (padrão: sim). */
-  conduit?: boolean;
+  conduit?: boolean;  /** Circuito de cada módulo (mesma ordem de `modules`). */
+  wiring?: (ModuleWiring | null)[];
 }
 
 /** Caixas do ponto (a principal na altura do ponto e as adicionais), da mais baixa para a mais alta. */
@@ -135,7 +196,7 @@ export function normalizeAssembly(a: DeviceAssembly): DeviceAssembly {
   let modules = [...a.modules];
   while (slotsUsed(modules) > 6) modules = modules.slice(0, -1);
   const box: BoxSize = a.box === "20x20" && slotsUsed(modules) > 1 ? "4x4" : slotsUsed(modules) > 3 ? "4x4" : a.box;
-  return { ...a, box, modules };
+  return { ...a, box, modules, ...(a.wiring ? { wiring: a.wiring.slice(0, modules.length) } : {}) };
 }
 
 /** Dimensões (mm) do ponto montado: largura × profundidade (para fora da parede) × altura. */
@@ -181,6 +242,48 @@ export function modulesText(modules: ModuleKind[]): string {
 
 export const assemblyDescription = (a: DeviceAssembly) =>
   `${modulesText(a.modules)} — ${boxLabel(a)}${(a.extra ?? []).map((e) => ` + ${modulesText(e.modules)} — ${boxLabel({ install: a.install, box: e.box })} (h = ${Math.round(e.height)} mm)`).join("")}${a.weatherproof ? ` — à prova de tempo ${WEATHERPROOF_IP}` : ""}`;
+
+/** Nome do módulo na legenda: singular e plural ("1 tomada 2P+T 10A", "2 tomadas 2P+T 10A"). */
+const MODULE_NOUN: Record<ModuleKind, [string, string]> = {
+  "tomada-10a": ["tomada 2P+T 10A", "tomadas 2P+T 10A"],
+  "tomada-20a": ["tomada 2P+T 20A", "tomadas 2P+T 20A"],
+  "int-simples": ["interruptor simples", "interruptores simples"],
+  "int-paralelo": ["interruptor paralelo", "interruptores paralelos"],
+  "int-intermediario": ["interruptor intermediário", "interruptores intermediários"],
+  "int-bipolar": ["interruptor bipolar", "interruptores bipolares"],
+  "int-campainha": ["pulsador de campainha", "pulsadores de campainha"],
+  forca: ["ponto de força", "pontos de força"],
+  dados: ["ponto de dados/telefone RJ45", "pontos de dados/telefone RJ45"],
+  tv: ["ponto de TV", "pontos de TV"],
+  cego: ["módulo cego", "módulos cegos"],
+};
+
+/** Caixa no texto do conjunto: 4x2", 4x4", 20x20x12 cm; aparente (condulete) indicado. */
+const boxShort = (install: Install, box: BoxSize) => `${box === "20x20" ? "20x20x12 cm" : `${box}"`}${install === "aparente" ? " aparente (condulete)" : ""}`;
+
+/** Altura no texto do conjunto: baixa/média/alta nas alturas padrão; senão em mm. */
+export function heightWord(heightMm: number): string {
+  const p = HEIGHT_PRESETS.find((x) => Math.abs(x.mm - heightMm) < 1);
+  return p ? p.label.toLowerCase() : `${Math.round(heightMm)} mm`;
+}
+
+/** "2 tomadas 2P+T 10A e 1 interruptor simples". */
+export function modulesPhrase(modules: ModuleKind[]): string {
+  const counts = new Map<ModuleKind, number>();
+  for (const m of modules) counts.set(m, (counts.get(m) ?? 0) + 1);
+  const parts = [...counts.entries()].map(([m, n]) => `${n} ${MODULE_NOUN[m][n > 1 ? 1 : 0]}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} e ${parts[parts.length - 1]}` : (parts[0] ?? "");
+}
+
+/**
+ * Texto do conjunto na legenda: "Cj. 4x2" com 2 tomadas 2P+T 10A, h = média." Com caixas em
+ * outras alturas, uma frase por caixa (da mais baixa para a mais alta).
+ */
+export function assemblyText(a: DeviceAssembly, heightMm: number): string {
+  const boxes = [{ box: a.box, modules: a.modules, height: heightMm }, ...(a.extra ?? [])].sort((x, y) => x.height - y.height);
+  const text = boxes.map((b) => `Cj. ${boxShort(a.install, b.box)} com ${modulesPhrase(b.modules)}, h = ${heightWord(b.height)}`).join("; ");
+  return `${text}${a.weatherproof ? `, à prova de tempo ${WEATHERPROOF_IP}` : ""}.`;
+}
 
 /** Altura do ponto na simbologia: baixa (até 0,60 m), média (até 1,50 m) ou alta. */
 export type HeightLevel = "baixa" | "media" | "alta";

@@ -2,12 +2,12 @@
 // desenhos 2D, pontos locados e trechos. Deslocamentos em planta (IFC x, y em m),
 // convertidos para a cena (Y para cima) por `toWorld`.
 import { COMPONENT_BY_ID } from "./library";
-import { isDraftId, newDraftId, translateDraft, type DraftEntity } from "./draft";
+import { isDraftId, mirrorDraft, newDraftId, reflectAngle, reflectPoint, translateDraft, type DraftEntity } from "./draft";
 import { newGuid, newPointId, nextTag, type PlacedPoint } from "./points";
 import { newRunId, nextRunTag, runIdOfElement, RUN_TYPE_BY_ID, segmentElementId, type Run } from "./runs";
 import type { P2 } from "./plan/section";
 import type { Vec3 } from "./types";
-import { archIdOf, copyArch, moveArch, removeArch, archPlanPoints, type ArchElement } from "./arch";
+import { archElementId, archIdOf, copyArch, mirrorArch, moveArch, removeArch, archPlanPoints, type ArchElement } from "./arch";
 
 export interface EditState {
   points: PlacedPoint[];
@@ -189,4 +189,65 @@ export function itemPlanPoints(st: EditState, sel: Picked, toPlan: (v: Vec3) => 
   for (const e of st.drafts) if (sel.drafts.includes(e.id)) out.push(...draftPts(e));
   for (const e of st.arch ?? []) if (sel.arch?.includes(e.id)) out.push(...archPlanPoints(e, st.arch!));
   return out;
+}
+
+export interface MirrorOptions {
+  /** Mantém os originais e espelha cópias (padrão); falso = espelha os próprios elementos. */
+  copy: boolean;
+  storey: string;
+  /** Vista dona das anotações copiadas (null/ausente = planta de trabalho). */
+  view?: string | null;
+}
+
+/**
+ * Espelha os objetos escolhidos pelo eixo a→b (em planta). Pontos e trechos mantêm a altura; os
+ * pontos viram para o lado espelhado. Paredes levam junto as portas e janelas delas. Devolve o
+ * novo estado e os ids de seleção do resultado.
+ */
+export function mirrorItems(
+  st: EditState,
+  sel: Picked,
+  axis: [P2, P2],
+  toPlan: (v: Vec3) => P2,
+  planToWorld: (p: P2, y: number) => Vec3,
+  o: MirrorOptions,
+): { state: EditState; ids: number[] } {
+  // Aberturas acompanham a parede; abertura sem a parede não tem como ser espelhada sozinha.
+  const walls = new Set((st.arch ?? []).filter((e) => e.kind === "parede" && sel.arch?.includes(e.id)).map((e) => e.guid));
+  const archSel = (st.arch ?? []).filter((e) => ((e.kind === "porta" || e.kind === "janela") ? walls.has(e.host) : sel.arch?.includes(e.id))).map((e) => e.id);
+  let pick: Picked = { ...sel, arch: archSel };
+  let cur = st;
+  if (o.copy) {
+    const r = insertCopies(st, toClipboard(st, pick, [0, 0], o.storey, 0), { d: [0, 0], storey: o.storey, dy: 0, view: o.view }, () => [0, 0, 0]);
+    cur = r.state;
+    pick = splitSelection(r.ids, cur);
+    // As aberturas copiadas com a parede entram junto.
+    const copiedWalls = new Set((cur.arch ?? []).filter((e) => e.kind === "parede" && pick.arch?.includes(e.id)).map((e) => e.guid));
+    pick.arch = (cur.arch ?? []).filter((e) => pick.arch?.includes(e.id) || ((e.kind === "porta" || e.kind === "janela") && copiedWalls.has(e.host))).map((e) => e.id);
+  }
+  const t = (p: P2) => reflectPoint(axis, p);
+  const mw = (v: Vec3): Vec3 => planToWorld(t(toPlan(v)), v[1]);
+  const ps = new Set(pick.points);
+  const rs = new Set(pick.runs);
+  const ds = new Set(pick.drafts);
+  const as = new Set(pick.arch ?? []);
+  const state: EditState = {
+    points: cur.points.map((p) => {
+      if (!ps.has(p.id)) return p;
+      const pos = mw(p.position);
+      // Frente do ponto: o reflexo da direção para onde ele olha.
+      const f = mw([p.position[0] + Math.sin(p.rotation), p.position[1], p.position[2] + Math.cos(p.rotation)]);
+      return { ...p, position: pos, rotation: Math.atan2(f[0] - pos[0], f[2] - pos[2]) };
+    }),
+    runs: cur.runs.map((r) => (rs.has(r.id) ? { ...r, vertices: r.vertices.map(mw) } : r)),
+    drafts: cur.drafts.map((e) => (ds.has(e.id) ? mirrorDraft(e, axis) : e)),
+    ...(cur.arch ? { arch: cur.arch.map((e) => (as.has(e.id) ? mirrorArch(e, t, (a) => reflectAngle(axis, a)) : e)) } : {}),
+  };
+  const ids = [
+    ...pick.points,
+    ...pick.runs.map((id) => segmentElementId(id, 0)),
+    ...pick.drafts,
+    ...(cur.arch ?? []).filter((e) => as.has(e.id)).map((e) => archElementId(e.id)),
+  ];
+  return { state, ids };
 }

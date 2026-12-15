@@ -136,9 +136,13 @@ describe("símbolo e legenda", () => {
     // Condulete aparente fica fora da parede (no ambiente); a caixa embutida, dentro dela.
     const apBox = polys(ap)[0];
     expect(apBox.t === "poly" && apBox.pts).toEqual([[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]);
-    expect(ap.description).toContain("Condulete simples aparente");
+    expect(ap.description).toContain('Cj. 4x2" aparente (condulete) com');
     expect(assemblySymbol(A("embutida", "4x2", "tomada-10a", "tomada-20a", "int-paralelo"), 1100).description).toBe(
-      "Tomada 2P+T 10 A + Tomada 2P+T 20 A + Interruptor paralelo (three-way) (h = 1100 mm) — Caixa 4×2 embutida",
+      'Cj. 4x2" com 1 tomada 2P+T 10A, 1 tomada 2P+T 20A e 1 interruptor paralelo, h = média.',
+    );
+    expect(assemblySymbol(A("embutida", "4x2", "tomada-10a", "tomada-10a"), 1100).description).toBe('Cj. 4x2" com 2 tomadas 2P+T 10A, h = média.');
+    expect(assemblySymbol(A("embutida", "4x4", "int-simples", "int-simples", "int-paralelo"), 1300).description).toBe(
+      'Cj. 4x4" com 2 interruptores simples e 1 interruptor paralelo, h = 1300 mm.',
     );
   });
 });

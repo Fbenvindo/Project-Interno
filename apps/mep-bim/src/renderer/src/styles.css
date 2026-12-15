@@ -3229,3 +3229,32 @@ h3 {
 .assembly-extra .assembly-finish {
   width: 64px;
 }
+
+/* Circuito por módulo (tomadas e interruptores) */
+.module-circuits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.module-circuit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.module-circuit-row input.mc-circ {
+  width: 52px;
+}
+.module-circuit-row input.mc-cmd {
+  width: 34px;
+  text-align: center;
+}
+.module-circuit-row select {
+  width: auto;
+}
+.module-circuit-row .mc-label {
+  font-weight: 600;
+  margin-left: auto;
+  min-width: 32px;
+  text-align: right;
+}

@@ -104,7 +104,7 @@ export interface PlacedViewport {
 }
 
 /** Folha com uma planta só (compatível com as versões anteriores). */
-export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: SheetInfo, titleBlock: TitleBlock | null = null, northDeg: number | null = null): SheetResult {
+export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: SheetInfo, titleBlock: TitleBlock | null = null, northDeg: number | null = null, legend?: LegendPlacement): SheetResult {
   return renderSheetViews(
     [
       {
@@ -118,6 +118,7 @@ export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: She
     info,
     titleBlock,
     northDeg,
+    { legend },
   );
 }
 
@@ -126,6 +127,8 @@ const GAP = 10;
 
 /** Lado do nome e da escala embaixo de cada vista na folha (padrão: à esquerda). */
 export type CaptionAlign = "esquerda" | "centro" | "direita";
+/** Legenda e carimbo: coluna à direita (padrão) ou faixa no rodapé. */
+export type LegendPlacement = "coluna" | "rodape";
 
 export function renderSheetViews(
   viewports: SheetViewport[],
@@ -133,14 +136,14 @@ export function renderSheetViews(
   info: SheetInfo,
   titleBlock: TitleBlock | null = null,
   northDeg: number | null = null,
-  opts: { folds?: boolean; caption?: CaptionAlign } = {},
+  opts: { folds?: boolean; caption?: CaptionAlign; legend?: LegendPlacement } = {},
 ): SheetResult & { viewports: PlacedViewport[] } {
   const sheet = SHEETS[format];
   const { w, h, margin } = sheet;
   const frame = { x: LEFT_MARGIN, y: margin, w: w - LEFT_MARGIN - margin, h: h - 2 * margin };
-  // A0–A2: coluna à direita com legenda (em cima) e carimbo (embaixo).
-  // A3–A4: faixa no rodapé com legenda (à esquerda) e carimbo (à direita).
-  const column = format === "A0" || format === "A1" || format === "A2";
+  // Coluna à direita com legenda (em cima) e carimbo (embaixo), o padrão; ou faixa no rodapé
+  // com legenda (à esquerda) e carimbo (à direita).
+  const column = (opts.legend ?? "coluna") === "coluna";
   // Carimbo personalizado: tamanho do modelo, reduzido se não couber na folha.
   let tbW = SIDE_WIDTH;
   let tbH = TITLE_HEIGHT;
@@ -235,7 +238,7 @@ export function renderSheetViews(
   });
   const drawings = viewports.map((v) => v.drawing).filter((d): d is PlanDrawing => !!d);
   const scales = [...new Set(drawings.map((d) => d.scale))];
-  const legendItems = [...new Map(drawings.flatMap((d) => d.legend).map((l) => [l.key, l])).values()];
+  const legendItems = [...new Map(drawings.flatMap((d) => d.legend).map((l) => [l.key, l])).values()].sort((a, b) => (a.group === "infra" ? 1 : 0) - (b.group === "infra" ? 1 : 0));
   const drawing = { legend: legendItems, scale: scales.length === 1 ? scales[0] : 0, storey: drawings[0]?.storey ?? "", bounds: placed.length ? { min: [0, 0] as P2, max: [1, 1] as P2 } : null };
   const scaleText = drawing.scale ? `1:${drawing.scale}` : "INDICADAS";
 
@@ -264,14 +267,41 @@ export function renderSheetViews(
   const top = legendBox.y + (column ? 10 : 5);
   out.push(`<text x="${legendBox.x + 5}" y="${top}" font-size="${column ? 3.5 : 3}" font-weight="bold" ${FONT}>LEGENDA</text>`);
   const rowsTop = top + 2;
-  const perCol = Math.max(1, Math.floor((legendBox.y + legendBox.h - 3 - rowsTop) / rowH));
+  const bottom = legendBox.y + legendBox.h - 3;
   const cols = Math.max(1, Math.floor(legendBox.w / colW));
-  const capacity = perCol * cols;
-  drawing.legend.slice(0, capacity).forEach((item, i) => {
-    const cx = legendBox.x + Math.floor(i / perCol) * colW;
-    const cy = rowsTop + (i % perCol) * rowH + rowH / 2;
-    out.push(legendRow(item, cx + 12, cy, cx + 24));
+  // Cada item com a altura que precisa: símbolo (reduzido para caber na célula) e descrição em linhas.
+  type Row = { item: LegendItem; fit: ReturnType<typeof fitLegendItem>; lines: string[]; h: number } | { heading: string; h: number };
+  const rows: Row[] = [];
+  // Seções: pontos e infraestrutura (com título só quando as duas aparecem).
+  const sections = (["pontos", "infra"] as const).map((g) => drawing.legend.filter((l) => (l.group ?? "pontos") === g));
+  const titled = sections.every((s) => s.length);
+  sections.forEach((items, k) => {
+    if (!items.length) return;
+    if (titled) rows.push({ heading: k === 0 ? "PONTOS" : "INFRAESTRUTURA", h: 6 });
+    for (const item of items) {
+      const fit = fitLegendItem(item.prims, column ? LEGEND_SYM_H : 10);
+      const lines = wrapLegendLabel(item.label, colW - 27);
+      rows.push({ item, fit, lines, h: Math.max(rowH, fit.h + 1.5, lines.length * LEGEND_LINE + 2) });
+    }
   });
+  let col = 0;
+  let y = rowsTop;
+  let shown = 0;
+  for (const r of rows) {
+    if (y + r.h > bottom && y > rowsTop) {
+      col++;
+      y = rowsTop;
+    }
+    if (col >= cols || y + r.h > bottom) break;
+    const cx = legendBox.x + col * colW;
+    if ("heading" in r) out.push(`<text x="${f2(cx + 5)}" y="${f2(y + r.h / 2 + 0.8)}" font-size="2.8" font-weight="bold" ${FONT}>${r.heading}</text>`);
+    else {
+      out.push(legendRow(r.item, r.fit, r.lines, cx + 12, y + r.h / 2, cx + 24));
+      shown++;
+    }
+    y += r.h;
+  }
+  const capacity = shown;
   if (!drawing.legend.length) {
     out.push(`<text x="${legendBox.x + 5}" y="${f2(rowsTop + 4)}" font-size="2.4" fill="#666" ${FONT}>Sem instalações nas vistas desta folha.</text>`);
   }
@@ -386,6 +416,7 @@ function legendSymbol(prims: SymbolPrim[], color: string, cx: number, cy: number
       }
       if (s.t === "poly") {
         const pts = s.pts.map((q) => T(q).map(f2).join(",")).join(" ");
+        if (s.opacity != null) return `<polygon points="${pts}" fill="${color}" stroke="none" opacity="${s.opacity}"/>`;
         return `<${s.closed ? "polygon" : "polyline"} points="${pts}" fill="${s.fill ? color : "none"}" stroke="${color}" stroke-width="0.25"${dash}/>`;
       }
       if (s.t === "circle") {
@@ -398,6 +429,59 @@ function legendSymbol(prims: SymbolPrim[], color: string, cx: number, cy: number
     .join("");
 }
 
-function legendRow(item: LegendItem, symX: number, cy: number, textX: number): string {
-  return legendSymbol(item.prims, item.color, symX, cy, item.dashed, item.dashdot) + `<text x="${textX}" y="${f2(cy)}" font-size="2.6" dominant-baseline="central" ${FONT}>${esc(item.label)}</text>`;
+const LEGEND_LINE = 3.1; // entrelinha da descrição (mm)
+const LEGEND_SYM_W = 18; // largura máxima do símbolo na legenda (mm)
+const LEGEND_SYM_H = 14; // altura máxima (coluna das folhas A0–A2; no rodapé das A3/A4, 10 mm)
+
+/** Caixa do símbolo e o fator que o faz caber na célula da legenda (nunca amplia). */
+function fitLegendItem(prims: SymbolPrim[], maxH = LEGEND_SYM_H): { k: number; cx: number; cy: number; h: number } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const add = (p: P2, r = 0) => {
+    xs.push(p[0] - r, p[0] + r);
+    ys.push(p[1] - r, p[1] + r);
+  };
+  for (const q of prims) {
+    if (q.t === "line") (add(q.a), add(q.b));
+    else if (q.t === "poly") q.pts.forEach((p) => add(p));
+    else if (q.t === "circle") add(q.c, q.r);
+    else add(q.p, q.height / 2);
+  }
+  if (!xs.length) return { k: 1, cx: 0, cy: 0, h: 0 };
+  const w = Math.max(...xs) - Math.min(...xs);
+  const h = Math.max(...ys) - Math.min(...ys);
+  const k = Math.min(1, LEGEND_SYM_W / Math.max(w, 1e-6), maxH / Math.max(h, 1e-6));
+  return { k, cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, h: h * k };
+}
+
+/** Descrição em linhas que cabem em `width` mm (quebra de preferência em " — " e " + "). */
+export function wrapLegendLabel(label: string, width: number): string[] {
+  const max = Math.max(12, Math.floor(width / (2.6 * 0.56)));
+  if (label.length <= max) return [label];
+  // Partes naturais: uma caixa por linha ("Cj. …;"), depois palavras.
+  const tokens = label.split(/(?<= —| \+|;)\s/);
+  const out: string[] = [];
+  let cur = "";
+  const push = (t: string) => {
+    if (!cur) cur = t;
+    else if ((cur + " " + t).length <= max) cur += " " + t;
+    else {
+      out.push(cur);
+      cur = t;
+    }
+  };
+  for (const t of tokens) {
+    if (t.length <= max) push(t);
+    else for (const w of t.split(" ")) push(w);
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function legendRow(item: LegendItem, fit: ReturnType<typeof fitLegendItem>, lines: string[], symX: number, cy: number, textX: number): string {
+  const sym = legendSymbol(item.prims, item.color, 0, 0, item.dashed, item.dashdot);
+  const tf = `translate(${f2(symX)} ${f2(cy)}) scale(${f2(fit.k)}) translate(${f2(-fit.cx)} ${f2(fit.cy)})`;
+  const y0 = cy - ((lines.length - 1) * LEGEND_LINE) / 2;
+  const text = lines.map((l, i) => `<text x="${textX}" y="${f2(y0 + i * LEGEND_LINE)}" font-size="2.6" dominant-baseline="central" ${FONT}>${esc(l)}</text>`).join("");
+  return `<g transform="${tf}">${sym}</g>` + text;
 }

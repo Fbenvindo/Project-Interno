@@ -155,7 +155,7 @@ describe("planta do pavimento", () => {
     // Subida do ponto (0,3 m) até o teto: no início do trecho horizontal o eletroduto desce até a tomada
     const marks = lines.filter((p) => p.t === "circle");
     expect(marks.length).toBeGreaterThan(0);
-    expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto", "eletroduto-pvc-piso", "eletrocalha-teto", "riser-down"]));
+    expect(d.legend.map((l) => l.key)).toEqual(expect.arrayContaining(["eletroduto-pvc-teto-Iluminação e tomadas", "eletroduto-pvc-piso-Iluminação e tomadas", "eletrocalha-teto-Alimentadores", "riser-down"]));
     const texts = byLayer(d.prims, "ELE-TEXTOS").map((p) => (p.t === "text" ? p.text : ""));
     expect(texts).toContain("ELD-1 Ø25 C2");
   });
@@ -253,8 +253,8 @@ describe("prancha e DXF", () => {
     expect(a2.svg).toContain("Edifício Exemplo");
     expect(a2.svg).toContain("1:50");
     expect(a2.svg).toContain(`data-id="${d.prims.find((p) => p.layer === "ELE-PONTOS")!.id}"`);
-    expect(renderSheet(d, "A4", info).fits).toBe(false);
-    expect(renderSheet({ ...d, scale: 100 }, "A4", info).fits).toBe(true);
+    expect(renderSheet(d, "A4", info, null, null, "rodape").fits).toBe(false);
+    expect(renderSheet({ ...d, scale: 100 }, "A4", info, null, null, "rodape").fits).toBe(true);
   });
 
   it("DXF R12 válido, em mm, com camadas e textos acentuados escapados", () => {

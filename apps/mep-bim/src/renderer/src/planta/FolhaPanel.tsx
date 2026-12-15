@@ -29,6 +29,8 @@ interface Props {
   moveMode: boolean;
   onMoveMode: (on: boolean) => void;
   onOpenView: (viewId: string) => void;
+  /** Gira a planta/ampliação 90° (anti-horário com +1, horário com −1), na tela e na folha. */
+  onRotateView?: (viewId: string, turns: 1 | -1) => void;
   onRefreshImage: (viewId: string) => void;
   /** Nome padronizado (ISO 19650: código_revisão) para os arquivos exportados, se o projeto tiver codificação. */
   docName?: string | null;
@@ -45,7 +47,7 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .toLowerCase();
 
-export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjectStamp, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRefreshImage }: Props) {
+export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjectStamp, sheet, onChange, docViews, rendered, drawings, fileName, georef, moveMode, onMoveMode, onOpenView, onRotateView, onRefreshImage }: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const set = <K extends keyof SheetDef>(k: K, v: SheetDef[K]) => onChange({ ...sheet, [k]: v });
   const setInfo = (k: Exclude<keyof SheetInfo, "extras" | "stamp">, v: string) => onChange({ ...sheet, info: { ...sheet.info, [k]: v } });
@@ -150,6 +152,13 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             <input type="checkbox" checked={sheet.folds !== false} onChange={(e) => set("folds", e.target.checked)} /> Marcas de dobra (NBR 16752)
           </label>
         )}
+        <label className="field" title="Onde ficam a legenda e o carimbo">
+          <span>Legenda</span>
+          <select value={sheet.legend ?? "coluna"} onChange={(e) => set("legend", e.target.value as SheetDef["legend"])}>
+            <option value="coluna">Coluna à direita</option>
+            <option value="rodape">Faixa no rodapé</option>
+          </select>
+        </label>
         <label className="field" title="Nome e escala embaixo de cada vista">
           <span>Título das vistas</span>
           <select value={sheet.caption ?? "esquerda"} onChange={(e) => set("caption", e.target.value as SheetDef["caption"])}>
@@ -190,6 +199,16 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                     />
                     <button className="link" title="Atualizar a imagem da vista 3D" onClick={() => onRefreshImage(vp.viewId)}>
                       ⟳
+                    </button>
+                  </>
+                )}
+                {v && (v.kind === "planta" || v.kind === "ampliacao") && onRotateView && (
+                  <>
+                    <button className="link" title="Girar a vista 90° no sentido anti-horário (na tela e na folha)" onClick={() => onRotateView(vp.viewId, 1)}>
+                      ⟲ 90°
+                    </button>
+                    <button className="link" title="Girar a vista 90° no sentido horário (na tela e na folha)" onClick={() => onRotateView(vp.viewId, -1)}>
+                      ⟳ 90°
                     </button>
                   </>
                 )}

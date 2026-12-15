@@ -5,7 +5,7 @@ import { sameFloor } from "./floors";
 import { flowPrims } from "./flow";
 import type { PullBox } from "./conduits";
 import type { DraftEntity } from "./draft";
-import { draftPrims } from "./draft";
+import { draftPrims, isDimensionDraft } from "./draft";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
 import type { TriangleMesh } from "./obb";
@@ -21,7 +21,7 @@ import type { PlacedPoint, StoreyLevel } from "./points";
 import { segmentElementId, type Run } from "./runs";
 import type { Space } from "./spaces";
 import { gridSectionPrims, type GridAxis } from "./grids";
-import { annotationShown, type HideRules } from "./visibility";
+import { annotationShown, type AnnotationKind, type HideRules } from "./visibility";
 import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
@@ -93,7 +93,8 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     return { prims, bounds: boundsOf(prims), legend: [], scale: view.scale, storey: "", cutHeight: 0 };
   }
   const f = viewFilter(view, ctx.projectDisciplines);
-  const show = (k: "eixos" | "cortes" | "ambientes" | "area-livre") => annotationShown(k, ctx.visibility, view.hidden);
+  const show = (k: AnnotationKind) => annotationShown(k, ctx.visibility, view.hidden);
+  const drafts = show("cotas") ? ctx.drafts : ctx.drafts.filter((x) => !isDimensionDraft(x));
   if (view.kind === "corte" && view.cut) {
     const d = buildSection({
       elements: ctx.elements,
@@ -108,14 +109,14 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       name: view.name,
       labels: view.labels ?? DEFAULT_LABELS,
     });
-    const notes = ctx.drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
+    const notes = drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
     let prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
     if (show("eixos")) prims = [...prims, ...sectionGrids(ctx.grids, view, prims)];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
   if (view.kind === "isometrico" && view.iso && view.storey) {
     const d = buildIsometric({ cs: ctx.cs, storeyLevels: ctx.storeyLevels, storey: view.storey, points: ctx.points, runs: ctx.runs, iso: view.iso, scale: view.scale, name: view.name, labels: view.labels ?? DEFAULT_LABELS });
-    const notes = ctx.drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
+    const notes = drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
     const prims = [...applyGhost(d.prims, ctx.ghost?.(view)), ...notes];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
@@ -143,7 +144,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       runs: ctx.runs,
       boxes: ctx.boxes,
       installSettings: ctx.installSettings,
-      drafts: ctx.drafts,
+      drafts,
       draftView: view.section === "trabalho" && view.kind === "planta" ? null : view.id,
       mepStyle: view.mepStyle,
       realSymbols: view.realSymbols,
@@ -156,7 +157,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
     if (view.section === "documentacao" && view.workNotes)
-      prims = [...prims, ...ctx.drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
+      prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
     if ((view.kind === "planta" || view.kind === "ampliacao") && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
@@ -220,6 +221,8 @@ export interface SheetDef {
   folds?: boolean;
   /** Lado do nome e da escala embaixo das vistas; padrão: à esquerda. */
   caption?: import("./plan/sheet").CaptionAlign;
+  /** Legenda e carimbo em coluna à direita (padrão) ou faixa no rodapé. */
+  legend?: import("./plan/sheet").LegendPlacement;
 }
 
 let sheetSeq = 0;

@@ -12,7 +12,7 @@ import { runIdOfElement, runLength, runSegments, RUN_TYPES, RUN_TYPE_BY_ID, type
 import type { Discipline, ElementInfo, PropertyGroup, PropertyValue } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import { reseatCeiling, type CeilingResolver } from "../locacao/ceiling";
-import { applyPowerBox, assemblyKey, assemblySize, defaultAssembly, pointCurrent, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
+import { applyPowerBox, assemblyKey, assemblySize, defaultAssembly, nextSwitchOrder, pointCurrent, supportsAssembly, type DeviceAssembly } from "../../../core/devices";
 import { AssemblyEditor } from "../locacao/AssemblyEditor";
 import { fmtCoord, toMap, type Georef } from "../../../core/georef";
 import { pointSize, resizedPosition, sizedDef } from "../../../core/points";
@@ -555,6 +555,8 @@ function PointRows({
                 value={commonAssembly ?? points[0].assembly ?? defaultAssembly(def0)!}
                 onChange={setAssembly}
                 heightMm={height.varies || height.value == null ? undefined : height.value}
+                pointCircuit={points.every((p) => p.params.Circuito === points[0].params.Circuito) ? String(points[0].params.Circuito ?? "") : ""}
+                suggestOrder={(c, cmd) => nextSwitchOrder(store.points.filter((p) => p.assembly && !points.some((q) => q.id === p.id)).map((p) => ({ assembly: p.assembly!, pointCircuit: String(p.params.Circuito ?? "") })), c, cmd)}
               />
               {!commonAssembly && points.length > 1 && <div className="muted small">Montagens diferentes: a alteração vale para todos os selecionados.</div>}
             </td>

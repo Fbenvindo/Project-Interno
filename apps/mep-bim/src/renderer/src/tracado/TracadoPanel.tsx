@@ -14,6 +14,7 @@ import {
   closestOnSegment,
   distance,
   perpendicularPath,
+  diagonalPath,
   facePath,
   portPath,
   newRunId,
@@ -165,6 +166,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [arcMid, setArcMid] = useState<Vec3 | null>(null);
   const [status, setStatus] = useState("");
   const [routeMode, setRouteMode] = useState<AutoRouteMode>("cadeia");
+  /** Caminho automático (chegada a pontos e "Ligar pontos") com curvas de 45° em vez de 90°. */
+  const [at45, setAt45] = useState(false);
   const [destination, setDestination] = useState<Candidate | null>(null);
   const [pickingDestination, setPickingDestination] = useState(false);
 
@@ -260,7 +263,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const install = fs == null && !L.install.external && !insideAt(x, z, floorY) ? { ...L.install, external: true } : L.install;
         return runElevation(L.type, install, floorY, slabAt(x, z, floorY), L.size, L.settings, fs);
       }
-      return runElevation(L.type, L.install, floorY, slabAt(x, z, floorY), L.size, L.settings);
+      // Tubulações no piso: na terra ou, com pavimento abaixo, no enchimento do piso.
+      return runElevation(L.type, L.install, floorY, slabAt(x, z, floorY), L.size, L.settings, L.install.mode === "piso" ? floorSlabAt(x, z, floorY) : undefined);
     },
     [slabAt, floorSlabAt, insideAt],
   );
@@ -346,8 +350,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath };
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath };
   // O ponto do arco pendente vale só para o último vértice atual.
   useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
@@ -476,6 +480,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       const nTo = face ?? (isWallMode(L.install.mode) ? null : wallNormalAt(target));
       if (face) return facePath(last, target, last[1], nFrom, face);
       if (!nFrom && !nTo && isConduitType(L.type) && L.type.flexible) return simplify([last, [target[0], last[1], target[2]], target]);
+      if (L.at45 && !(isConduitType(L.type) && L.type.flexible)) return diagonalPath(last, target, last[1], nFrom, nTo);
       return perpendicularPath(last, target, last[1], nFrom, nTo);
     },
     [exitNormal, wallNormalAt],
@@ -602,11 +607,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const elevation = conduitY(L.destination.point[0], L.destination.point[2], floorY) ?? floorY + L.workElevation;
     // Eletrodutos: pontos vizinhos na mesma parede e altura ligados pela lateral das caixas.
     if (isConduitType(L.type))
-      return routePoints(selectedPoints, L.destination.point, elevation, routeMode, L.destination.snap === "ponto" ? wallNormalAt(L.destination.point) : null).map((r) =>
+      return routePoints(selectedPoints, L.destination.point, elevation, routeMode, L.destination.snap === "ponto" ? wallNormalAt(L.destination.point) : null, L.at45 && !L.type.flexible).map((r) =>
         r.mode ? r : { ...r, vertices: fitToBoxes(r.vertices, store.points) },
       );
     return autoRoute(selectedPoints.map(pointAnchor), L.destination.point, elevation, routeMode).map((vertices) => ({ vertices }));
-  }, [selectedPoints, floorAt, routeMode, conduitY, wallNormalAt, store.points]);
+  }, [selectedPoints, floorAt, routeMode, conduitY, wallNormalAt, store.points, at45]);
   const autoPaths = useCallback(() => autoRoutes().map((r) => r.vertices), [autoRoutes]);
 
   const generateAuto = () => {
@@ -988,6 +993,19 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                 {conduit ? "Só curvas de 90° (desmarcado: curvas de 45° e 90°; o ORTO/F8 também força 90°)" : "Ortogonal (trechos em X, Y ou vertical)"}
               </label>
             )}
+            {conduit && !type.flexible && (
+              <div className="field">
+                <span className="muted small">Caminho automático até o ponto ou quadro</span>
+                <div className="segmented" title="Como o eletroduto chega ao ponto clicado (e no Ligar pontos)">
+                  <button className={!at45 ? "on" : ""} onClick={() => setAt45(false)}>
+                    Curvas de 90°
+                  </button>
+                  <button className={at45 ? "on" : ""} onClick={() => setAt45(true)}>
+                    Curvas de 45°
+                  </button>
+                </div>
+              </div>
+            )}
             {conduit && (
               <div className="field">
                 <span className="muted small">Caixas na mesma parede em alturas diferentes</span>
@@ -1059,6 +1077,19 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                 Gerar traçado
               </button>
             </div>
+            {conduit && !type.flexible && (
+              <div className="field">
+                <span className="muted small">Caminho automático até o ponto ou quadro</span>
+                <div className="segmented" title="Como o eletroduto chega ao ponto clicado (e no Ligar pontos)">
+                  <button className={!at45 ? "on" : ""} onClick={() => setAt45(false)}>
+                    Curvas de 90°
+                  </button>
+                  <button className={at45 ? "on" : ""} onClick={() => setAt45(true)}>
+                    Curvas de 45°
+                  </button>
+                </div>
+              </div>
+            )}
             <p className="muted small">
               Os trechos sobem de cada ponto até a elevação de trabalho, seguem em X e depois em Y do projeto e descem até o destino. Confira as
               interferências depois.

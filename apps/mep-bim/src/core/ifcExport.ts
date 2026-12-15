@@ -9,7 +9,7 @@ import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from
 import type { Circuit } from "./circuits";
 import { derivedGuid, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
 import { boxSizeLabel, ceilingBoxKind, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
-import { boxLabel, modulesText } from "./devices";
+import { assemblyCircuitLabels, boxLabel, hasModuleWiring, modulesText } from "./devices";
 import { degreesToCompound, type Georef } from "./georef";
 import type { Discipline, Vec3 } from "./types";
 import { archProperties, buildArch, type ArchElement } from "./arch";
@@ -216,6 +216,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
             w.add(`IFCPROPERTYSINGLEVALUE('Instalacao',$,IFCLABEL(${str(p.assembly.install === "embutida" ? "Embutida" : "Aparente")}),$)`),
             w.add(`IFCPROPERTYSINGLEVALUE('Caixa',$,IFCLABEL(${str(boxLabel(p.assembly))}),$)`),
             w.add(`IFCPROPERTYSINGLEVALUE('Modulos',$,IFCLABEL(${str(modulesText(p.assembly.modules))}),$)`),
+            ...(hasModuleWiring(p.assembly) ? [w.add(`IFCPROPERTYSINGLEVALUE('Circuitos dos modulos',$,IFCLABEL(${str(assemblyCircuitLabels(p.assembly, String(p.params.Circuito ?? "")).join(", "))}),$)`)] : []),
             ...(p.assembly.extra ?? []).map((e, i) =>
               w.add(`IFCPROPERTYSINGLEVALUE(${str(`Caixa ${i + 2}`)},$,IFCLABEL(${str(`${boxLabel({ install: p.assembly!.install, box: e.box })} h=${Math.round(e.height)} mm: ${modulesText(e.modules)}`)}),$)`),
             ),

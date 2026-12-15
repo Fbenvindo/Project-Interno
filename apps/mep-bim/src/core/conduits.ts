@@ -4,7 +4,7 @@
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
 import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, simplify, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { closestOnSegment, derivedGuid, diagonalPath, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, simplify, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ export function allowedModes(t: RunType): InstallMode[] {
 export function modeLabel(t: RunType, mode: InstallMode): string {
   if (mode === "laje-aparente") return "aparente no teto (sob a laje)";
   if (familyOf(t) !== "eletrica" || !isConduitType(t)) {
-    if (mode === "piso") return "embutido na terra (sob o piso)";
+    if (mode === "piso") return "embutido no piso (terra ou enchimento)";
     if (mode === "laje") return "no contrapiso (gás em cobre)";
     if (mode === "alvenaria") return "embutido na parede";
     if (mode === "alvenaria-aparente") return "aparente na parede";
@@ -187,6 +187,9 @@ export function runElevation(
     case "laje-aparente":
       return slabUnderside - ((familyOf(t) === "hvac" ? n.tetoHvac : n.tetoHidraulica) + r) / 1000;
     case "piso":
+      // Com pavimento abaixo: embutido no enchimento do piso (como o gás no contrapiso); no
+      // térreo ou subsolo, na terra.
+      if (floorSlab != null) return floorY - (n.contrapiso + r) / 1000;
       return floorY - ((isGravity(t) ? n.terraEsgoto : n.terra) + r) / 1000;
     case "laje":
       return floorY - (n.contrapiso + r) / 1000;
@@ -842,7 +845,7 @@ export const maxPerSide = (entries: BoxEntry[]) => Math.max(0, ...[0, 1, 2, 3].m
 /** Modelo 3D e IFC: as duas entradas de um lado ficam a ¼ do lado da caixa do centro (4×4": 25 mm). */
 export const realPortOffset = (b: PullBox) => b.spec.dims[0] / 4000;
 /** Eletrodutos como ficam na obra: dois pelo mesmo lado da caixa entram lado a lado (sem se sobrepor). */
-export const realRuns = (runs: Run[], boxes: PullBox[], points: PlacedPoint[] = []) => layRuns(runs, boxes, points, realPortOffset);
+export const realRuns = (runs: Run[], boxes: PullBox[], points: PlacedPoint[] = []) => layRuns(runs, boxes, points, realPortOffset, 0);
 
 /** Distância máxima (m) de uma ponta à caixa locada para ela ser ligada ao centro da caixa. */
 export const BOX_SNAP = 0.15;
@@ -909,9 +912,64 @@ export function placedBoxSites(runs: Run[], points: PlacedPoint[]): PullBox[] {
 }
 
 /** Eletrodutos desenhados (planta, 3D e IFC): ligados às caixas locadas e lado a lado nas entradas. */
-export function layRuns(runs: Run[], boxes: PullBox[], points: PlacedPoint[], h: number | ((b: PullBox) => number)): Run[] {
+export function layRuns(runs: Run[], boxes: PullBox[], points: PlacedPoint[], h: number | ((b: PullBox) => number), minGap = 0): Run[] {
   const snapped = snapRunsToPlacedBoxes(runs, points);
-  return shiftRunsAtBoxes(snapped, [...boxes, ...placedBoxSites(snapped, points)], h);
+  const spread = spreadRunsAtPoints(snapped, points, minGap);
+  return shiftRunsAtBoxes(spread, [...boxes, ...placedBoxSites(spread, points)], h);
+}
+
+/** Folga entre dois eletrodutos lado a lado na chegada a um ponto (m). */
+export const SIDE_BY_SIDE_GAP = 0.015;
+
+/**
+ * Pontos de parede (quadros, tomadas, interruptores…) onde chegam dois ou mais eletrodutos: em vez
+ * de todos no mesmo ponto (choque), entram lado a lado ao longo da parede, afastados o diâmetro do
+ * tubo + 15 mm (ou `minGap`, m, se maior), na ordem de onde cada um vem, para não se cruzarem.
+ */
+export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 0): Run[] {
+  const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
+  const conduits = runs.filter((r) => isConduitRun(r) && r.vertices.length >= 2);
+  if (conduits.length < 2) return runs;
+  for (const p of points) {
+    const def = COMPONENT_BY_ID[p.componentId];
+    if (!def || def.mounting !== "parede" || isJunctionBox(p)) continue;
+    const [w, , h] = pointSize(p, def);
+    const t: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+    const anchors = [p.position, pointAnchor(p)];
+    const rh = Math.max(0.06, w / 2000);
+    const at = (v: Vec3) => anchors.some((a) => Math.hypot(v[0] - a[0], v[2] - a[2]) <= rh && Math.abs(v[1] - a[1]) <= h / 2000 + 0.1);
+    const entries: { run: Run; end: "start" | "end"; side: string; lateral: number }[] = [];
+    for (const run of conduits) {
+      const v = run.vertices;
+      for (const end of ["start", "end"] as const) {
+        const e = end === "start" ? v[0] : v[v.length - 1];
+        if (!at(e)) continue;
+        // De onde vem: o vértice depois do primeiro trecho horizontal a partir da ponta.
+        const seq = end === "start" ? v : [...v].reverse();
+        const i = seq.findIndex((q) => Math.hypot(q[0] - e[0], q[2] - e[2]) > 0.05);
+        const far = i < 0 ? e : seq[Math.min(i + 1, seq.length - 1)];
+        const near = i < 0 ? e : seq[i];
+        const lat = (q: Vec3) => (q[0] - p.position[0]) * t[0] + (q[2] - p.position[2]) * t[2];
+        // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado).
+        const nx = seq.find((q) => distance(q, e) > 1e-3) ?? e;
+        const side = Math.abs(nx[1] - e[1]) > Math.hypot(nx[0] - e[0], nx[2] - e[2]) ? (nx[1] > e[1] ? "cima" : "baixo") : "frente";
+        entries.push({ run, end, side, lateral: lat(far) * 1000 + lat(near) });
+      }
+    }
+    for (const side of ["cima", "baixo", "frente"]) {
+      const es = entries.filter((e) => e.side === side).sort((a, b) => a.lateral - b.lateral);
+      if (es.length < 2) continue;
+      // O afastamento do desenho (`minGap`) cabe na largura do ponto; o real (tubo + folga) sempre vale.
+      const s = Math.max(Math.min(minGap, w / 1000 / es.length), ...es.map((e) => e.run.size.width / 1000 + SIDE_BY_SIDE_GAP));
+      es.forEach((e, i) => {
+        const k = (i - (es.length - 1) / 2) * s;
+        const cur = shifts.get(e.run.id) ?? {};
+        cur[e.end] = [t[0] * k, 0, t[2] * k];
+        shifts.set(e.run.id, cur);
+      });
+    }
+  }
+  return shiftEnds(runs, shifts);
 }
 
 /**
@@ -946,6 +1004,11 @@ export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number | ((b:
       }
     }
   }
+  return shiftEnds(runs, shifts);
+}
+
+/** Desloca as pontas dos trechos (e o trecho reto até a primeira curva, que absorve o deslocamento). */
+function shiftEnds(runs: Run[], shifts: Map<number, { start?: Vec3; end?: Vec3 }>): Run[] {
   if (!shifts.size) return runs;
   return runs.map((run) => {
     const s = shifts.get(run.id);
@@ -964,6 +1027,9 @@ export function shiftRunsAtBoxes(runs: Run[], boxes: PullBox[], h: number | ((b:
         const hl = Math.hypot(c[0] - a[0], c[2] - a[2]);
         if (hl < 1e-6) continue;
         const u: Vec3 = [(c[0] - a[0]) / hl, 0, (c[2] - a[2]) / hl];
+        // Trecho ao longo do deslocamento: só muda de comprimento (a curva fica onde está).
+        const dl = Math.hypot(d[0], d[2]);
+        if (dl > 1e-9 && Math.abs((u[0] * d[0] + u[2] * d[2]) / dl) > 0.9) break;
         if (!dir) dir = u;
         else if (u[0] * dir[0] + u[2] * dir[2] < 1 - 1e-6) break;
       }
@@ -1289,12 +1355,15 @@ export function routePoints(
   mode: "individual" | "cadeia",
   /** Normal da parede do destino (quadro na parede), para chegar perpendicular a ela. */
   targetPointOf?: Vec3 | null,
+  /** Curvas de 45° (um reto e um a 45°) em vez do caminho ortogonal. */
+  at45 = false,
 ): { vertices: Vec3[]; mode?: InstallMode }[] {
+  const path = (from: Vec3, to: Vec3, nFrom: Vec3 | null, nTo: Vec3 | null) => (at45 ? diagonalPath(from, to, elevation, nFrom, nTo) : perpendicularPath(from, to, elevation, nFrom, nTo));
   const at = points.map(pointAnchor);
   // Ponto de parede: o eletroduto sai perpendicular à parede (nunca correndo ao longo dela).
   const nOf = points.map(wallNormalOf);
   const targetPoint = targetPointOf ?? null;
-  if (mode === "individual") return at.map((a, i) => ({ vertices: fitToBoxes(trimAtBoxes(perpendicularPath(a, target, elevation, nOf[i], targetPoint), points), points) }));
+  if (mode === "individual") return at.map((a, i) => ({ vertices: fitToBoxes(trimAtBoxes(path(a, target, nOf[i], targetPoint), points), points) }));
   const depth = (p: PlacedPoint) => {
     const def = COMPONENT_BY_ID[p.componentId];
     return def ? pointSize(p, def)[1] / 1000 : 0;
@@ -1330,7 +1399,7 @@ export function routePoints(
         ? (sameWallLink(points[i], points[cur], [depth(points[i]), depth(points[cur])], { others: points }) ?? cornerWallLink(points[i], points[cur]))
         : null;
     const nTo = cur != null ? nOf[cur] : targetPoint;
-    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: fitToBoxes(trimAtBoxes(perpendicularPath(at[i], curPos, elevation, nOf[i], nTo), points), points) });
+    out.push(link ? { vertices: link.vertices, mode: link.mode } : { vertices: fitToBoxes(trimAtBoxes(path(at[i], curPos, nOf[i], nTo), points), points) });
     cur = i;
     curPos = at[i];
   }

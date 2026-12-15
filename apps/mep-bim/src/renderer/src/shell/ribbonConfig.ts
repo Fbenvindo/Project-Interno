@@ -242,7 +242,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
     {
       label: "Modificar",
-      buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz")],
+      buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz"), draw("espelhar", "Espelhar", "mEspelhar")],
     },
     {
       label: "Repetir",

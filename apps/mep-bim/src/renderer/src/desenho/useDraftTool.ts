@@ -16,17 +16,21 @@ import {
   draftSegments,
   draftSnapPoints,
   extendLine,
+  mirrorDraft,
   newDraftId,
+  reflectPoint,
   rectFrom,
   squareFrom,
   type DimRef,
   type DraftEntity,
 } from "../../../core/draft";
 import { sameFloor } from "../../../core/floors";
+import { archPlanPoints } from "../../../core/arch";
 import {
   deleteItems,
   insertCopies,
   itemPlanPoints,
+  mirrorItems,
   moveItems,
   pickedCount,
   splitSelection,
@@ -85,7 +89,8 @@ export type DraftCmd =
   | "desvio"
   | "alinhar"
   | "offset"
-  | "matriz";
+  | "matriz"
+  | "espelhar";
 
 export const CMD_LABEL: Record<DraftCmd, string> = {
   linha: "Linha",
@@ -123,10 +128,11 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   alinhar: "Alinhar",
   offset: "Offset",
   matriz: "Matriz",
+  espelhar: "Espelhar",
 };
 
 /** Comandos que começam por uma seleção. */
-export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao", "matriz"]);
+export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao", "matriz", "espelhar"]);
 export const isCropCmd = (c: DraftCmd) => c === "recorte-retangulo" || c === "recorte-poligonal";
 export const isMeasureCmd = (c: DraftCmd) => c === "medir-distancia" || c === "medir-area" || c === "medir-angulo";
 export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && !isCropCmd(c) && c !== "isometrico" && c !== "desvio" && c !== "alinhar" && c !== "offset" && !isMeasureCmd(c);
@@ -198,6 +204,9 @@ export interface DraftOptions {
   arrNy: number;
   arrDx: number;
   arrDy: number;
+  /** Espelhar: manter os originais (espelha cópias) e como definir o eixo. */
+  mirrorCopy: boolean;
+  mirrorAxis: "desenhar" | "escolher";
 }
 
 const PREVIEW = "#0ea5e9";
@@ -218,7 +227,7 @@ export function useDraftTool(a: Args) {
   const [seq, setSeq] = useState<{ last: P2; at: P2; mode: "horizontal" | "vertical"; ref: DimRef | null } | null>(null);
   const [phase, setPhase] = useState<Phase>("selecionar");
   const [message, setMessage] = useState<string | null>(null);
-  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1 });
+  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1, mirrorCopy: true, mirrorAxis: "desenhar" });
   const [clipVersion, setClipVersion] = useState(0);
   /** Vista aguardando a escolha da seção (Trabalho ou Documentação). */
   const [pending, setPending] = useState<ViewDef | null>(null);
@@ -643,6 +652,26 @@ export function useDraftTool(a: Args) {
       }
       return setMessage(`${r.ids.length} elemento(s) copiado(s). Clique em outro destino ou Esc para terminar.`);
     }
+    if (cmd === "espelhar") {
+      let axis: [P2, P2] | null = null;
+      if (opts.mirrorAxis === "escolher") {
+        axis = info.edge ?? info.seg ?? null;
+        if (!axis) {
+          const hit = info.id != null ? st.drafts.find((d) => d.id === info.id) : undefined;
+          const segs = hit ? draftSegments(hit) : [];
+          axis = segs.length ? nearestSeg(segs, p) : null;
+        }
+        if (!axis) return setMessage("Clique numa linha existente para ser o eixo: linha desenhada, face de parede, eixo de rede ou de caixa.");
+      } else {
+        if (!pts.length) return setPts([p]);
+        if (dist(pts[0], p) < 1e-3) return setMessage("Os dois pontos do eixo precisam ser diferentes.");
+        axis = [pts[0], p];
+      }
+      const r = mirrorItems(st, picked, axis, toPlan, planToWorld, { copy: opts.mirrorCopy, storey, view: a.draftView });
+      commitEdit(r.state);
+      a.setSelection(r.ids);
+      return done(`${r.ids.length} elemento(s) espelhado(s)${opts.mirrorCopy ? " (originais mantidos)" : ""}.`);
+    }
     if (cmd === "alinhar") {
       if (!alignRef) {
         const ref = info.edge ?? info.seg ?? null;
@@ -846,6 +875,23 @@ export function useDraftTool(a: Args) {
         const ext = 20 / l;
         out.push({ t: "line", a: [r0[0] - dv[0] * ext, r0[1] - dv[1] * ext], b: [r1[0] + dv[0] * ext, r1[1] + dv[1] * ext], weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
         out.push({ t: "line", a: r0, b: r1, weight: 0.6, color: PREVIEW, layer: "PREVIEW" });
+        return out;
+      }
+      if (cmd === "espelhar" && phase === "executar" && opts.mirrorAxis === "desenhar" && pts.length && cursor && dist(pts[0], cursor) > 1e-3) {
+        const axis: [P2, P2] = [pts[0], cursor];
+        const dv: P2 = [cursor[0] - pts[0][0], cursor[1] - pts[0][1]];
+        const l = Math.hypot(dv[0], dv[1]);
+        const ext = 20 / l;
+        out.push({ t: "line", a: [pts[0][0] - dv[0] * ext, pts[0][1] - dv[1] * ext], b: [cursor[0] + dv[0] * ext, cursor[1] + dv[1] * ext], weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
+        const st = state();
+        const t = (q: P2) => reflectPoint(axis, q);
+        for (const e of st.drafts) if (picked.drafts.includes(e.id)) out.push(...recolor(draftPrims(mirrorDraft(e, axis), SCALE)));
+        for (const q of st.points) if (picked.points.includes(q.id)) out.push({ t: "circle", c: t(toPlan(q.position)), r: 0.12, weight: 0.25, color: PREVIEW, layer: "PREVIEW" });
+        for (const r of st.runs) if (picked.runs.includes(r.id)) out.push({ t: "poly", pts: r.vertices.map(toPlan).map(t), closed: false, weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        for (const e of st.arch ?? []) if (picked.arch?.includes(e.id)) {
+          const ps = archPlanPoints(e, st.arch!).map(t);
+          if (ps.length > 1) out.push({ t: "poly", pts: ps, closed: e.kind === "laje", weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        }
         return out;
       }
       if (cmd === "matriz" && phase === "executar") {
@@ -1088,7 +1134,7 @@ function editState(store: PointsStore): EditState {
 
 function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): string {
   if (NEEDS_SELECTION.has(cmd) && phase !== "executar") {
-    const what = cmd === "matriz" ? "os elementos a repetir em matriz" : cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
+    const what = cmd === "espelhar" ? "os elementos a espelhar" : cmd === "matriz" ? "os elementos a repetir em matriz" : cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
     if (phase === "selecionar") return `${CMD_LABEL[cmd]}: selecione ${what} (clique ou janela; Shift/Ctrl+clique tira) · ${count} selecionado(s) · Enter conclui a seleção`;
     if (phase === "confirmar") return `${CMD_LABEL[cmd]}: deseja remover algum elemento da seleção?`;
     return `${CMD_LABEL[cmd]}: clique nos elementos (ou janela) a remover da seleção · ${count} restante(s) · Enter conclui`;
@@ -1124,6 +1170,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     desvio: ["clique no início do desvio, sobre o trecho", "clique no fim do desvio (no mesmo trecho)"],
     alinhar: ["clique na face de referência (linha, parede, face de caixa ou rede)", "clique na face do elemento a alinhar (ele se desloca até a referência)"],
     matriz: ["confira X/Y no painel e tecle Enter (ou Criar matriz)"],
+    espelhar: ["primeiro ponto do eixo de espelhamento (ou, no painel, escolha uma linha existente)", "segundo ponto do eixo"],
     offset: ["clique na linha, arco, círculo ou poligonal (distância no painel)", "clique do lado onde criar a cópia"],
   };
   const s = steps[cmd] ?? [];
@@ -1143,4 +1190,19 @@ function measurePrims(m: Measure): Prim[] {
     out.push({ t: "text", p: [at[0], at[1] + 0.15], text: measureText(m), height: 0.14, anchor: "middle", ...base });
   }
   return out;
+}
+
+/** Segmento mais próximo do clique (eixo escolhido numa forma desenhada). */
+function nearestSeg(segs: [P2, P2][], p: P2): [P2, P2] {
+  let best = segs[0];
+  let bd = Infinity;
+  for (const sg of segs) {
+    const [a, b] = sg;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    const d = Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+    if (d < bd) (bd = d), (best = sg);
+  }
+  return best;
 }
