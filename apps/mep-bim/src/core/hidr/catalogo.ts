@@ -13,7 +13,7 @@ import type {
 } from "../library";
 import { esfera, HBuilder, type Esf, type MB } from "./geo";
 import { caixaSifonada, PV, raloLinear, type Caixa } from "./ralos";
-import { PECAS_3D, pontosPeca, type PontoPeca } from "./pecas";
+import { desenharPontos, PECAS_3D, pontosComAQ, pontosPeca, type PontoPeca } from "./pecas";
 import {
   c5330,
   c5350,
@@ -86,6 +86,10 @@ export interface HidrFamily {
   shapeKeys: string[];
   /** Pontos de ligação (peças sanitárias). */
   pontos?: PontoPeca[];
+  /** Só os pontos (sem a peça): os pontos conforme os parâmetros (água quente). */
+  pontosDe?: (p: Params) => PontoPeca[];
+  /** Parâmetros do desenho que fixa a caixa do ponto (a caixa não muda ao tirar a água quente). */
+  frameParams?: Params;
   /** Símbolo de planta reaproveitado de outro componente. */
   symbolOf?: string;
   /** Valores de outros parâmetros que acompanham a escolha de uma opção (ex.: Modelo → Potência). */
@@ -742,6 +746,52 @@ const SIMBOLO: Record<string, string> = {
 for (const f of valvulasBronze)
   if (f.id !== "redutora-bronze") SIMBOLO[f.id] = "registro-gaveta";
 
+// ---- Só os pontos (menu "Pontos"): AF, AQ (se aplicável) e esgoto, sem a peça --------------------------
+export const PARAM_AQ = "Água quente";
+const PONTOS_NOME: Record<string, string> = {
+  "bacia-caixa-acoplada": "da bacia com caixa acoplada",
+  "bacia-valvula-descarga": "da bacia com válvula de descarga",
+  "lavatorio-suspenso": "do lavatório",
+  "pia-cozinha-bancada": "da pia de cozinha",
+  "tanque-coluna": "do tanque",
+  "chuveiro-registros": "do chuveiro",
+  "maquina-lavar-roupa": "da máquina de lavar roupa",
+  "maquina-lavar-louca": "da máquina de lavar louça",
+  "ducha-higienica": "da ducha higiênica",
+  mictorio: "do mictório",
+};
+/** Peças que podem ter água quente (as demais: só água fria e esgoto). */
+const COM_AQ = new Set(["lavatorio-suspenso", "pia-cozinha-bancada", "tanque-coluna", "chuveiro-registros", "maquina-lavar-louca", "ducha-higienica"]);
+const soPontos: HidrFamily[] = PECAS_3D.map((pc) => {
+  const base = pontosPeca(pc);
+  const temAQ = COM_AQ.has(pc.id);
+  const lista = (p: Params) => pontosComAQ(base, temAQ && String(p[PARAM_AQ] ?? "") === "Sim");
+  const def: Params = temAQ ? { [PARAM_AQ]: base.some((q) => q.tipo === "AQ") ? "Sim" : "Não" } : {};
+  return {
+    id: `pontos-${pc.id}`,
+    label: `Pontos ${PONTOS_NOME[pc.id]}`,
+    group: G,
+    mounting: "parede",
+    ifcType: "IFCPIPEFITTING",
+    predefinedType: "CONNECTOR",
+    tagPrefix: PREDEF[pc.id][1],
+    ...AF,
+    face: 0,
+    params: temAQ ? [sel(PARAM_AQ, ["Sim", "Não"], String(def[PARAM_AQ]))] : [],
+    shapeKeys: temAQ ? [PARAM_AQ] : [],
+    build: (m, p) => desenharPontos(m, lista(p)),
+    pontos: lista(def),
+    pontosDe: (p) => lista({ ...def, ...p }),
+    frameParams: temAQ ? { [PARAM_AQ]: "Sim" } : undefined,
+  };
+});
+
+/** Pontos de uma família "só pontos" conforme os parâmetros do ponto locado (null nas demais). */
+export function pontosAtivos(componentId: string, params?: Params): PontoPeca[] | null {
+  const f = HIDR_BY_ID[componentId];
+  return f?.pontosDe ? f.pontosDe(params ?? {}) : null;
+}
+
 export const HIDR_FAMILIES: HidrFamily[] = [
   registroGaveta,
   registroPressao,
@@ -755,6 +805,7 @@ export const HIDR_FAMILIES: HidrFamily[] = [
   ralosTigre,
   raloLinearTigre,
   ...pecas,
+  ...soPontos,
   ...BOMBA_FAMILIES,
 ];
 for (const f of HIDR_FAMILIES) f.symbolOf ??= SIMBOLO[f.id];
@@ -797,6 +848,17 @@ function build(f: HidrFamily, p: Params | undefined): Built {
       hi[k] = Math.max(hi[k], pos[i + k]);
     }
   if (!pos.length) for (let k = 0; k < 3; k++) ((lo[k] = -50), (hi[k] = 50));
+  // Caixa fixa (só pontos): a do desenho completo, para os pontos não andarem ao mudar um parâmetro.
+  if (f.frameParams) {
+    const full = new HBuilder();
+    f.build(full, { ...defaults(f), ...f.frameParams });
+    const fp = full.build().positions;
+    for (let i = 0; i < fp.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], fp[i + k]);
+        hi[k] = Math.max(hi[k], fp[i + k]);
+      }
+  }
   // A face de montagem limita a caixa do ponto (parede: z; piso: y); o resto do desenho fica atrás.
   if (f.face !== undefined && f.mounting === "parede") lo[2] = f.face;
   if (f.face !== undefined && f.mounting === "piso") lo[1] = f.face;

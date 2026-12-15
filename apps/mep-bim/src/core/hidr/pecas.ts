@@ -120,6 +120,30 @@ function sifao(m: MB, x: number, yTop: number, zTop: number, yOut: number) {
   tube(m, [x, yOut - 140, zTop], [x, yOut - 40, zTop], 34, CR); // copo
   tube(m, [x, yOut, zTop], [x, yOut, 0], 16, CR);
 }
+/** Desenha só os pontos (tocos de ligação), sem a peça: menu "Pontos" da hidráulica. */
+export function desenharPontos(m: MB, pontos: PontoPeca[]) {
+  for (const q of pontos) {
+    if (q.em === "piso") fpt(m, q.pos[0], q.pos[2], q.bitola);
+    else wpt(m, q.pos[0], q.pos[1], q.tipo === "AF" ? AF : q.tipo === "AQ" ? AQ : ES, q.bitola);
+  }
+}
+
+/**
+ * Pontos de uma peça com ou sem água quente: sem, tira os de AQ; com, acrescenta um AQ ao lado
+ * de cada AF de consumo que não tenha (200 mm, para o lado livre), na mesma altura e bitola.
+ */
+export function pontosComAQ(pontos: PontoPeca[], aq: boolean): PontoPeca[] {
+  if (!aq) return pontos.filter((q) => q.tipo !== "AQ");
+  if (pontos.some((q) => q.tipo === "AQ")) return pontos;
+  const out = [...pontos];
+  for (const q of pontos.filter((x) => x.tipo === "AF" && x.em === "parede")) {
+    const livre = (dx: number) => !pontos.some((o) => o !== q && Math.abs(o.pos[0] - (q.pos[0] + dx)) < 120 && Math.abs(o.pos[1] - q.pos[1]) < 150);
+    const dx = livre(200) ? 200 : -200;
+    out.push({ ...q, tipo: "AQ", pos: [q.pos[0] + dx, q.pos[1], q.pos[2]] });
+  }
+  return out;
+}
+
 export interface Peca3D {
   id: string;
   label: string;

@@ -139,6 +139,20 @@ export function symbolFor(def: ComponentDef): SymbolDef {
   return { ...s, description: `${def.label}${HEIGHT_TEXT(def)}` };
 }
 
+/**
+ * Só pontos da hidráulica (sem a peça): AF e AQ como os pontos avulsos (círculo com a sigla) e o
+ * esgoto como a saída de esgoto (círculo cheio), lado a lado ao longo da parede.
+ */
+export function pontosSymbol(tipos: ("AF" | "AQ" | "ES")[], description: string): SymbolDef {
+  const gap = 3.6;
+  const x0 = (-(tipos.length - 1) * gap) / 2;
+  const prims = tipos.flatMap((t, i): SymbolPrim[] => {
+    const c: P2 = [x0 + i * gap, 1.5];
+    return t === "ES" ? [circle(1.5, true, c)] : [circle(1.5, false, c), text(t, c, 1.1)];
+  });
+  return { footprint: false, prims, labelOffset: 4.5, description };
+}
+
 /** Componentes com símbolo próprio (os demais usam contorno + círculo). */
 export const SYMBOL_IDS = Object.keys(SYMBOLS);
 

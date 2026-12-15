@@ -16,7 +16,9 @@ import { cropPrims } from "./crop";
 import { centroid, pointInPolygon, type Space } from "../spaces";
 import { gridPlanPrims, type GridAxis } from "../grids";
 import { runSystemColor } from "./systemColor";
-import { assemblySymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
+import { pontosAtivos } from "../hidr/catalogo";
+import type { PontoPeca } from "../hidr/pecas";
+import { assemblySymbol, pontosSymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
 import { assemblyCircuitLabels, assemblyKey, hasModuleWiring } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
@@ -463,7 +465,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Pontos em caixa: caixa em tamanho real, símbolos ampliados conforme a escala (ver assemblySymbol).
     // Caixa do teto: 4×4, condulete ou octogonal conforme a instalação dos eletrodutos ligados.
     const ceil = ceilingBoxKind(p, input.runs);
-    const sym0 = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : symbolFor(def);
+    // Só pontos (hidráulica): AF, AQ e esgoto lado a lado, com as alturas na legenda.
+    const soPontos = pontosAtivos(def.id, p.params);
+    const sym0 = p.assembly ? assemblySymbol(p.assembly, p.height, scale) : soPontos ? pontosSymbol(ordemPontos(soPontos).map((q) => q.tipo), pontosText(def.label, soPontos, p.height - def.defaultHeight)) : symbolFor(def);
     const sym = ceil && ceil !== "caixa-4x4" ? { ...sym0, prims: BOX_SYMBOL[ceil === "octogonal" ? "octogonal-pvc" : "condulete"].map((q) => scalePrim(q, 1.3 / 1.8)), description: CEILING_BOX_LABEL[ceil] } : ceil ? { ...sym0, description: CEILING_BOX_LABEL[ceil] } : sym0;
     const shape = ceil ? (ceil === "octogonal" ? "cilindro" : "caixa") : def.shape;
     const symPrims = sym.prims;
@@ -563,7 +567,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     }
 
     const infraGroup = def.ifcType === "IFCJUNCTIONBOX" ? ({ group: "infra" } as const) : {};
-    const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : def.id;
+    const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : soPontos ? `${def.id}|${sym.description}` : def.id;
     if (real && !own && !symToo) {
       if (!legend.has(legendKey)) legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
     } else if (!legend.has(legendKey) && own) {
@@ -1050,6 +1054,18 @@ function shiftSymbol(s: SymbolPrim, dy: number): SymbolPrim {
 
 const LEGEND_ORDER = DISCIPLINES.map((d) => PRINT_COLOR[d.id]);
 /** Eletrocalha/perfilado na legenda (mm de papel): contorno e linha de centro em traço-ponto; a eletrocalha com fundo a 50%. */
+/** Pontos na ordem do símbolo: AF, AQ e esgoto (cada tipo da esquerda para a direita). */
+function ordemPontos(ps: PontoPeca[]): PontoPeca[] {
+  const o = { AF: 0, AQ: 1, ES: 2 } as const;
+  return [...ps].sort((a, b) => o[a.tipo] - o[b.tipo] || a.pos[0] - b.pos[0]);
+}
+/** "Pontos do lavatório: AF ½", h = 600 mm; AQ ½", h = 600 mm; esgoto DN 40, h = 500 mm." */
+function pontosText(label: string, ps: PontoPeca[], dh = 0): string {
+  const nome = { AF: "AF", AQ: "AQ", ES: "esgoto" } as const;
+  const parte = (q: PontoPeca) => `${nome[q.tipo]} ${q.bitola}, ${q.em === "piso" ? "no piso" : `h = ${Math.round(q.pos[1] + dh)} mm`}`;
+  return `${label}: ${ordemPontos(ps).map(parte).join("; ")}.`;
+}
+
 /** Texto sem acentos e em minúsculas (para comparar nomes). */
 const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
