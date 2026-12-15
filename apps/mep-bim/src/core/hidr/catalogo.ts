@@ -645,6 +645,7 @@ interface Fechamento {
   tampa?: boolean;
   abreFecha?: boolean;
   ecologica?: boolean;
+  semGrelha?: boolean;
 }
 const FECHAMENTOS: Fechamento[] = [
   { label: "Grelha quadrada branca", cor: PV, quadrada: true },
@@ -663,6 +664,7 @@ const FECHAMENTOS: Fechamento[] = [
   { label: "Grelha abre e fecha redonda titânio", cor: TITANIO, quadrada: false, abreFecha: true },
   { label: "Tampa cega quadrada branca", cor: PV, quadrada: true, tampa: true },
   { label: "Tampa cega redonda branca", cor: PV, quadrada: false, tampa: true },
+  { label: "Sem grelha (só o corpo)", cor: PV, quadrada: false, semGrelha: true },
 ];
 export const TIGRE_PARAM = { fechamento: "Grelha / tampa", portaGrelha: "Porta-grelha", prolongamento: "Prolongamento" } as const;
 const PORTA_GRELHA = ["Do formato da grelha", "Quadrado"];
@@ -708,7 +710,7 @@ const ralosTigre: HidrFamily = {
     const c = CORPOS_TIGRE.find((x) => x.label === String(p[HIDR_PARAM.modelo])) ?? CORPOS_TIGRE[0];
     // DN 250: só tampa cega redonda (porta-tampa); grelhas existem em DN 100 e 150.
     let f = FECHAMENTOS.find((x) => x.label === String(p[TIGRE_PARAM.fechamento])) ?? FECHAMENTOS[0];
-    if (c.d >= 250 && !f.tampa) f = FECHAMENTOS[FECHAMENTOS.length - 1];
+    if (c.d >= 250 && !f.tampa && !f.semGrelha) f = FECHAMENTOS.find((x) => x.label === "Tampa cega redonda branca")!;
     const sq = f.quadrada || String(p[TIGRE_PARAM.portaGrelha]) === "Quadrado";
     caixaSifonada(m, {
       d: c.d,
@@ -724,6 +726,7 @@ const ralosTigre: HidrFamily = {
       grelhaRedonda: !f.quadrada,
       abreFecha: f.abreFecha,
       ecologica: f.ecologica,
+      semGrelha: f.semGrelha,
       prolong: c.prolonga && String(p[TIGRE_PARAM.prolongamento]) === "200 mm" ? 200 : 0,
     });
   },

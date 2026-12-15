@@ -19,7 +19,7 @@ describe("ralos e caixas sifonadas Tigre: linha completa", () => {
     expect(corpos.some((c) => String(c).includes("Girafácil DN 150"))).toBe(
       true,
     );
-    expect(opcoes(TIGRE_PARAM.fechamento)).toHaveLength(16);
+    expect(opcoes(TIGRE_PARAM.fechamento)).toHaveLength(17);
     for (const c of corpos)
       for (const f of opcoes(TIGRE_PARAM.fechamento)) {
         const m = cachedHidrMesh(ID, {
@@ -75,5 +75,22 @@ describe("ralos e caixas sifonadas Tigre: linha completa", () => {
     expect(Math.max(...com.map((v, k) => v - sem[k]))).toBeGreaterThanOrEqual(
       150,
     );
+  });
+  it("só o corpo: sem porta-grelha nem grelha (mais baixo)", () => {
+    const c = opcoes(HIDR_PARAM.modelo)[0];
+    const alt = (f?: string) => {
+      const pos = cachedHidrMesh(ID, {
+        [HIDR_PARAM.modelo]: c,
+        ...(f ? { [TIGRE_PARAM.fechamento]: f } : {}),
+      })!.positions;
+      let lo = Infinity,
+        hi = -Infinity;
+      for (let i = 1; i < pos.length; i += 3) {
+        lo = Math.min(lo, pos[i]);
+        hi = Math.max(hi, pos[i]);
+      }
+      return hi - lo;
+    };
+    expect(alt() - alt("Sem grelha (só o corpo)")).toBeGreaterThan(25);
   });
 });

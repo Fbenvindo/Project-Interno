@@ -72,19 +72,54 @@ export interface Caixa {
   conico?: boolean;
   /** Prolongamento do corpo (mm), entre o porta-grelha e o corpo. */
   prolong?: number;
+  /** Só o corpo (sem porta-grelha e sem grelha): aberto em cima. */
+  semGrelha?: boolean;
+}
+/** Entrada lisa (bolsa soldável DN 40): tubo curto saindo da parede, boca aberta escura. */
+function entrada(m: MB, p: V, dir: V, de: number, len: number) {
+  const q = add(p, mul(dir, len));
+  tube(m, p, q, de / 2, PV, de / 2, 28, false);
+  tube(m, q, q, de / 2, PV, de / 2 - 2.5, 28, false, dir); // borda
+  tube(m, add(p, mul(dir, len * 0.4)), add(p, mul(dir, len * 0.4)), de / 2 - 2.5, SLOT, 0, 28, false, dir); // fundo da bolsa
+}
+/** Saída com bolsa de junta elástica (anel de borracha): bolsa mais larga com o anel na boca. */
+function saidaAnel(m: MB, p: V, dir: V, de: number, len: number) {
+  const r = de / 2 + 3;
+  const q = add(p, mul(dir, len));
+  tube(m, p, add(p, mul(dir, len * 0.35)), r, PV, r, 32, false);
+  tube(m, add(p, mul(dir, len * 0.35)), add(p, mul(dir, len * 0.45)), r, PV, r + 4, 32, false);
+  tube(m, add(p, mul(dir, len * 0.45)), add(p, mul(dir, len * 0.8)), r + 4, PV, r + 4, 32, false);
+  tube(m, add(p, mul(dir, len * 0.8)), q, r + 8, PV2, r + 8, 32, false); // virola do anel
+  tube(m, q, q, r + 8, PV2, de / 2 + 1, 32, false, dir);
+  tube(m, q, q, de / 2 + 1, CINZA, de / 2 - 2, 32, false, dir); // anel de borracha
+  tube(m, add(p, mul(dir, len * 0.3)), add(p, mul(dir, len * 0.3)), de / 2, SLOT, 0, 32, false, dir);
 }
 export function caixaSifonada(m: MB, c: Caixa) {
   const r = c.d / 2,
     pg = c.d + 30;
-  // porta-grelha (anel no piso) + corpo cilíndrico
-  if (c.sq) m.box([-pg / 2, -30, -pg / 2], [pg / 2, -4, pg / 2], PV2);
-  else tube(m, [0, -30, 0], [0, -4, 0], pg / 2, PV2, pg / 2, 40);
+  const aberta = !!c.semGrelha;
+  // porta-grelha (anel no piso), a menos que seja só o corpo
+  if (!aberta) {
+    if (c.sq) m.box([-pg / 2, -30, -pg / 2], [pg / 2, -4, pg / 2], PV2);
+    else tube(m, [0, -30, 0], [0, -4, 0], pg / 2, PV2, pg / 2, 40);
+  }
   // Prolongamento: tubo do mesmo diâmetro entre o porta-grelha e o corpo (o corpo desce junto).
   const ext = c.prolong ?? 0;
   if (ext > 0) tube(m, [0, -30 - ext, 0], [0, -30, 0], r + 4, PV2, r + 4, 40);
-  const top = -30 - ext;
-  if (c.conico) tube(m, [0, -c.h + top, 0], [0, top, 0], r * 0.55, PV, r, 40);
-  else tube(m, [0, -c.h + top, 0], [0, top, 0], r, PV, r, 40);
+  const top = -30 - ext,
+    bot = top - c.h;
+  if (c.conico) tube(m, [0, bot, 0], [0, top, 0], r * 0.55, PV, r, 40);
+  else {
+    // Corpo: parede fina aberta em cima, fundo com canto arredondado e emenda das duas metades.
+    tube(m, [0, bot + 8, 0], [0, top, 0], r, PV, r, 48, false);
+    tube(m, [0, bot, 0], [0, bot + 8, 0], r - 6, PV, r, 48, false);
+    tube(m, [0, bot, 0], [0, bot, 0], r - 6, PV2, 0, 48, false, [0, -1, 0]);
+    tube(m, [0, top, 0], [0, top, 0], r, PV, r - 2.5, 48, false, [0, 1, 0]); // borda
+    tube(m, [0, top, 0], [0, bot + 3, 0], r - 2.5, PV2, r - 2.5, 48, false); // parede interna
+    tube(m, [0, bot + 3, 0], [0, bot + 3, 0], r - 2.5, PV2, 0, 48, false, [0, 1, 0]); // fundo interno
+    const ym = bot + c.h * 0.48;
+    tube(m, [0, ym - 0.6, 0], [0, ym + 0.6, 0], r + 0.5, PV2, r + 0.5, 48, false); // emenda
+  }
   if (c.gira)
     tube(
       m,
@@ -95,17 +130,27 @@ export function caixaSifonada(m: MB, c: Caixa) {
       r + 6,
       40,
     ); // junta do corpo giratório
-  // entradas DN 40 radiais (não em caixa seca de saída única) e saída no fundo, lateral
-  const yi = top - c.h * 0.28;
-  for (let k = 0; k < c.ins; k++) {
-    const a = Math.PI * (0.15 + (0.7 * k) / Math.max(1, c.ins - 1));
+  // Entradas DN 40 distribuídas em volta (a saída fica em +X): 3 entradas a 90°, 5 a 60°, 7 a 45°.
+  const yi = bot + c.h * 0.5;
+  for (let k = 1; k <= c.ins; k++) {
+    const a = (2 * Math.PI * k) / (c.ins + 1);
     const d: V = [Math.cos(a), 0, Math.sin(a)];
-    stub(m, add([0, yi, 0], mul(d, r - 2)), d, 40, 70);
+    entrada(m, add([0, yi, 0], mul(d, r - 3)), d, 40, 34);
   }
-  const yo = top - c.h + c.out / 2 + 6;
-  if (c.conico) stub(m, [0, top - c.h + 4, 0], [0, -1, 0], c.out, 120);
-  else stub(m, [r - 2, yo, 0], [1, 0, 0], c.out, 150);
+  if (c.conico) stub(m, [0, bot + 4, 0], [0, -1, 0], c.out, 120);
+  else {
+    // Sifão interno: tubo vertical encostado na saída (o fecho hídrico), aberto embaixo e em cima.
+    if (!c.seca && c.ins > 0) {
+      const rs = Math.min(r * 0.36, c.out / 2 + 6),
+        xs = r - rs - 6;
+      tube(m, [xs, bot + 14, 0], [xs, yi + c.out / 2 + 8, 0], rs, PV2, rs, 32, false);
+      tube(m, [xs, yi + c.out / 2 + 8, 0], [xs, yi + c.out / 2 + 8, 0], rs, PV, rs - 2, 32, false, [0, 1, 0]);
+      m.box([xs, yi - c.out / 2, -rs * 0.8], [r - 2, yi + c.out / 2 + 8, rs * 0.8], PV2); // ligação com a saída
+    }
+    saidaAnel(m, [r - 3, yi, 0], [1, 0, 0], c.out, 60);
+  }
   // grelha / tampa
+  if (aberta) return;
   if (c.tampa) {
     if (c.sq) m.box([-pg / 2 + 8, -4, -pg / 2 + 8], [pg / 2 - 8, 0, pg / 2 - 8], c.grelha);
     else tube(m, [0, -4, 0], [0, 0, 0], pg / 2 - 8, c.grelha, pg / 2 - 8, 40);
