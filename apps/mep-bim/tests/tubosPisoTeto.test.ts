@@ -55,7 +55,7 @@ describe("tubulações no piso e no teto (como a elétrica)", () => {
     const teto = af.find((l) => l.label.includes("teto"))!;
     expect(piso.dashed).toBe(true);
     expect(teto.dashed).toBeFalsy();
-    expect(teto.dashdot).toBe(true);
+    expect(teto.dashdot).toBeFalsy(); // hidráulica: teto contínuo
     expect(d.legend.find((l) => l.label.startsWith("Esgoto"))!.dashed).toBe(
       true,
     );

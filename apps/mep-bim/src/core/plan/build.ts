@@ -645,7 +645,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       // Gás em cobre "na laje" fica no contrapiso: é rede de piso.
       const floorMode = mode && (INSTALL_ZONE[mode] === "piso" || (mode === "laje" && !isConduit));
       const onFloor = styled && (mode ? !!floorMode : meanY < level + 0.5);
-      return { mode, onFloor, dashdot: isApparent(mode ?? undefined), style: styled ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
+      // Hidráulica: aparente no teto também contínuo (só o piso tracejado).
+      return { mode, onFloor, dashdot: isApparent(mode ?? undefined) && t.discipline !== "hidraulica", style: styled ? (mode ?? (onFloor ? "piso" : "teto")) : "rede" };
     };
 
     segs.forEach((s, i) => {
