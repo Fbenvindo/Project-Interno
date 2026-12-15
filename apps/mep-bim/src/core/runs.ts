@@ -152,6 +152,8 @@ export interface Run {
   circuit?: string | null;
   /** Eletrodutos: embutido no piso, na laje ou aparente no teto, e arranjo das caixas. */
   install?: ConduitInstall;
+  /** Caixas de passagem no local indicado pelo usuário: distância (m) desde o início do trecho. */
+  boxesAt?: number[];
 }
 
 /**
@@ -291,8 +293,9 @@ export function perpendicularPath(from: Vec3, to: Vec3, elevation: number, nFrom
       mid = [at(a, nFrom, t)];
     } else {
       const k = dot(nFrom);
-      // Paredes paralelas: sai, corre no meio e entra; na mesma parede, afasta 30 cm para o ambiente.
-      mid = Math.abs(k) > 0.05 ? [at(a, nFrom, k / 2), at(b, nFrom, -k / 2)] : [at(a, nFrom, 0.3), at(b, nFrom, 0.3)];
+      // Paredes paralelas: sai, corre no meio e entra. Na mesma parede, o horizontal vai na laje/forro
+      // sobre a própria parede (só duas curvas: sobe/desce em cada ponta), como na ligação piso-teto.
+      mid = Math.abs(k) > 0.05 ? [at(a, nFrom, k / 2), at(b, nFrom, -k / 2)] : [];
     }
   } else if (nFrom) mid = [at(a, nFrom, dot(nFrom))];
   else mid = [at(b, nTo!, -dot(nTo!))];
@@ -377,6 +380,43 @@ export function runSegments(run: Run): Segment[] {
     out.push({ index: i, start, end, length: distance(start, end) });
   }
   return out;
+}
+
+/** Ponto a uma distância (m) do início do trecho, com a direção do segmento ali. */
+export function pointAlongRun(run: Pick<Run, "vertices">, d: number): { point: Vec3; dir: Vec3 } {
+  const v = run.vertices;
+  let acc = 0;
+  for (let i = 0; i < v.length - 1; i++) {
+    const l = distance(v[i], v[i + 1]);
+    if (l < 1e-9) continue;
+    const dir: Vec3 = [(v[i + 1][0] - v[i][0]) / l, (v[i + 1][1] - v[i][1]) / l, (v[i + 1][2] - v[i][2]) / l];
+    if (acc + l >= d - 1e-9 || i === v.length - 2) {
+      const t = Math.max(0, Math.min(l, d - acc));
+      return { point: [v[i][0] + dir[0] * t, v[i][1] + dir[1] * t, v[i][2] + dir[2] * t], dir };
+    }
+    acc += l;
+  }
+  return { point: v[0], dir: [1, 0, 0] };
+}
+
+/** Distância (m) desde o início do trecho até o ponto do eixo mais próximo de `p`. */
+export function distanceAlongRun(run: Pick<Run, "vertices">, p: Vec3): number {
+  const v = run.vertices;
+  let acc = 0;
+  let best = { d2: Infinity, at: 0 };
+  for (let i = 0; i < v.length - 1; i++) {
+    const a = v[i];
+    const b = v[i + 1];
+    const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+    const l = Math.sqrt(l2);
+    const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / l2));
+    const q: Vec3 = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+    const d2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2;
+    if (d2 < best.d2) best = { d2, at: acc + t * l };
+    acc += l;
+  }
+  return best.at;
 }
 
 export function runLength(run: Run): number {

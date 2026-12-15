@@ -23,6 +23,8 @@ import {
   runFittings,
   runIdOfElement,
   runLength,
+  distanceAlongRun,
+  pointAlongRun,
   runSegments,
   RUN_TYPES,
   RUN_TYPE_BY_ID,
@@ -54,6 +56,7 @@ import { levelBelow,
   isConduitType,
   applyInstall,
   pullBoxes,
+  pendingPullBoxes,
   runFloorProbeY,
   typeAllowed,
   sameWallLink,
@@ -124,6 +127,20 @@ const STEP = 0.01; // arredondamento dos comprimentos: 10 mm
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
 const roundStep = (v: number) => Math.round(v / STEP) * STEP;
 
+/** Distância ao longo do eixo real que corresponde a `d` medido no eixo achatado na planta (mesmos vértices). */
+function realAlong(flat: Pick<Run, "vertices">, real: Pick<Run, "vertices">, d: number): number {
+  let accF = 0;
+  let accR = 0;
+  for (let i = 0; i < flat.vertices.length - 1; i++) {
+    const lf = distance(flat.vertices[i], flat.vertices[i + 1]);
+    const lr = distance(real.vertices[i], real.vertices[i + 1]);
+    if (lf > 1e-9 && accF + lf >= d - 1e-9) return accR + (lr * (d - accF)) / lf;
+    accF += lf;
+    accR += lr;
+  }
+  return accR;
+}
+
 export function TracadoPanel({ model, fileName, store, viewer, selection, onSelect, systems, typeIds, preset, elementById, onConfigureInstalls, storey }: Props) {
   const [typeId, setTypeId] = useState(preset?.typeId ?? typeIds?.[0] ?? "eletroduto-pvc");
   const type = RUN_TYPE_BY_ID[typeId];
@@ -173,6 +190,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [at45, setAt45] = useState(false);
   const [destination, setDestination] = useState<Candidate | null>(null);
   const [pickingDestination, setPickingDestination] = useState(false);
+  /** Eletroduto que passou do limite de curvas/comprimento: o usuário clica onde fica a caixa. */
+  const [boxPick, setBoxPick] = useState<number | null>(null);
+  const boxPickRef = useRef<number | null>(null);
+  boxPickRef.current = boxPick;
 
   /** `keepWidth`: troca de material mantendo a bitola mais próxima (ex.: PVC Ø25 → aço 3/4"). */
   const chooseType = (id: string, keepWidth?: number) => {
@@ -273,6 +294,48 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   );
   /** Caixas de passagem automáticas (pontos de ligação para novos eletrodutos). */
   const autoBoxes = useMemo(() => pullBoxes(store.runs, store.points, undefined, store.installSettings), [store.runs, store.points, store.installSettings]);
+  /** Eletrodutos que passaram do limite sem caixa: o local é indicado pelo usuário. */
+  const pendingBoxes = useMemo(() => pendingPullBoxes(store.runs, store.points), [store.runs, store.points]);
+  // Eletroduto novo (ou alterado) que passou do limite: pede logo o local da caixa.
+  const pendingSeen = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    const ids = new Set(pendingBoxes.map((p) => p.runId));
+    const seen = pendingSeen.current;
+    pendingSeen.current = ids;
+    if (!seen) return; // ao abrir o projeto, só lista; não interrompe
+    const fresh = pendingBoxes.find((p) => !seen.has(p.runId));
+    if (fresh && boxPickRef.current == null) setBoxPick(fresh.runId);
+    if (boxPickRef.current != null && !ids.has(boxPickRef.current)) setBoxPick(null);
+  }, [pendingBoxes]);
+  /** Local da caixa no eletroduto sob o cursor (distância desde o início, em passos de 5 cm; perto de um vértice, no vértice). */
+  const boxSpotOn = useCallback(
+    (run: Pick<Run, "vertices">, p: Vec3, real: Pick<Run, "vertices"> = run): { d: number; point: Vec3 } => {
+      let d = distanceAlongRun(run, p);
+      let acc = 0;
+      let snapped = false;
+      for (let i = 0; i < run.vertices.length - 1; i++) {
+        acc += distance(run.vertices[i], run.vertices[i + 1]);
+        if (i < run.vertices.length - 2 && Math.abs(acc - d) < 0.15) {
+          d = acc;
+          snapped = true;
+          break;
+        }
+      }
+      if (!snapped) d = Math.round(d * 20) / 20;
+      // Distância medida na planta: convertida para o eixo real (verticais não aparecem na planta).
+      if (real !== run) d = realAlong(run, real, d);
+      return { d, point: pointAlongRun(real, d).point };
+    },
+    [],
+  );
+  const addBoxAt = useCallback(
+    (run: Run, d: number) => {
+      const list = [...(run.boxesAt ?? []), Math.round(d * 1e4) / 1e4].sort((a, b) => a - b);
+      // Se o eletroduto ainda passar do limite adiante, segue pedindo o próximo local.
+      store.updateRuns([run.id], () => ({ boxesAt: list }));
+    },
+    [store],
+  );
   /** Ponto locado ou trecho sob o cursor. */
   const objectCandidate = useCallback(
     (ctx: PointerContext): Candidate | null => {
@@ -658,7 +721,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   };
 
   // ---- Modo de edição no visualizador ------------------------------------------------
-  const armed = (mode === "desenhar" && drawing) || (mode === "ligar" && pickingDestination);
+  const armed = (mode === "desenhar" && drawing) || (mode === "ligar" && pickingDestination) || boxPick != null;
 
   useEffect(() => {
     if (!armed) {
@@ -677,9 +740,36 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       return out;
     };
 
+    const boxRun = () => (boxPickRef.current == null ? null : store.runs.find((r) => r.id === boxPickRef.current) ?? null);
+    const boxPreview = (point: Vec3, ok: boolean): PreviewItem[] => [{ kind: "no", profile: "retangular", width: 0.12, height: 0.12, position: point, ok }];
+    // Clique sobre o eletroduto ou perto dele na planta (até 50 cm): vale mesmo com ele oculto na
+    // vista (ex.: eletroduto na laje visto na planta de piso).
+    const boxSpot = (hit: SurfaceHit | null, ctx: PointerContext) => {
+      const r = boxRun();
+      if (!r) return null;
+      const onRun = ctx.objectId != null && runIdOfElement(ctx.objectId) === r.id;
+      const p = onRun ? (ctx.cursor ?? ctx.objectPoint) : (ctx.cursor ?? hit?.point ?? null);
+      if (!p) return null;
+      const flat = { vertices: r.vertices.map((v) => [v[0], 0, v[2]] as Vec3) };
+      const q = pointAlongRun(flat, distanceAlongRun(flat, [p[0], 0, p[2]])).point;
+      if (!onRun && Math.hypot(q[0] - p[0], q[2] - p[2]) > 0.5) return null;
+      return { run: r, ...boxSpotOn(flat, [p[0], 0, p[2]], r) };
+    };
+
     viewer.setPlacementHandler({
       surface: () => "teto",
       hover(hit, ctx) {
+        const r = boxRun();
+        if (r) {
+          const spot = boxSpot(hit, ctx);
+          const sug = pendingBoxes.find((x) => x.runId === r.id);
+          if (spot) {
+            setStatus(`Caixa de passagem em ${r.tag} a ${formatNumber(spot.d, 2)} m do início · clique para confirmar · Esc = depois`);
+            return boxPreview(spot.point, true);
+          }
+          setStatus(`${r.tag} passou do limite (${sug ? BOX_REASON_LABEL[sug.reason] : "curvas/comprimento"}): clique sobre ele onde ficará a caixa de passagem · ponto vermelho = limite pela regra · Esc = depois`);
+          return sug ? boxPreview(sug.position, false) : [];
+        }
         const L = live.current;
         if (L.mode === "ligar") {
           if (L.pickingDestination) {
@@ -752,6 +842,11 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         return segPreview(shown);
       },
       click(hit, ctx) {
+        if (boxRun()) {
+          const spot = boxSpot(hit, ctx);
+          if (spot) addBoxAt(spot.run, spot.d);
+          return;
+        }
         const L = live.current;
         if (L.mode === "ligar") {
           if (!L.pickingDestination) return;
@@ -826,7 +921,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       },
     });
     return () => viewer.setPlacementHandler(null);
-  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, lightingDefault, riserPath, finishRiser, autoBoxes]);
+  }, [armed, viewer, nextCandidate, objectCandidate, finishRun, autoPaths, startAt, arriveAt, arcPath, wallLink, boxPointAt, floorAt, store.points, store.runs, lightingDefault, riserPath, finishRiser, autoBoxes, pendingBoxes, boxSpotOn, addBoxAt]);
 
   // Qualquer mudança de configuração atualiza a pré-visualização.
   useEffect(() => viewer.refreshPlacement());
@@ -862,6 +957,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const L = live.current;
+      if (e.key === "Escape" && boxPickRef.current != null) {
+        setBoxPick(null);
+        return;
+      }
       if (e.key === "Escape") {
         // Esc encerra: o trecho em andamento (2+ vértices) é gravado; o app volta a Selecionar.
         if (L.draft.length >= 2) finishRun(L.draft);
@@ -1159,7 +1258,42 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         )}
       </section>
 
-      {status && (drawing || mode === "ligar") && <div className="status place-status">{status}</div>}
+      {status && (drawing || mode === "ligar" || boxPick != null) && <div className="status place-status">{status}</div>}
+
+      {pendingBoxes.length > 0 && (
+        <section>
+          <div className="section-title">Caixas de passagem a indicar ({pendingBoxes.length})</div>
+          <p className="muted small">
+            Estes eletrodutos passaram do limite (15 m sem curva, 12 m com 1 curva, 9 m com 2, no máximo 2 curvas entre caixas). Indique no eletroduto
+            onde fica a caixa; a contagem recomeça nela.
+          </p>
+          <table className="grid-table">
+            <tbody>
+              {pendingBoxes.map((p) => {
+                const r = store.runs.find((x) => x.id === p.runId);
+                return (
+                  <tr key={p.runId}>
+                    <td>
+                      <b>{p.tag}</b>
+                      <div className="muted small">{BOX_REASON_LABEL[p.reason]}</div>
+                    </td>
+                    <td>
+                      <button className={boxPick === p.runId ? "active" : ""} onClick={() => setBoxPick(boxPick === p.runId ? null : p.runId)}>
+                        Indicar local
+                      </button>
+                      {r && (
+                        <button title="Coloca a caixa onde a regra indica (no limite)" onClick={() => addBoxAt(r, distanceAlongRun(r, p.position))}>
+                          Usar sugerido
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       <section>
         <div className="section-title">Trechos ({store.runs.length})</div>
@@ -1196,8 +1330,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         <section>
           <div className="section-title">Caixas de passagem ({boxes.length})</div>
           <p className="muted small">
-            Calculadas pelas regras: até 15 m sem curva, 12 m com 1 curva, 9 m com 2 curvas e no máximo 2 curvas entre caixas; derivações e pontas livres
-            também levam caixa. Eletrodutos flexíveis não entram no cálculo.
+            Derivações e pontas livres levam caixa; nos trechos acima do limite de curvas/comprimento, a caixa fica no local indicado pelo usuário.
+            Eletrodutos flexíveis não entram no cálculo.
           </p>
           <table className="grid-table boxes">
             <thead>

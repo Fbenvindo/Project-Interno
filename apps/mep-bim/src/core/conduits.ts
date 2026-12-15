@@ -4,7 +4,7 @@
 // Coordenadas da cena: metros, Y para cima.
 import { COMPONENT_BY_ID } from "./library";
 import { boxExit, embeddedBox, pointSize, storeyAt, trimAtBoxes, type PlacedPoint, type StoreyLevel } from "./points";
-import { closestOnSegment, derivedGuid, diagonalPath, distance, perpendicularPath, RUN_TYPE_BY_ID, runSegments, simplify, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
+import { closestOnSegment, derivedGuid, diagonalPath, distance, distanceAlongRun, perpendicularPath, pointAlongRun, RUN_TYPE_BY_ID, runSegments, simplify, storeyProbeY, type Run, type RunSize, type RunType } from "./runs";
 import type { ElementInfo, PropertyGroup, Vec3 } from "./types";
 
 // ---- Instalação ---------------------------------------------------------------------------
@@ -396,7 +396,7 @@ export interface BoxSite {
   runId: number;
   /** Direção do trecho no local (para orientar a caixa). */
   dir: Vec3;
-  reason: "comprimento" | "curvas" | "derivacao" | "extremidade";
+  reason: "comprimento" | "curvas" | "derivacao" | "extremidade" | "indicada";
 }
 
 /**
@@ -463,7 +463,12 @@ export function boxSitesForRun(run: Run, fixed: Vec3[] = [], freeEnds: { start: 
     advance(s.length);
     // Curva no fim do segmento (vértice interno).
     const i = s.index + 1;
-    if (i < v.length - 1) {
+    if (i < v.length - 1 && fixed.some((p) => distance(p, v[i]) < 0.01)) {
+      // Caixa obrigatória no próprio vértice: ela absorve a curva e zera a contagem.
+      push(v[i], dir, "derivacao");
+      acc = 0;
+      curves = 0;
+    } else if (i < v.length - 1) {
       const eq = curveEquivalent(deflection(v, i));
       if (eq > 0) {
         // Caixa na curva quando a 3ª curva viria, ou quando o próximo segmento já
@@ -959,8 +964,9 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
           }
           walked += distance(seq[j - 1], seq[j]);
         }
-        // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado).
-        const nx = seq.find((q) => distance(q, e) > 1e-3) ?? e;
+        // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado). Um
+        // toco curto até a caixa (da face da parede ao centro) não conta: vale o que vem depois.
+        const nx = seq.find((q) => distance(q, e) > 0.1) ?? seq[seq.length - 1];
         const side = Math.abs(nx[1] - e[1]) > Math.hypot(nx[0] - e[0], nx[2] - e[2]) ? (nx[1] > e[1] ? "cima" : "baixo") : "frente";
         entries.push({ run, end, side, lateral: key + lat(seq[seq.length - 1]) * 1e-6, at: lat(e) });
       }
@@ -968,22 +974,41 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
     for (const side of ["cima", "baixo", "frente"]) {
       const all = entries.filter((e) => e.side === side);
       if (all.length < 2) continue;
-      // O afastamento do desenho (`minGap`) cabe na largura do ponto; o real (tubo + folga) sempre vale.
-      const s = Math.max(Math.min(minGap, w / 1000 / all.length), ...all.map((e) => e.run.size.width / 1000 + SIDE_BY_SIDE_GAP));
-      // Só os que chegam juntos (no mesmo lugar do lado) se afastam; quem chega onde foi indicado
-      // (ex.: ponto do quadro escolhido com o mouse), longe dos outros, fica onde está.
-      const byAt = [...all].sort((a, b) => a.at - b.at);
-      const clusters: (typeof all)[] = [];
-      for (const e of byAt) {
-        const last = clusters[clusters.length - 1];
-        if (last && e.at - last[last.length - 1].at < s - 1e-6) last.push(e);
-        else clusters.push([e]);
+      // Afastamento entre vizinhos: meio diâmetro de cada + folga (ou o `minGap` do desenho, que
+      // cabe na largura do ponto). Quem chega onde foi indicado (ponto do quadro escolhido com o
+      // mouse), longe dos outros, fica onde está; quem chega junto ou perto demais se afasta o
+      // mínimo, em blocos que se juntam até nenhum tubo encostar no vizinho.
+      const draw = Math.min(minGap, w / 1000 / all.length);
+      const gap = (a: (typeof all)[number], b: (typeof all)[number]) => Math.max(draw, (a.run.size.width + b.run.size.width) / 2000 + SIDE_BY_SIDE_GAP);
+      // Ordem: pela posição de chegada; empatados, por para onde seguem (sem cruzar).
+      const order = [...all].sort((a, b) => (Math.abs(a.at - b.at) > 0.005 ? a.at - b.at : a.lateral - b.lateral));
+      type Block = { items: typeof order; offs: number[]; start: number };
+      const place = (b: Block) => {
+        // Posição do 1º que deixa o bloco centrado nas chegadas desejadas.
+        b.start = b.items.reduce((sum, e, i) => sum + e.at - b.offs[i], 0) / b.items.length;
+      };
+      const blocks: Block[] = [];
+      for (const e of order) {
+        const nb: Block = { items: [e], offs: [0], start: e.at };
+        blocks.push(nb);
+        while (blocks.length > 1) {
+          const b = blocks[blocks.length - 1];
+          const a = blocks[blocks.length - 2];
+          const need = gap(a.items[a.items.length - 1], b.items[0]);
+          const aEnd = a.start + a.offs[a.offs.length - 1];
+          if (b.start - aEnd >= need - 1e-9) break;
+          const base = a.offs[a.offs.length - 1] + need;
+          a.items.push(...b.items);
+          a.offs.push(...b.offs.map((o) => o + base));
+          place(a);
+          blocks.pop();
+        }
       }
-      for (const cl of clusters) {
-        if (cl.length < 2) continue;
-        const c = cl.reduce((sum, e) => sum + e.at, 0) / cl.length;
-        cl.sort((a, b) => a.lateral - b.lateral).forEach((e, i) => {
-          const k = c + (i - (cl.length - 1) / 2) * s - e.at;
+      for (const b of blocks) {
+        if (b.items.length < 2) continue;
+        b.items.forEach((e, i) => {
+          const k = b.start + b.offs[i] - e.at;
+          if (Math.abs(k) < 1e-9) return;
           const cur = shifts.get(e.run.id) ?? {};
           cur[e.end] = [t[0] * k, 0, t[2] * k];
           shifts.set(e.run.id, cur);
@@ -1071,32 +1096,11 @@ const near = (a: Vec3, b: Vec3, tol: number) => Math.hypot(a[0] - b[0], a[2] - b
  * Eletrodutos flexíveis (corrugados) ficam fora: só o traçado da rede, sem caixas calculadas.
  */
 export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3, settings: InstallSettings = DEFAULT_INSTALL_SETTINGS): PullBox[] {
-  const conduits = runs.filter((r) => isConduitRun(r) && !RUN_TYPE_BY_ID[r.typeId]?.flexible);
+  const { conduits, sites: all } = boxSites(runs, points, tolerance);
   if (!conduits.length) return [];
-  const pointAt = (p: Vec3) => points.some((q) => distance(q.position, p) < 0.25);
-  // Derivações: ponta de um eletroduto no meio de outro.
-  const taps = new Map<number, Vec3[]>();
-  const runAt = (p: Vec3, self: number) =>
-    conduits.find((o) => o.id !== self && runSegments(o).some((s) => distance(closestOnSegment(p, s.start, s.end).point, p) < 0.01));
-  for (const r of conduits) {
-    for (const end of [r.vertices[0], r.vertices[r.vertices.length - 1]]) {
-      const host = runAt(end, r.id);
-      if (host) taps.set(host.id, [...(taps.get(host.id) ?? []), end]);
-    }
-  }
-  // Caixa já locada (ex.: caixa de passagem do teto): não se cria outra automática em cima dela.
-  const placedBoxes = points.filter(isJunctionBox).map(pointAnchor);
-  const onPlacedBox = (p: Vec3) => placedBoxes.some((q) => Math.hypot(q[0] - p[0], q[2] - p[2]) < tolerance && Math.abs(q[1] - p[1]) < 0.5);
-  const sites: BoxSite[] = [];
-  for (const r of conduits) {
-    const [a, b] = [r.vertices[0], r.vertices[r.vertices.length - 1]];
-    const free = (p: Vec3) => !pointAt(p) && !runAt(p, r.id);
-    sites.push(...boxSitesForRun(r, taps.get(r.id) ?? [], { start: free(a), end: free(b) }));
-    for (const t of taps.get(r.id) ?? []) sites.push({ position: t, runId: r.id, dir: [1, 0, 0], reason: "derivacao" });
-  }
-  const kept = sites.filter((s) => !onPlacedBox(s.position));
-  sites.length = 0;
-  sites.push(...kept);
+  // Passou do limite de curvas/comprimento: não se cria a caixa sozinha; o usuário indica o local
+  // (`pendingPullBoxes`), e a caixa indicada zera a contagem dali em diante.
+  const sites = all.filter((s) => s.reason !== "curvas" && s.reason !== "comprimento");
   // Agrupa os locais próximos e os eletrodutos que passam por cada grupo.
   const groups: { sites: BoxSite[]; position: Vec3 }[] = [];
   for (const s of sites) {
@@ -1143,11 +1147,68 @@ export function pullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3, s
   });
 }
 
+/** Locais de caixa pelas regras (sem agrupar), já sem os que caem sobre caixas locadas. */
+function boxSites(runs: Run[], points: PlacedPoint[], tolerance: number): { conduits: Run[]; sites: BoxSite[] } {
+  const conduits = runs.filter((r) => isConduitRun(r) && !RUN_TYPE_BY_ID[r.typeId]?.flexible);
+  if (!conduits.length) return { conduits, sites: [] };
+  const pointAt = (p: Vec3) => points.some((q) => distance(q.position, p) < 0.25);
+  // Derivações: ponta de um eletroduto no meio de outro.
+  const taps = new Map<number, Vec3[]>();
+  const runAt = (p: Vec3, self: number) =>
+    conduits.find((o) => o.id !== self && runSegments(o).some((s) => distance(closestOnSegment(p, s.start, s.end).point, p) < 0.01));
+  for (const r of conduits) {
+    for (const end of [r.vertices[0], r.vertices[r.vertices.length - 1]]) {
+      const host = runAt(end, r.id);
+      if (host) taps.set(host.id, [...(taps.get(host.id) ?? []), end]);
+    }
+  }
+  // Caixa já locada (ex.: caixa de passagem do teto): não se cria outra automática em cima dela.
+  const placedBoxes = points.filter(isJunctionBox).map(pointAnchor);
+  const onPlacedBox = (p: Vec3) => placedBoxes.some((q) => Math.hypot(q[0] - p[0], q[2] - p[2]) < tolerance && Math.abs(q[1] - p[1]) < 0.5);
+  const sites: BoxSite[] = [];
+  for (const r of conduits) {
+    const [a, b] = [r.vertices[0], r.vertices[r.vertices.length - 1]];
+    const free = (p: Vec3) => !pointAt(p) && !runAt(p, r.id);
+    // Caixas indicadas pelo usuário e caixas locadas sobre o eletroduto também cortam a contagem.
+    const indicated = (r.boxesAt ?? []).map((d) => pointAlongRun(r, d).point);
+    const onRun = placedBoxes.filter((q) => runSegments(r).some((g) => distance(closestOnSegment(q, g.start, g.end).point, q) < 0.05));
+    const fixed = [...(taps.get(r.id) ?? []), ...indicated, ...onRun];
+    for (const site of boxSitesForRun(r, fixed, { start: free(a), end: free(b) })) {
+      const mine = indicated.some((q) => distance(q, site.position) < 0.01);
+      sites.push(mine ? { ...site, reason: "indicada" } : site);
+    }
+    for (const p of indicated) if (!sites.some((x) => x.runId === r.id && distance(x.position, p) < 0.01)) sites.push({ position: p, runId: r.id, dir: pointAlongRun(r, distanceAlongRun(r, p)).dir, reason: "indicada" });
+    for (const t of taps.get(r.id) ?? []) sites.push({ position: t, runId: r.id, dir: [1, 0, 0], reason: "derivacao" });
+  }
+  return { conduits, sites: sites.filter((x) => !onPlacedBox(x.position)) };
+}
+
+/** Eletroduto que passou do limite de curvas/comprimento sem caixa: o usuário indica onde ela fica. */
+export interface PendingPullBox {
+  runId: number;
+  tag: string;
+  /** Onde a regra poria a caixa (sugestão). */
+  position: Vec3;
+  reason: "curvas" | "comprimento";
+}
+
+/** Primeira caixa que falta em cada eletroduto (a seguinte aparece depois que esta for indicada). */
+export function pendingPullBoxes(runs: Run[], points: PlacedPoint[], tolerance = 0.3): PendingPullBox[] {
+  const { conduits, sites } = boxSites(runs, points, tolerance);
+  const out: PendingPullBox[] = [];
+  for (const r of conduits) {
+    const s = sites.find((x) => x.runId === r.id && (x.reason === "curvas" || x.reason === "comprimento"));
+    if (s) out.push({ runId: r.id, tag: r.tag, position: s.position, reason: s.reason as PendingPullBox["reason"] });
+  }
+  return out;
+}
+
 export const BOX_REASON_LABEL: Record<BoxSite["reason"], string> = {
   comprimento: "15 m sem curva",
   curvas: "limite de curvas/comprimento",
   derivacao: "derivação",
   extremidade: "ponta livre",
+  indicada: "indicada pelo usuário",
 };
 
 // ---- Caixas como elementos (quantitativos, filtros, interferências, IFC) -------------------------

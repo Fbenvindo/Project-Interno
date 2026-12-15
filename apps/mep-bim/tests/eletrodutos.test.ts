@@ -196,7 +196,8 @@ describe("instalação", () => {
 
 describe("caixas do projeto", () => {
   it("une eletrodutos paralelos na mesma caixa e cria caixa na derivação", () => {
-    const a = conduit([[0, 3, 0], [20, 3, 0]], "eletroduto-pvc", "Ø25", { mode: "laje-aparente" });
+    // Caixa aos 15 m indicada pelo usuário no eletroduto A; o B, paralelo, passa por ela.
+    const a = { ...conduit([[0, 3, 0], [20, 3, 0]], "eletroduto-pvc", "Ø25", { mode: "laje-aparente" }), boxesAt: [15] };
     const b = conduit([[0, 3, 0.1], [20, 3, 0.1]], "eletroduto-pvc", "Ø32", { mode: "laje-aparente" });
     const ramal = conduit([[5, 3, 4], [5, 3, 0]], "eletroduto-pvc", "Ø25", { mode: "laje-aparente" });
     const boxes = pullBoxes([a, b, ramal], []);
@@ -217,7 +218,7 @@ describe("exportação IFC das caixas", () => {
     const api = new IfcAPI();
     await api.Init();
     const cs = new CoordinateSystem([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    const r = conduit([[0, 2.9, 0], [20, 2.9, 0]], "eletroduto-pvc", "Ø25", { mode: "laje-aparente" });
+    const r = { ...conduit([[0, 2.9, 0], [20, 2.9, 0]], "eletroduto-pvc", "Ø25", { mode: "laje-aparente" }), boxesAt: [15] };
     const text = exportPointsIfc([], { modelName: "t.ifc", storeys: [{ name: "Térreo", level: 0 }], cs, runs: [r] });
     expect(text).toContain("IFCJUNCTIONBOX(");
     const m = loadIfc(api, new TextEncoder().encode(text));
