@@ -96,4 +96,51 @@ describe("chegada das infraestruturas no quadro pelo ponto indicado", () => {
     expect(eb[0] - ea[0]).toBeGreaterThan(0.015);
     expect((ea[0] + eb[0]) / 2).toBeCloseTo(0.1, 6);
   });
+  it("o que desce pela frente e entra no quadro por um toco curto também é afastado", () => {
+    const y = a[1];
+    const rigido = run(1, [
+      [-0.1, 2.8, 0.03],
+      [-0.1, 1.8, 0.03],
+      [-0.1, 1.8, a[2]],
+      [-0.1, y, a[2]],
+    ]);
+    const flex: Run = {
+      ...run(2, [
+        [-1, 2, 0.03],
+        [-0.4, 2, 0.03],
+        [-0.1, 1.7, 0.03],
+        [-0.1, y, 0.03],
+        [-0.1, y, a[2]],
+      ]),
+      typeId: "eletroduto-flexivel",
+    };
+    const [r1, r2] = spreadRunsAtPoints([rigido, flex], [qd]);
+    const x1 = r1.vertices[r1.vertices.length - 1][0];
+    const x2 = r2.vertices[r2.vertices.length - 1][0];
+    expect(Math.abs(x1 - x2)).toBeGreaterThanOrEqual(
+      t.sizes.find((s) => s.label === t.defaultSize)!.width / 1000 +
+        0.015 -
+        1e-9,
+    );
+    expect(x2).toBeLessThan(x1); // o flexível vem da esquerda: fica à esquerda
+  });
+
+  it("três chegando perto: nenhum encosta no vizinho", () => {
+    const at = [0.1, 0.1, 0.13];
+    const runs = at.map((x, i) =>
+      run(i + 1, [
+        [x + (i - 1) * 2, 2.8, 2],
+        [x, 2.8, 2],
+        [x, 2.8, 0],
+        [x, 1.5, 0],
+      ]),
+    );
+    const ends = spreadRunsAtPoints(runs, [qd])
+      .map((r) => r.vertices[r.vertices.length - 1][0])
+      .sort((p, q) => p - q);
+    const need =
+      t.sizes.find((s) => s.label === t.defaultSize)!.width / 1000 + 0.015;
+    expect(ends[1] - ends[0]).toBeGreaterThanOrEqual(need - 1e-9);
+    expect(ends[2] - ends[1]).toBeGreaterThanOrEqual(need - 1e-9);
+  });
 });

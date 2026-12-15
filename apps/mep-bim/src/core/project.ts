@@ -111,6 +111,8 @@ interface StoredRun {
   circuito?: string | null;
   /** Eletrodutos: forma de instalação. */
   instalacao?: ConduitInstall;
+  /** Caixas de passagem indicadas pelo usuário: distância (m) desde o início do trecho. */
+  caixasEm?: number[];
 }
 
 export interface ProjectFile extends LocacaoFile {
@@ -159,6 +161,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
       parametros: r.params,
       ...(r.circuit ? { circuito: r.circuit } : {}),
       ...(r.install ? { instalacao: r.install } : {}),
+      ...(r.boxesAt?.length ? { caixasEm: r.boxesAt.map(round6) } : {}),
     })),
     circuitos: data.circuits.map((c) => ({
       uid: c.uid,
@@ -220,6 +223,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
       params: s.parametros ?? {},
       circuit: s.circuito ?? null,
       ...(normalizeInstall(s.instalacao) ? { install: normalizeInstall(s.instalacao) } : {}),
+      ...(Array.isArray(s.caixasEm) && s.caixasEm.length ? { boxesAt: s.caixasEm.map(Number).filter((d) => Number.isFinite(d) && d >= 0) } : {}),
     };
   });
   const circuits: Circuit[] = (file.circuitos ?? []).map((c) => ({
