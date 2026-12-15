@@ -56,11 +56,22 @@ export interface Caixa {
   h: number;
   out: number;
   ins: number;
+  /** Porta-grelha quadrado (senão redondo). */
   sq?: boolean;
   grelha: C;
   seca?: boolean;
   tampa?: boolean;
   gira?: boolean;
+  /** Grelha redonda num porta-grelha quadrado (sq + redonda). */
+  grelhaRedonda?: boolean;
+  /** Grelha abre e fecha (disco central de vedação). */
+  abreFecha?: boolean;
+  /** Grelha ecológica (furos pequenos, menos fendas). */
+  ecologica?: boolean;
+  /** Corpo cônico (ralo cônico). */
+  conico?: boolean;
+  /** Prolongamento do corpo (mm), entre o porta-grelha e o corpo. */
+  prolong?: number;
 }
 export function caixaSifonada(m: MB, c: Caixa) {
   const r = c.d / 2,
@@ -68,30 +79,40 @@ export function caixaSifonada(m: MB, c: Caixa) {
   // porta-grelha (anel no piso) + corpo cilíndrico
   if (c.sq) m.box([-pg / 2, -30, -pg / 2], [pg / 2, -4, pg / 2], PV2);
   else tube(m, [0, -30, 0], [0, -4, 0], pg / 2, PV2, pg / 2, 40);
-  tube(m, [0, -c.h - 30, 0], [0, -30, 0], r, PV, r, 40);
+  // Prolongamento: tubo do mesmo diâmetro entre o porta-grelha e o corpo (o corpo desce junto).
+  const ext = c.prolong ?? 0;
+  if (ext > 0) tube(m, [0, -30 - ext, 0], [0, -30, 0], r + 4, PV2, r + 4, 40);
+  const top = -30 - ext;
+  if (c.conico) tube(m, [0, -c.h + top, 0], [0, top, 0], r * 0.55, PV, r, 40);
+  else tube(m, [0, -c.h + top, 0], [0, top, 0], r, PV, r, 40);
   if (c.gira)
     tube(
       m,
-      [0, -c.h * 0.45 - 30, 0],
-      [0, -c.h * 0.4 - 30, 0],
+      [0, -c.h * 0.45 + top, 0],
+      [0, -c.h * 0.4 + top, 0],
       r + 6,
       PV2,
       r + 6,
       40,
     ); // junta do corpo giratório
   // entradas DN 40 radiais (não em caixa seca de saída única) e saída no fundo, lateral
-  const yi = -30 - c.h * 0.28;
+  const yi = top - c.h * 0.28;
   for (let k = 0; k < c.ins; k++) {
     const a = Math.PI * (0.15 + (0.7 * k) / Math.max(1, c.ins - 1));
     const d: V = [Math.cos(a), 0, Math.sin(a)];
     stub(m, add([0, yi, 0], mul(d, r - 2)), d, 40, 70);
   }
-  const yo = -30 - c.h + c.out / 2 + 6;
-  stub(m, [r - 2, yo, 0], [1, 0, 0], c.out, 150);
+  const yo = top - c.h + c.out / 2 + 6;
+  if (c.conico) stub(m, [0, top - c.h + 4, 0], [0, -1, 0], c.out, 120);
+  else stub(m, [r - 2, yo, 0], [1, 0, 0], c.out, 150);
   // grelha / tampa
-  if (c.tampa) tube(m, [0, -4, 0], [0, 0, 0], pg / 2 - 8, PV, pg / 2 - 8, 40);
-  else if (c.sq) grelhaQuadrada(m, pg - 16, c.grelha);
+  if (c.tampa) {
+    if (c.sq) m.box([-pg / 2 + 8, -4, -pg / 2 + 8], [pg / 2 - 8, 0, pg / 2 - 8], c.grelha);
+    else tube(m, [0, -4, 0], [0, 0, 0], pg / 2 - 8, c.grelha, pg / 2 - 8, 40);
+  } else if (c.sq && !c.grelhaRedonda) grelhaQuadrada(m, pg - 16, c.grelha, 0, c.ecologica ? 4 : 7);
   else grelhaRedonda(m, pg / 2 - 8, c.grelha);
+  // Abre e fecha: disco central (tampa giratória) sobre a grelha.
+  if (c.abreFecha && !c.tampa) tube(m, [0, 0.8, 0], [0, 2.4, 0], pg * 0.16, c.grelha, pg * 0.16, 32);
 }
 /** Ralo linear: calha de comprimento L, largura w; grelha com fendas ou bandeja para porcelanato (invisível). */
 export function raloLinear(

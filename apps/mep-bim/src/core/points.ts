@@ -9,7 +9,7 @@ import { assemblyCircuitLabels, assemblySize, hasModuleWiring, boxLabel, DEFAULT
 import type { OBB } from "./obb";
 import { QGBT_ID, qgbtSize } from "./qgbt";
 import { hvacSize } from "./hvac";
-import { hidrSize } from "./hidr/catalogo";
+import { hidrSize, migrarParamsHidr } from "./hidr/catalogo";
 import { QD_ID, qdLayout, qdSaliencia, qdSize } from "./qdTerminal";
 import type { BBox, ElementInfo, PropertyGroup, Vec3 } from "./types";
 
@@ -430,7 +430,7 @@ export function deserializePoints(json: unknown, cs: CoordinateSystem): PlacedPo
       refLevel: cs.ifcToWorld([x, y, s.nivelReferencia])[1],
       storey: s.pavimento,
       system: s.sistema,
-      params: s.parametros ?? {},
+      params: migrarParamsHidr(s.componente, s.parametros ?? {}),
       circuit: s.circuito ?? null,
       ...(s.teto && s.teto.referencia in CEILING_REF_LABEL ? { ceiling: { ref: s.teto.referencia, level: Number(s.teto.alturaMm) || 0 } } : {}),
       ...(s.montagem

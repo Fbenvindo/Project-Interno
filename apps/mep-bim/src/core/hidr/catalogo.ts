@@ -12,7 +12,7 @@ import type {
   Mounting,
 } from "../library";
 import { esfera, HBuilder, type Esf, type MB } from "./geo";
-import { caixaSifonada, PV, raloLinear, type Caixa } from "./ralos";
+import { caixaSifonada, PV, raloLinear } from "./ralos";
 import { desenharPontos, PECAS_3D, pontosComAQ, pontosPeca, type PontoPeca } from "./pecas";
 import {
   c5330,
@@ -605,67 +605,129 @@ export { temSolenoide };
 const INX: [number, number, number] = [206, 210, 216];
 const CRM: [number, number, number] = [222, 226, 232];
 const CINZA: [number, number, number] = [120, 124, 130];
-const cx = (c: Caixa) => (m: MB) => caixaSifonada(m, c);
-const ralosTigre = porModelo(
-  {
-    id: "caixa-sifonada-tigre",
-    label: "Caixa sifonada / ralo Tigre",
-    group: G,
-    mounting: "piso",
-    ifcType: "IFCWASTETERMINAL",
-    predefinedType: "FLOORTRAP",
-    tagPrefix: "CS",
-    ...ESG,
-    brand: "Tigre",
-    face: 0,
-  },
-  [
-    {
-      label: "Caixa sifonada 100×100×50 (grelha quadrada branca)",
-      build: cx({ d: 100, h: 100, out: 50, ins: 3, sq: true, grelha: PV }),
-    },
-    {
-      label: "Caixa sifonada Girafácil 100×140×50 (giratória, 5 entradas)",
-      build: cx({ d: 100, h: 140, out: 50, ins: 5, grelha: PV, gira: true }),
-    },
-    {
-      label: "Caixa sifonada 100×150×50 (grelha redonda inox)",
-      build: cx({ d: 100, h: 150, out: 50, ins: 3, grelha: INX }),
-    },
-    {
-      label: "Caixa sifonada 150×150×50 (grelha quadrada inox)",
-      build: cx({ d: 150, h: 150, out: 50, ins: 5, sq: true, grelha: INX }),
-    },
-    {
-      label: "Caixa sifonada 150×185×75",
-      build: cx({ d: 150, h: 185, out: 75, ins: 5, sq: true, grelha: PV }),
-    },
-    {
-      label: "Caixa sifonada DN 250×230×75 com tampa cega",
-      build: cx({ d: 250, h: 230, out: 75, ins: 7, tampa: true, grelha: PV }),
-    },
-    {
-      label: "Caixa seca 100×100×40",
-      build: cx({
-        d: 100,
-        h: 100,
-        out: 40,
-        ins: 0,
-        sq: true,
-        grelha: PV,
-        seca: true,
-      }),
-    },
-    {
-      label: "Ralo quadrado 100×53×40 (sifonado)",
-      build: cx({ d: 100, h: 53, out: 40, ins: 0, sq: true, grelha: INX }),
-    },
-    {
-      label: "Ralo cilíndrico 100×40 (saída articulada)",
-      build: cx({ d: 100, h: 70, out: 40, ins: 0, grelha: CRM }),
-    },
+// Linha Tigre de caixas sifonadas e ralos (site Tigre, 2026): o corpo, o fechamento (grelha ou tampa
+// cega, com o porta-grelha do mesmo formato) e o prolongamento de 200 mm são escolhidos à parte.
+interface CorpoTigre {
+  label: string;
+  d: number;
+  h: number;
+  out: number;
+  ins: number;
+  gira?: boolean;
+  seca?: boolean;
+  conico?: boolean;
+  /** Aceita prolongamento (caixas sifonadas DN 100, 150 e 250). */
+  prolonga?: boolean;
+}
+const CORPOS_TIGRE: CorpoTigre[] = [
+  { label: "Caixa sifonada DN 100×100×50 (3 entradas)", d: 100, h: 100, out: 50, ins: 3, prolonga: true },
+  { label: "Caixa sifonada DN 100×150×50 (3 entradas)", d: 100, h: 150, out: 50, ins: 3, prolonga: true },
+  { label: "Caixa sifonada DN 150×150×50 (7 entradas)", d: 150, h: 150, out: 50, ins: 7, prolonga: true },
+  { label: "Caixa sifonada DN 150×150×50 Série R (7 entradas)", d: 150, h: 150, out: 50, ins: 7, prolonga: true },
+  { label: "Caixa sifonada DN 150×185×75 (5 entradas)", d: 150, h: 185, out: 75, ins: 5, prolonga: true },
+  { label: "Caixa sifonada DN 250×172×50 (3 entradas)", d: 250, h: 172, out: 50, ins: 3, prolonga: true },
+  { label: "Caixa sifonada DN 250×230×75 (3 entradas)", d: 250, h: 230, out: 75, ins: 3, prolonga: true },
+  { label: "Caixa sifonada Girafácil DN 100×140×50 (5 entradas)", d: 100, h: 140, out: 50, ins: 5, gira: true },
+  { label: "Caixa sifonada Girafácil DN 150×170×75 (5 entradas)", d: 150, h: 170, out: 75, ins: 5, gira: true },
+  { label: "Caixa seca DN 100×100×40", d: 100, h: 100, out: 40, ins: 0, seca: true },
+  { label: "Caixa seca DN 100×100×50/40", d: 100, h: 100, out: 50, ins: 0, seca: true },
+  { label: "Ralo quadrado 100×53×40", d: 100, h: 53, out: 40, ins: 0 },
+  { label: "Ralo cilíndrico 100×40", d: 100, h: 70, out: 40, ins: 0 },
+  { label: "Ralo com saída articulada 100×40", d: 100, h: 70, out: 40, ins: 0 },
+  { label: "Ralo cônico 100×40", d: 100, h: 70, out: 40, ins: 0, conico: true },
+];
+const TITANIO: [number, number, number] = [148, 150, 156];
+const AREIA: [number, number, number] = [214, 200, 170];
+interface Fechamento {
+  label: string;
+  cor: [number, number, number];
+  quadrada: boolean;
+  tampa?: boolean;
+  abreFecha?: boolean;
+  ecologica?: boolean;
+}
+const FECHAMENTOS: Fechamento[] = [
+  { label: "Grelha quadrada branca", cor: PV, quadrada: true },
+  { label: "Grelha quadrada cromada", cor: CRM, quadrada: true },
+  { label: "Grelha quadrada inox", cor: INX, quadrada: true },
+  { label: "Grelha ecológica quadrada branca", cor: PV, quadrada: true, ecologica: true },
+  { label: "Grelha redonda branca", cor: PV, quadrada: false },
+  { label: "Grelha redonda cromada", cor: CRM, quadrada: false },
+  { label: "Grelha redonda inox", cor: INX, quadrada: false },
+  { label: "Grelha redonda areia", cor: AREIA, quadrada: false },
+  { label: "Grelha abre e fecha quadrada branca", cor: PV, quadrada: true, abreFecha: true },
+  { label: "Grelha abre e fecha quadrada cromada", cor: CRM, quadrada: true, abreFecha: true },
+  { label: "Grelha abre e fecha quadrada titânio", cor: TITANIO, quadrada: true, abreFecha: true },
+  { label: "Grelha abre e fecha redonda branca", cor: PV, quadrada: false, abreFecha: true },
+  { label: "Grelha abre e fecha redonda cromada", cor: CRM, quadrada: false, abreFecha: true },
+  { label: "Grelha abre e fecha redonda titânio", cor: TITANIO, quadrada: false, abreFecha: true },
+  { label: "Tampa cega quadrada branca", cor: PV, quadrada: true, tampa: true },
+  { label: "Tampa cega redonda branca", cor: PV, quadrada: false, tampa: true },
+];
+export const TIGRE_PARAM = { fechamento: "Grelha / tampa", portaGrelha: "Porta-grelha", prolongamento: "Prolongamento" } as const;
+const PORTA_GRELHA = ["Do formato da grelha", "Quadrado"];
+const PROLONGAMENTO = ["Sem", "200 mm"];
+/** Modelos das versões anteriores (corpo e grelha juntos) → corpo + fechamento. */
+const TIGRE_ANTIGOS: Record<string, [string, string]> = {
+  "Caixa sifonada 100×100×50 (grelha quadrada branca)": [CORPOS_TIGRE[0].label, "Grelha quadrada branca"],
+  "Caixa sifonada Girafácil 100×140×50 (giratória, 5 entradas)": [CORPOS_TIGRE[7].label, "Grelha redonda branca"],
+  "Caixa sifonada 100×150×50 (grelha redonda inox)": [CORPOS_TIGRE[1].label, "Grelha redonda inox"],
+  "Caixa sifonada 150×150×50 (grelha quadrada inox)": [CORPOS_TIGRE[2].label, "Grelha quadrada inox"],
+  "Caixa sifonada 150×185×75": [CORPOS_TIGRE[4].label, "Grelha quadrada branca"],
+  "Caixa sifonada DN 250×230×75 com tampa cega": [CORPOS_TIGRE[6].label, "Tampa cega redonda branca"],
+  "Caixa seca 100×100×40": [CORPOS_TIGRE[9].label, "Grelha quadrada branca"],
+  "Ralo quadrado 100×53×40 (sifonado)": [CORPOS_TIGRE[11].label, "Grelha quadrada inox"],
+  "Ralo cilíndrico 100×40 (saída articulada)": [CORPOS_TIGRE[13].label, "Grelha redonda cromada"],
+};
+/** Parâmetros de um ponto salvo numa versão anterior, no formato atual (corpo + grelha separados). */
+export function migrarParamsHidr(componentId: string, params: Params): Params {
+  if (componentId !== "caixa-sifonada-tigre") return params;
+  const old = TIGRE_ANTIGOS[String(params[HIDR_PARAM.modelo] ?? "")];
+  return old ? { ...params, [HIDR_PARAM.modelo]: old[0], [TIGRE_PARAM.fechamento]: params[TIGRE_PARAM.fechamento] ?? old[1] } : params;
+}
+const ralosTigre: HidrFamily = {
+  id: "caixa-sifonada-tigre",
+  label: "Caixa sifonada / ralo Tigre",
+  group: G,
+  mounting: "piso",
+  ifcType: "IFCWASTETERMINAL",
+  predefinedType: "FLOORTRAP",
+  tagPrefix: "CS",
+  ...ESG,
+  brand: "Tigre",
+  face: 0,
+  params: [
+    sel(HIDR_PARAM.modelo, CORPOS_TIGRE.map((c) => c.label)),
+    sel(TIGRE_PARAM.fechamento, FECHAMENTOS.map((f) => f.label)),
+    sel(TIGRE_PARAM.portaGrelha, PORTA_GRELHA),
+    sel(TIGRE_PARAM.prolongamento, PROLONGAMENTO),
   ],
-);
+  shapeKeys: [HIDR_PARAM.modelo, TIGRE_PARAM.fechamento, TIGRE_PARAM.portaGrelha, TIGRE_PARAM.prolongamento],
+  build: (m, p0) => {
+    const p = migrarParamsHidr("caixa-sifonada-tigre", p0);
+    const c = CORPOS_TIGRE.find((x) => x.label === String(p[HIDR_PARAM.modelo])) ?? CORPOS_TIGRE[0];
+    // DN 250: só tampa cega redonda (porta-tampa); grelhas existem em DN 100 e 150.
+    let f = FECHAMENTOS.find((x) => x.label === String(p[TIGRE_PARAM.fechamento])) ?? FECHAMENTOS[0];
+    if (c.d >= 250 && !f.tampa) f = FECHAMENTOS[FECHAMENTOS.length - 1];
+    const sq = f.quadrada || String(p[TIGRE_PARAM.portaGrelha]) === "Quadrado";
+    caixaSifonada(m, {
+      d: c.d,
+      h: c.h,
+      out: c.out,
+      ins: c.ins,
+      gira: c.gira,
+      seca: c.seca,
+      conico: c.conico,
+      sq,
+      grelha: f.cor,
+      tampa: f.tampa,
+      grelhaRedonda: !f.quadrada,
+      abreFecha: f.abreFecha,
+      ecologica: f.ecologica,
+      prolong: c.prolonga && String(p[TIGRE_PARAM.prolongamento]) === "200 mm" ? 200 : 0,
+    });
+  },
+};
 // Ralo linear: comprimentos do catálogo (50/70/90 cm); largura (70) e saída (DN 50) estimadas.
 const raloLinearTigre = porModelo(
   {
