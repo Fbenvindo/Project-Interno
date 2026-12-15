@@ -129,7 +129,14 @@ export interface PasteTarget {
  * trechos levam o circuito apenas se o ponto de destino o mantiver (sem circuito também).
  * Devolve o novo estado e os ids de seleção das cópias.
  */
-export function insertCopies(st: EditState, src: Pick<Clipboard, "points" | "runs" | "drafts" | "arch">, t: PasteTarget, toWorld: PlanToWorld): { state: EditState; ids: number[] } {
+export function insertCopies(
+  st: EditState,
+  src: Pick<Clipboard, "points" | "runs" | "drafts" | "arch">,
+  t: PasteTarget,
+  toWorld: PlanToWorld,
+): { state: EditState; ids: number[]; guids: Map<string, string> } {
+  /** GlobalId do original → da cópia (para as cópias de grupo continuarem agrupadas). */
+  const guids = new Map<string, string>();
   const w = addV(toWorld(t.d), [0, t.dy, 0]);
   const points = [...st.points];
   const runs = [...st.runs];
@@ -138,10 +145,12 @@ export function insertCopies(st: EditState, src: Pick<Clipboard, "points" | "run
   for (const p of src.points) {
     const def = COMPONENT_BY_ID[p.componentId];
     const id = newPointId();
+    const guid = newGuid();
+    guids.set(p.guid, guid);
     points.push({
       ...p,
       id,
-      guid: newGuid(),
+      guid,
       tag: def ? nextTag(points, def.tagPrefix) : p.tag,
       position: addV(p.position, w),
       refLevel: p.refLevel + t.dy,
@@ -154,10 +163,12 @@ export function insertCopies(st: EditState, src: Pick<Clipboard, "points" | "run
   for (const r of src.runs) {
     const type = RUN_TYPE_BY_ID[r.typeId];
     const id = newRunId();
+    const guid = newGuid();
+    guids.set(r.guid, guid);
     runs.push({
       ...r,
       id,
-      guid: newGuid(),
+      guid,
       tag: type ? nextRunTag(runs, type.tagPrefix) : r.tag,
       vertices: r.vertices.map((v) => addV(v, w)),
       circuit: null,
@@ -178,7 +189,7 @@ export function insertCopies(st: EditState, src: Pick<Clipboard, "points" | "run
     arch = [...st.arch, ...copies.added];
     ids.push(...copies.ids);
   }
-  return { state: { points, runs, drafts, ...(arch ? { arch } : {}) }, ids };
+  return { state: { points, runs, drafts, ...(arch ? { arch } : {}) }, ids, guids };
 }
 
 /** Vértices em planta dos objetos (para a caixa de seleção e os cortes). */
@@ -211,15 +222,17 @@ export function mirrorItems(
   toPlan: (v: Vec3) => P2,
   planToWorld: (p: P2, y: number) => Vec3,
   o: MirrorOptions,
-): { state: EditState; ids: number[] } {
+): { state: EditState; ids: number[]; guids: Map<string, string> } {
   // Aberturas acompanham a parede; abertura sem a parede não tem como ser espelhada sozinha.
   const walls = new Set((st.arch ?? []).filter((e) => e.kind === "parede" && sel.arch?.includes(e.id)).map((e) => e.guid));
   const archSel = (st.arch ?? []).filter((e) => ((e.kind === "porta" || e.kind === "janela") ? walls.has(e.host) : sel.arch?.includes(e.id))).map((e) => e.id);
   let pick: Picked = { ...sel, arch: archSel };
   let cur = st;
+  let guids = new Map<string, string>();
   if (o.copy) {
     const r = insertCopies(st, toClipboard(st, pick, [0, 0], o.storey, 0), { d: [0, 0], storey: o.storey, dy: 0, view: o.view }, () => [0, 0, 0]);
     cur = r.state;
+    guids = r.guids;
     pick = splitSelection(r.ids, cur);
     // As aberturas copiadas com a parede entram junto.
     const copiedWalls = new Set((cur.arch ?? []).filter((e) => e.kind === "parede" && pick.arch?.includes(e.id)).map((e) => e.guid));
@@ -249,5 +262,5 @@ export function mirrorItems(
     ...pick.drafts,
     ...(cur.arch ?? []).filter((e) => as.has(e.id)).map((e) => archElementId(e.id)),
   ];
-  return { state, ids };
+  return { state, ids, guids };
 }

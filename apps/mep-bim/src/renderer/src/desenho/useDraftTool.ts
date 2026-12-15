@@ -6,6 +6,7 @@
 // algo já selecionado, o comando segue direto (apagar e recortar na hora; copiar e mover
 // pedem o ponto base); sem seleção, selecione (clique ou janela) e Enter conclui.
 // Geral: corte pelos elementos selecionados, corte por linha e vista 3D no local indicado.
+import { cloneGroupCopies } from "../../../core/groups";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   angleDeg,
@@ -399,7 +400,16 @@ export function useDraftTool(a: Args) {
   const count = cmd === "corte-selecao" ? a.selection.length : pickedCount(picked);
 
   // ---- Execução dos comandos de modificação ----------------------------------------------------
-  const commitEdit = useCallback((next: EditState) => store.mutate((cur) => ({ ...cur, ...next })), [store]);
+  /** `copies`: GlobalIds original → cópia; cópia de grupo copiada inteira continua agrupada. */
+  const commitEdit = useCallback(
+    (next: EditState, copies: Map<string, string>[] = []) =>
+      store.mutate((cur) => {
+        const merged = { ...cur, ...next };
+        const groups = copies.length ? cloneGroupCopies(cur.groups, copies, merged.points, merged.runs) : cur.groups;
+        return groups === cur.groups ? merged : { ...merged, groups };
+      }),
+    [store],
+  );
 
   const bboxBase = (): P2 => {
     const ps = itemPlanPoints(state(), picked, toPlan, draftSnapPoints);
@@ -496,12 +506,14 @@ export function useDraftTool(a: Args) {
     const src = toClipboard(st, picked, [0, 0], storey, level);
     let cur = st;
     const ids: number[] = [];
+    const copies: Map<string, string>[] = [];
     for (const d of offs) {
       const r = insertCopies(cur, src, { d, storey, dy: 0, view: a.draftView }, planDelta);
       cur = r.state;
       ids.push(...r.ids);
+      copies.push(r.guids);
     }
-    commitEdit(cur);
+    commitEdit(cur, copies);
     a.setSelection([]);
     return done(`Matriz ${Math.max(1, Math.floor(opts.arrNx))} × ${Math.max(1, Math.floor(opts.arrNy))}: ${ids.length} elemento(s) criado(s).`);
   };
@@ -614,7 +626,7 @@ export function useDraftTool(a: Args) {
       const c = clipboard;
       if (!c) return setMessage("A área de transferência está vazia: use Copiar ou Recortar.");
       const r = insertCopies(st, c, { d: [p[0] - c.base[0], p[1] - c.base[1]], storey, dy: level - c.level, view: a.draftView }, planDelta);
-      commitEdit(r.state);
+      commitEdit(r.state, [r.guids]);
       a.setSelection(r.ids);
       return setMessage(`${r.ids.length} elemento(s) colado(s)${c.storey !== storey ? ` de ${c.storey} em ${storey}` : ""}. Clique para colar novamente ou Esc.`);
     }
@@ -645,7 +657,7 @@ export function useDraftTool(a: Args) {
       clipboard = toClipboard(st, picked, pts[0], storey, level);
       setClipVersion((v) => v + 1);
       const r = insertCopies(st, clipboard, { d, storey, dy: 0, view: a.draftView }, planDelta);
-      commitEdit(r.state);
+      commitEdit(r.state, [r.guids]);
       if (!opts.repeat) {
         a.setSelection(r.ids);
         return done(`${r.ids.length} elemento(s) copiado(s).`);
@@ -668,7 +680,7 @@ export function useDraftTool(a: Args) {
         axis = [pts[0], p];
       }
       const r = mirrorItems(st, picked, axis, toPlan, planToWorld, { copy: opts.mirrorCopy, storey, view: a.draftView });
-      commitEdit(r.state);
+      commitEdit(r.state, [r.guids]);
       a.setSelection(r.ids);
       return done(`${r.ids.length} elemento(s) espelhado(s)${opts.mirrorCopy ? " (originais mantidos)" : ""}.`);
     }
