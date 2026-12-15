@@ -938,7 +938,7 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
     const anchors = [p.position, pointAnchor(p)];
     const rh = Math.max(0.06, w / 2000);
     const at = (v: Vec3) => anchors.some((a) => Math.hypot(v[0] - a[0], v[2] - a[2]) <= rh && Math.abs(v[1] - a[1]) <= h / 2000 + 0.1);
-    const entries: { run: Run; end: "start" | "end"; side: string; lateral: number }[] = [];
+    const entries: { run: Run; end: "start" | "end"; side: string; lateral: number; at: number }[] = [];
     for (const run of conduits) {
       const v = run.vertices;
       for (const end of ["start", "end"] as const) {
@@ -962,20 +962,33 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
         // Por onde entra: por cima, por baixo ou pela frente (só se chocam os do mesmo lado).
         const nx = seq.find((q) => distance(q, e) > 1e-3) ?? e;
         const side = Math.abs(nx[1] - e[1]) > Math.hypot(nx[0] - e[0], nx[2] - e[2]) ? (nx[1] > e[1] ? "cima" : "baixo") : "frente";
-        entries.push({ run, end, side, lateral: key + lat(seq[seq.length - 1]) * 1e-6 });
+        entries.push({ run, end, side, lateral: key + lat(seq[seq.length - 1]) * 1e-6, at: lat(e) });
       }
     }
     for (const side of ["cima", "baixo", "frente"]) {
-      const es = entries.filter((e) => e.side === side).sort((a, b) => a.lateral - b.lateral);
-      if (es.length < 2) continue;
+      const all = entries.filter((e) => e.side === side);
+      if (all.length < 2) continue;
       // O afastamento do desenho (`minGap`) cabe na largura do ponto; o real (tubo + folga) sempre vale.
-      const s = Math.max(Math.min(minGap, w / 1000 / es.length), ...es.map((e) => e.run.size.width / 1000 + SIDE_BY_SIDE_GAP));
-      es.forEach((e, i) => {
-        const k = (i - (es.length - 1) / 2) * s;
-        const cur = shifts.get(e.run.id) ?? {};
-        cur[e.end] = [t[0] * k, 0, t[2] * k];
-        shifts.set(e.run.id, cur);
-      });
+      const s = Math.max(Math.min(minGap, w / 1000 / all.length), ...all.map((e) => e.run.size.width / 1000 + SIDE_BY_SIDE_GAP));
+      // Só os que chegam juntos (no mesmo lugar do lado) se afastam; quem chega onde foi indicado
+      // (ex.: ponto do quadro escolhido com o mouse), longe dos outros, fica onde está.
+      const byAt = [...all].sort((a, b) => a.at - b.at);
+      const clusters: (typeof all)[] = [];
+      for (const e of byAt) {
+        const last = clusters[clusters.length - 1];
+        if (last && e.at - last[last.length - 1].at < s - 1e-6) last.push(e);
+        else clusters.push([e]);
+      }
+      for (const cl of clusters) {
+        if (cl.length < 2) continue;
+        const c = cl.reduce((sum, e) => sum + e.at, 0) / cl.length;
+        cl.sort((a, b) => a.lateral - b.lateral).forEach((e, i) => {
+          const k = c + (i - (cl.length - 1) / 2) * s - e.at;
+          const cur = shifts.get(e.run.id) ?? {};
+          cur[e.end] = [t[0] * k, 0, t[2] * k];
+          shifts.set(e.run.id, cur);
+        });
+      }
     }
   }
   return shiftEnds(runs, shifts);
@@ -1340,6 +1353,27 @@ export function fitToBoxes(v: Vec3[], points: PlacedPoint[]): Vec3[] {
     out = [...out.slice(0, j + 1), [a[0], end[1], a[2]], end];
   }
   return simplify(out);
+}
+
+/** Largura mínima (mm) de um ponto de parede para a chegada no lugar indicado (quadros). */
+export const PANEL_ARRIVAL_MIN_WIDTH = 250;
+
+/**
+ * Chegada a um quadro (ponto de parede largo) no lugar indicado pelo cursor: o centro deslocado
+ * ao longo da parede até a posição do cursor (de 5 em 5 mm), sem passar das bordas (folga de
+ * 30 mm). Null nos demais pontos ou sem cursor.
+ */
+export function panelArrival(p: Pick<PlacedPoint, "position" | "rotation" | "assembly" | "componentId" | "params">, cursor: Vec3 | null | undefined): Vec3 | null {
+  const def = COMPONENT_BY_ID[p.componentId];
+  if (!cursor || !def || def.mounting !== "parede" || isJunctionBox(p)) return null;
+  const [w] = pointSize(p as PlacedPoint, def);
+  if (w < PANEL_ARRIVAL_MIN_WIDTH) return null;
+  const a = pointAnchor(p);
+  const t: Vec3 = [Math.cos(p.rotation), 0, -Math.sin(p.rotation)];
+  const half = Math.max(0, w / 2000 - 0.03);
+  const lat = (cursor[0] - a[0]) * t[0] + (cursor[2] - a[2]) * t[2];
+  const k = Math.round(Math.max(-half, Math.min(half, lat)) * 200) / 200;
+  return [a[0] + t[0] * k, a[1], a[2] + t[2] * k];
 }
 
 /** Normal horizontal (para o ambiente) de um ponto de parede; null nos demais. */

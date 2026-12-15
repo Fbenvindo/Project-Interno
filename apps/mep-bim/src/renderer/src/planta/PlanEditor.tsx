@@ -1367,7 +1367,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
             fill="#6b7280"
             fillOpacity={0.28}
             d={`M${vb.x - vb.w} ${vb.y - vb.h}h${vb.w * 3}v${vb.h * 3}h${-vb.w * 3}Z M${(
-              [viewDef.region.min, [viewDef.region.max[0], viewDef.region.min[1]], viewDef.region.max, [viewDef.region.min[0], viewDef.region.max[1]]] as P2[]
+              // Com recorte editado, a área clara acompanha o recorte (não a região original).
+              cropShown ??
+              ([viewDef.region.min, [viewDef.region.max[0], viewDef.region.min[1]], viewDef.region.max, [viewDef.region.min[0], viewDef.region.max[1]]] as P2[])
             )
               .map((q) => T.to(q))
               .map((q) => `${q[0]} ${-q[1]}`)

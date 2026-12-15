@@ -68,6 +68,7 @@ import { levelBelow,
   isLightingPoint,
   LIGHTING_INSTALL_MODE,
   boxFaceAt,
+  panelArrival,
   boxIndexOf,
   fitToBoxes,
   routePoints,
@@ -284,6 +285,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const port = isFrigoRun({ typeId: live.current.type.id }) || live.current.type.id === "dreno-condensado" ? hvacPortWorld(p) : null;
         if (port) return { point: port.point, snap: "ponto", label: `${p.tag} — conexão`, port: { n: port.n, clear: port.clear } };
         const face = boxFaceAt(p, ctx.cursor ?? ctx.objectPoint);
+        // Quadro: chega no lugar indicado pelo mouse (ao longo da largura), não no centro.
+        const arrival = face ? null : panelArrival(p, ctx.cursor);
+        if (arrival) return { point: arrival, snap: "ponto", label: `${p.tag} no ponto indicado` };
         return { point: pointAnchor(p), snap: "ponto", label: face ? `${p.tag} pela face junto ao cursor` : p.tag, face };
       }
       // Caixa de passagem automática: também é ponto de ligação (fica sobre o eletroduto).
