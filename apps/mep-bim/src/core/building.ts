@@ -1,6 +1,7 @@
 // Perfil do empreendimento: torres, pavimentos (comuns a todas as torres ou de torres
 // específicas), altura de cada pavimento (piso a piso) e repetição dos pavimentos tipo.
 // Serve de base para os fluxogramas (faixas por pavimento e colunas por torre).
+import type { UnitsState } from "./unidades";
 
 export interface BuildingTower {
   id: string;
@@ -26,6 +27,8 @@ export interface BuildingProfile {
   floors: BuildingFloor[];
   /** Cota do piso do pavimento mais baixo (m). */
   baseElevation: number;
+  /** Unidades (apartamentos) lidas do IFC de arquitetura, com os tipos e as cópias dos grupos. */
+  unidades?: UnitsState;
 }
 
 let seq = 0;
