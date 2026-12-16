@@ -16,6 +16,8 @@ export interface HideRules {
   elements?: string[];
   /** Disciplinas ocultas (arquitetura, estrutura, elétrica…). */
   disciplines?: string[];
+  /** Isolar: só o que estiver aqui continua visível (elementos, sistemas ou disciplinas). */
+  isolate?: IsolateRule;
   /** Disciplinas e tipos exibidos com transparência (visíveis, mas translúcidos). */
   ghostDisciplines?: string[];
   ghostTypes?: string[];
@@ -30,6 +32,36 @@ export interface HideRules {
   lockTypes?: string[];
   lockSystems?: string[];
 }
+
+export interface IsolateRule {
+  elements?: string[];
+  systems?: string[];
+  disciplines?: string[];
+}
+export type IsolateField = keyof IsolateRule;
+
+const isolateActive = (r: HideRules | null | undefined) => !!(r?.isolate && (r.isolate.elements?.length || r.isolate.systems?.length || r.isolate.disciplines?.length));
+
+/** O elemento está entre os isolados da regra. */
+function inIsolate(e: ElementInfo, iso: IsolateRule): boolean {
+  if (iso.elements?.includes(elementKey(e.expressID))) return true;
+  if (iso.systems?.length && e.systems.some((s) => iso.systems!.includes(s))) return true;
+  return !!iso.disciplines?.includes(e.discipline);
+}
+
+/** Isola (só estes ficam visíveis) elementos, sistemas ou disciplinas; troca o isolamento anterior. */
+export const isolateRule = (r: HideRules | null | undefined, field: IsolateField, values: string[]): HideRules => ({ ...(r ?? {}), isolate: { [field]: [...new Set(values)] } });
+/** Desfaz o isolamento. */
+export function clearIsolate(r: HideRules | null | undefined): HideRules {
+  const { isolate: _i, ...rest } = r ?? {};
+  return rest;
+}
+/** Mostra de novo o que foi ocultado (elementos, sistemas e disciplinas) e desfaz o isolamento. */
+export function clearHidden(r: HideRules | null | undefined): HideRules {
+  const { isolate: _i, elements: _e, systems: _s, disciplines: _d, ...rest } = r ?? {};
+  return rest;
+}
+export const hasIsolate = isolateActive;
 
 /** Campo de trava de cada grupo do editor de visibilidade. */
 export const LOCK_FIELD = { models: "lockModels", disciplines: "lockDisciplines", types: "lockTypes", systems: "lockSystems" } as const;
@@ -79,7 +111,7 @@ export const elementKey = (id: number): string => {
 };
 
 export const isEmptyRules = (r: HideRules | null | undefined) =>
-  !r || !(r.models?.length || r.types?.length || r.systems?.length || r.elements?.length || r.disciplines?.length);
+  !r || !(r.models?.length || r.types?.length || r.systems?.length || r.elements?.length || r.disciplines?.length || isolateActive(r));
 const noGhost = (r: HideRules | null | undefined) => !r || !(r.ghostDisciplines?.length || r.ghostTypes?.length);
 
 /** O elemento está oculto por alguma das regras. `modelOf` dá o modelo do elemento. */
@@ -91,6 +123,7 @@ export function isHidden(e: ElementInfo, modelOf: (id: number) => string, ...rul
     if (r.disciplines?.includes(e.discipline)) return true;
     if (r.systems?.length && e.systems.some((s) => r.systems!.includes(s))) return true;
     if (r.elements?.length && r.elements.includes(elementKey(e.expressID))) return true;
+    if (isolateActive(r) && !inIsolate(e, r.isolate!)) return true;
   }
   return false;
 }
@@ -113,14 +146,14 @@ export function ghostIds(elements: ElementInfo[], ...rules: (HideRules | null | 
   return out;
 }
 
-type Field = keyof HideRules;
+type Field = Exclude<keyof HideRules, "isolate">;
 /** Liga ou desliga um valor numa regra. */
 export function toggleRule(r: HideRules | null | undefined, field: Field, value: string, hide: boolean): HideRules {
-  const cur = r?.[field] ?? [];
+  const cur = (r?.[field] ?? []) as string[];
   const next = hide ? [...new Set([...cur, value])] : cur.filter((v) => v !== value);
   return { ...(r ?? {}), [field]: next };
 }
 /** Acrescenta vários valores (ocultar a seleção). */
 export function addToRule(r: HideRules | null | undefined, field: Field, values: string[]): HideRules {
-  return { ...(r ?? {}), [field]: [...new Set([...(r?.[field] ?? []), ...values])] };
+  return { ...(r ?? {}), [field]: [...new Set([...((r?.[field] ?? []) as string[]), ...values])] };
 }

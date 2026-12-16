@@ -129,6 +129,9 @@ export class Viewer {
   onPick: (expressID: number | null, additive: boolean) => void = () => {};
   /** Janela de seleção (arrastar com o botão esquerdo fora dos comandos de locação/traçado). */
   onPickMany: (ids: number[], additive: boolean) => void = () => {};
+  /** Clique com o botão direito sem arrastar (menu de contexto): elemento sob o cursor ou null. */
+  onContext: (expressID: number | null, clientX: number, clientY: number) => void = () => {};
+  private rightDown: { x: number; y: number } | null = null;
   private boxStart: { x: number; y: number } | null = null;
   // ---- Mover arrastando com o botão direito (em Selecionar) ----
   /** Elementos que podem ser arrastados (pontos e trechos do projeto). */
@@ -208,6 +211,21 @@ export class Viewer {
     this.moveLabel.className = "measure-label move-label";
     this.moveLabel.hidden = true;
     container.appendChild(this.moveLabel);
+    // Botão direito sem arrastar: menu de contexto (arrastar continua movendo ou deslocando a vista).
+    container.addEventListener(
+      "pointerdown",
+      (e) => {
+        this.rightDown = e.button === 2 && e.target === canvas && !this.placement && !this.measureMode && !this.zoomWin ? { x: e.clientX, y: e.clientY } : null;
+      },
+      { capture: true },
+    );
+    canvas.addEventListener("pointerup", (e) => {
+      const d = this.rightDown;
+      this.rightDown = null;
+      if (e.button !== 2 || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 4) return;
+      this.onContext(this.pick(e.clientX, e.clientY), e.clientX, e.clientY);
+    });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     container.addEventListener(
       "pointerdown",
       (e) => {
