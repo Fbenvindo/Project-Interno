@@ -387,7 +387,7 @@ export function useDraftTool(a: Args) {
           const ref = riserRef.current;
           const info = ref && riserInfo(store.runs, ref, band, toPlan);
           if (p.length < 1 || !ref || !info) return null;
-          return { id, ...base, kind: "tag-prumada", p: info.p, at: p[1] ?? [info.p[0] + 0.6, info.p[1] + 0.6], name: info.name, diam: info.diam, dir: info.dir, band, ref: { ...ref, index: info.index } };
+          return { id, ...base, kind: "tag-prumada", p: info.p, at: p[1] ?? [info.p[0] + 0.6, info.p[1] + 0.6], name: info.name, diam: info.diam, dir: info.dir, pr: info.pr, band, ref: { ...ref, index: info.index } };
         }
         default:
           return null;

@@ -95,7 +95,7 @@ export function riserInfo(
   ref: RiserRef,
   band: [number, number],
   plan: (v: Vec3) => P2,
-): { p: P2; name: string; diam: string; dir: RiserDir; index: number } | null {
+): { p: P2; name: string; diam: string; dir: RiserDir; index: number; pr: number } | null {
   const run = runs.find((r) => r.id === ref.run);
   if (!run) return null;
   const vs = verticalsIn(run, band);
@@ -107,6 +107,7 @@ export function riserInfo(
     diam: riserDiameter(run),
     dir: riserDirection(run, index, band),
     index,
+    pr: run.size.width / 2000,
   };
 }
 
@@ -116,6 +117,8 @@ export const RISER_TAG_TEXT_MM = 2.5;
 export const RISER_TAG_PEN_MM = 0.25;
 const ARROW_LEN_MM = 2.2;
 const ARROW_HALF_MM = 0.8;
+/** Raio do símbolo da prumada na planta (mm de papel): a chamada para na borda dele. */
+export const RISER_SYMBOL_R_MM = 1.1;
 
 /** Raio do círculo (mm de papel) para caber nome e diâmetro (até 4 caracteres cada) com folga. */
 export function riserTagRadiusMm(
@@ -143,7 +146,7 @@ export interface RiserTagGeometry {
 }
 
 export function riserTagGeometry(
-  e: { p: P2; at: P2; name: string; diam: string; dir: RiserDir },
+  e: { p: P2; at: P2; name: string; diam: string; dir: RiserDir; pr?: number },
   scale: number,
 ): RiserTagGeometry {
   const m = scale / 1000;
@@ -155,6 +158,9 @@ export function riserTagGeometry(
   const L = Math.hypot(dx, dy) || 1;
   const u: P2 = [dx / L, dy / L];
   const edge: P2 = [c[0] + u[0] * r, c[1] + u[1] * r];
+  // A chamada não vai ao centro da prumada: para na borda do símbolo (ou do tubo, se maior).
+  const rp = Math.max(RISER_SYMBOL_R_MM * m, e.pr ?? 0);
+  const end: P2 = [e.p[0] - u[0] * rp, e.p[1] - u[1] * rp];
   const arrow = (tip: P2, dir: P2): P2[] => {
     const base: P2 = [
       tip[0] - dir[0] * ARROW_LEN_MM * m,
@@ -168,12 +174,12 @@ export function riserTagGeometry(
     ];
   };
   const arrows: P2[][] = [];
-  const outside = L > r + 1e-9;
+  const outside = L > r + rp + 1e-9;
   // Subida: seta chegando ao círculo; descida: seta na prumada; passagem: as duas.
   if (outside && (e.dir === "subida" || e.dir === "passagem"))
     arrows.push(arrow(edge, [-u[0], -u[1]]));
   if (outside && (e.dir === "descida" || e.dir === "passagem"))
-    arrows.push(arrow(e.p, u));
+    arrows.push(arrow(end, u));
   const textOff = 0.6 * m + h / 2;
   return {
     center: c,
@@ -185,7 +191,7 @@ export function riserTagGeometry(
     ],
     nameAt: [c[0], c[1] + textOff],
     diamAt: [c[0], c[1] - textOff],
-    leader: [outside ? edge : e.p, e.p],
+    leader: [outside ? edge : end, end],
     arrows,
   };
 }

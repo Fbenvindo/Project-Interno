@@ -98,7 +98,13 @@ describe("TAG de prumada", () => {
       riserTagGeometry({ ...base, dir }, 50).arrows.map((a) => a[0]);
     const g = riserTagGeometry({ ...base, dir: "subida" }, 50);
     expect(tip("subida")).toEqual([g.leader[0]]);
-    expect(tip("descida")).toEqual([[0, 0]]);
+    expect(tip("descida")).toEqual([riserTagGeometry({ ...base, dir: "descida" }, 50).leader[1]]);
+    // A chamada para na borda do símbolo da prumada (1,1 mm de papel), não no centro.
+    const end = g.leader[1];
+    expect(Math.hypot(end[0], end[1])).toBeCloseTo(1.1 * 0.05, 9);
+    // Tubo maior que o símbolo: para na borda do tubo.
+    const big = riserTagGeometry({ ...base, dir: "subida", pr: 0.1 }, 50).leader[1];
+    expect(Math.hypot(big[0], big[1])).toBeCloseTo(0.1, 9);
     expect(tip("passagem")).toHaveLength(2);
     const prims = draftPrims(
       {

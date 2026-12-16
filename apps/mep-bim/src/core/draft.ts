@@ -37,7 +37,7 @@ export type DraftEntity = Base &
      * prumada em `p`, com a seta de subida, descida ou passagem. `band`: faixa de cotas do pavimento
      * (cena), para refazer o sentido quando a prumada muda. `ref` prende à prumada do trecho.
      */
-    | { kind: "tag-prumada"; p: P2; at: P2; name: string; diam: string; dir: RiserDir; band: [number, number]; ref?: RiserRef }
+    | { kind: "tag-prumada"; p: P2; at: P2; name: string; diam: string; dir: RiserDir; band: [number, number]; ref?: RiserRef; /** Raio do tubo (m). */ pr?: number }
   );
 
 export type DraftKind = DraftEntity["kind"];
@@ -174,10 +174,10 @@ export function syncRiserTags(drafts: DraftEntity[], runs: Run[], plan: (v: [num
       const { ref: _ref, ...rest } = d;
       return rest;
     }
-    const same = Math.abs(info.p[0] - d.p[0]) < 1e-9 && Math.abs(info.p[1] - d.p[1]) < 1e-9 && info.name === d.name && info.diam === d.diam && info.dir === d.dir && info.index === d.ref.index;
+    const same = Math.abs(info.p[0] - d.p[0]) < 1e-9 && Math.abs(info.p[1] - d.p[1]) < 1e-9 && info.name === d.name && info.diam === d.diam && info.dir === d.dir && info.index === d.ref.index && info.pr === d.pr;
     if (same) return d;
     changed = true;
-    return { ...d, p: info.p, name: info.name, diam: info.diam, dir: info.dir, ref: { ...d.ref, index: info.index } };
+    return { ...d, p: info.p, name: info.name, diam: info.diam, dir: info.dir, pr: info.pr, ref: { ...d.ref, index: info.index } };
   });
   return changed ? out : drafts;
 }
