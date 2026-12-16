@@ -53,7 +53,8 @@ async function refuseReadOnly(p: string): Promise<boolean> {
 }
 
 async function readIfc(filePath: string): Promise<OpenedFile> {
-  readOnlyFiles.add(keyOf(filePath));
+  // Projeto .seb vinculado é de outra equipe, mas pode ser aberto e salvo como projeto depois.
+  if (!/\.seb$/i.test(filePath)) readOnlyFiles.add(keyOf(filePath));
   const data = await readFile(filePath);
   return { name: basename(filePath), path: filePath, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
 }
@@ -131,17 +132,17 @@ ipcMain.handle("ifc:open", async (): Promise<OpenedFile | null> => {
 
 ipcMain.handle("ifc:openMany", async (): Promise<OpenedFile[]> => {
   const res = await dialog.showOpenDialog(mainWindow!, {
-    title: "Vincular modelos IFC",
-    filters: [{ name: "Modelos IFC ou do Revit (SmartEasyBIM)", extensions: ["ifc", "sebmod"] }],
+    title: "Vincular modelos IFC ou projetos SmartEasyBIM",
+    filters: [{ name: "Modelos IFC, do Revit ou projetos SmartEasyBIM", extensions: ["ifc", "sebmod", "seb"] }],
     properties: ["openFile", "multiSelections"],
   });
   if (res.canceled) return [];
   return Promise.all(res.filePaths.map(readIfc));
 });
 
-// Só arquivos .ifc: o caminho vem do arquivo de projeto salvo pelo próprio usuário.
+// Só modelos (.ifc, .sebmod) e projetos vinculados (.seb): o caminho vem do arquivo de projeto salvo pelo próprio usuário.
 ipcMain.handle("ifc:readPath", async (_e, filePath: string): Promise<OpenedFile | null> => {
-  if (typeof filePath !== "string" || !/\.ifc$/i.test(filePath)) return null;
+  if (typeof filePath !== "string" || !/\.(ifc|sebmod|seb)$/i.test(filePath)) return null;
   try {
     return await readIfc(filePath);
   } catch {

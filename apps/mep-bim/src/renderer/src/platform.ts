@@ -31,7 +31,7 @@ export async function openIfcMany(): Promise<OpenedFile[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".ifc,.sebmod";
+    input.accept = ".ifc,.sebmod,.seb";
     input.multiple = true;
     input.onchange = async () => {
       const files = [...(input.files ?? [])];

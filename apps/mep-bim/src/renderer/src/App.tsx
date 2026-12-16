@@ -55,6 +55,7 @@ import { alignKey, DEFAULT_ALIGN, federate, prepareLink, type LinkData, type Lin
 import { openIfcMany, openTextFile, readIfcPath, saveFile } from "./platform";
 import { moveNetwork, type MoveSelection } from "../../core/runEdit";
 import { pointVisuals, runVisuals } from "../../core/mepScene";
+import { isSebFile, sebLinkModel } from "../../ifc/sebLink";
 import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
@@ -967,7 +968,10 @@ export function App() {
       setLinkStatus((s) => ({ ...s, [id]: "carregando" }));
       await new Promise((r) => setTimeout(r, 20));
       try {
-        const { model: raw } = await loadIfcModel(file, undefined, { transfer: true });
+        // Projeto SmartEasyBIM (.seb): instalações do outro projeto montadas com a biblioteca.
+        const raw = isSebFile(file.name)
+          ? sebLinkModel(JSON.parse(new TextDecoder().decode(file.data)), host.coordinates, host.storeyLevels)
+          : (await loadIfcModel(file, undefined, { transfer: true })).model;
         const meta = linksRef.current.find((m) => m.id === id);
         const data = prepareLink(id, linkSlot.current++, raw, host, meta?.align ?? DEFAULT_ALIGN, georefRef.current.map);
         setLinkData((cur) => new Map(cur).set(id, data));
@@ -1054,6 +1058,39 @@ export function App() {
     [store, loadLink],
   );
 
+  /** Recarregar um vínculo: lê de novo o arquivo (caminho salvo ou CDE) com as alterações da outra equipe. */
+  const reloadLink = useCallback(
+    async (id: string) => {
+      const m = linksRef.current.find((x) => x.id === id);
+      if (!m) return;
+      let f: { name: string; data: Uint8Array } | null = null;
+      try {
+        if (m.cde && !m.path) {
+          const session = loadSession();
+          if (!session) throw new Error("entre no CDE (Pranchas › Documentos e emissões)");
+          f = await cdeApi.download(session, m.cde.docId);
+        } else f = await readIfcPath(m.path);
+      } catch (e) {
+        setLinkStatus((s) => ({ ...s, [id]: `erro: ${e instanceof Error ? e.message : e}` }));
+        return;
+      }
+      if (!f) {
+        setLinkStatus((s) => ({ ...s, [id]: "não encontrado" }));
+        return;
+      }
+      setLinkData((cur) => {
+        const d = cur.get(id);
+        if (!d) return cur;
+        d.raw.close();
+        const next = new Map(cur);
+        next.delete(id);
+        return next;
+      });
+      await loadLink(id, f);
+    },
+    [loadLink],
+  );
+
   // Projeto aberto com vínculos: tenta reabrir cada um pelo caminho salvo.
   useEffect(() => {
     if (!hostModel) return;
@@ -1085,7 +1122,7 @@ export function App() {
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    const sigOf = (m: LinkMeta, d: LinkData) => `${m.discipline}|${m.translucent}|${d.alignKey}`;
+    const sigOf = (m: LinkMeta, d: LinkData) => `${d.slot}|${m.discipline}|${m.translucent}|${d.alignKey}`;
     const want = new Map(fedLinks.filter((l) => l.meta.visible).map((l) => [l.meta.id, sigOf(l.meta, l.data)]));
     for (const [id, cur] of [...linkInScene.current]) {
       if (want.get(id) === cur.sig) continue;
@@ -2400,6 +2437,7 @@ export function App() {
             onChange={(id, patch) => store.setLinks((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
             onRemove={removeLink}
             onRelocate={(id) => void relocateLink(id)}
+            onReload={(id) => void reloadLink(id)}
             selectionLocked={(id) => !!store.visibility?.lockModels?.includes(id)}
             onLockSelection={(id, lock) => store.setVisibility((r) => toggleRule(r, "lockModels", id, lock))}
           />
@@ -2956,11 +2994,11 @@ export function App() {
                 <span>
                   {selectedLink.whole ? (
                     <>
-                      IFC vinculado <b>{selectedLink.name}</b> selecionado como bloco ({selectedLink.count} elementos). Shift+clique seleciona só um elemento.
+                      {isSebFile(selectedLink.name) ? "Projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b> selecionado como bloco ({selectedLink.count} elementos). Shift+clique seleciona só um elemento.
                     </>
                   ) : (
                     <>
-                      Elemento do IFC vinculado <b>{selectedLink.name}</b>: somente leitura (propriedades na coluna à esquerda).
+                      Elemento do {isSebFile(selectedLink.name) ? "projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b>: somente leitura (propriedades na coluna à esquerda).
                     </>
                   )}
                 </span>
