@@ -9,8 +9,9 @@ import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from ".
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
-import { addToRule, elementKey, ghostIds, hiddenIds, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
+import { addToRule, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
+import { VisibilityMenu, type VisibilityAction } from "./shell/VisibilityMenu";
 import { ViewCube } from "./viewer/ViewCube";
 import { archIdOf, archProperties, buildArch, moveArch, raiseArch, storeyZ as archStoreyZ, worldMesh } from "../../core/arch";
 import { ArqPanel, readArchParams, saveArchParams, useArchTool, type ArchParams } from "./arq/ArqPanel";
@@ -166,6 +167,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
 export function App() {
   const viewerHost = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
+  const openContextRef = useRef<(id: number | null, x: number, y: number) => void>(() => {});
   const modelRef = useRef<LoadedModel | null>(null);
   /** Modelo principal (o IFC aberto). O app trabalha com o federado: principal + vínculos visíveis. */
   const [hostModel, setModel] = useState<LoadedModel | null>(null);
@@ -795,6 +797,7 @@ export function App() {
   }, []);
   useEffect(() => {
     viewerRef.current!.onPick = pick;
+    viewerRef.current!.onContext = (id, x, y) => openContextRef.current(id, x, y);
     viewerRef.current!.onPickMany = (all, additive) => {
       // A seleção por janela não pega elementos de IFC vinculado (são um bloco: clique nele).
       const ids = all.filter((id) => !linkSlotOf(id));
@@ -1604,6 +1607,33 @@ export function App() {
     (def: ViewDef) => store.setViews((l) => (l.some((x) => x.id === def.id) ? l.map((x) => (x.id === def.id ? def : x)) : [...l, def]), def.id),
     [store],
   );
+  // Menu do botão direito (planta, cortes e 3D): ocultar ou isolar elemento, sistema ou disciplina.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null);
+  const openContext = (id: number | null, x: number, y: number) => {
+    let ids: number[] = [];
+    if (id != null) {
+      ids = selection.includes(id) ? selection : [id];
+      if (!selection.includes(id)) pick(id, false);
+    }
+    setCtxMenu({ x, y, ids });
+  };
+  openContextRef.current = openContext;
+  const visTarget = view === "3d" ? view3dDef : view === "planta" ? activeViewDef : null;
+  const applyVisibility = (a: VisibilityAction, ids: number[]) => {
+    const target = visTarget;
+    const edit = (f: (r: HideRules | undefined) => HideRules) => (target ? updateView({ ...target, hidden: f(target.hidden) }) : store.setVisibility((v: HideRules) => f(v)));
+    if (a.op === "show-all") return edit((r) => clearHidden(r));
+    const els = ids.map((i) => elementById.get(i)).filter((e): e is ElementInfo => !!e);
+    const values =
+      a.field === "elements" ? [...new Set(ids.map(elementKey))] : a.field === "systems" ? [...new Set(els.flatMap((e) => e.systems))] : [...new Set(els.map((e) => e.discipline))];
+    if (!values.length) return;
+    edit((r) => (a.op === "hide" ? addToRule(r, a.field, values) : isolateRule(r, a.field, values)));
+    if (a.op === "hide") setSelection([]);
+    const what = a.field === "elements" ? "Elemento(s)" : a.field === "systems" ? "Sistema(s)" : "Disciplina(s)";
+    files.setMessage(`${what} ${a.op === "hide" ? "oculto(s)" : "isolado(s)"} ${target ? "nesta vista" : "em todas as vistas"}. Botão direito › Mostrar tudo desfaz.`);
+  };
+  const visRules = visTarget ? visTarget.hidden : store.visibility;
+  const canShowAll = !!(visRules && (hasIsolate(visRules) || visRules.elements?.length || visRules.systems?.length || visRules.disciplines?.length));
   const open3D = useCallback(
     (v: ViewDef) => {
       setView("3d");
@@ -3110,6 +3140,7 @@ export function App() {
                 elementById={elementById}
                 onPick={pick}
                 onPickMany={pickMany}
+                onContext={(id, x, y) => openContext(id, x, y)}
                 dark={theme === "escuro"}
                 fitSignal={fitSignal}
                 planTool={planTool}
@@ -3126,6 +3157,17 @@ export function App() {
               />
             )}
             {view === "3d" && model && viewer && <ViewCube viewer={viewer} />}
+            {ctxMenu && (view === "3d" || view === "planta") && (
+              <VisibilityMenu
+                x={ctxMenu.x}
+                y={ctxMenu.y}
+                elements={ctxMenu.ids.map((i) => elementById.get(i)).filter((e): e is ElementInfo => !!e)}
+                scope={visTarget ? "nesta vista" : "em todas as vistas"}
+                canShowAll={canShowAll}
+                onAction={(a) => applyVisibility(a, ctxMenu.ids)}
+                onClose={() => setCtxMenu(null)}
+              />
+            )}
             {view === "3d" && model && (
               <SectionTools
                 section={section}

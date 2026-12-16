@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import type { ElementInfo } from "../../../core/types";
-import { ANNOTATIONS, elementKey, LOCK_FIELD, toggleRule, type HideRules } from "../../../core/visibility";
+import { ANNOTATIONS, clearIsolate, elementKey, hasIsolate, LOCK_FIELD, toggleRule, type HideRules } from "../../../core/visibility";
 
 export interface VisibilityCatalog {
   models: { key: string; label: string; count: number }[];
@@ -132,13 +132,21 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks,
           {ghostCount > 0 && <span className="badge">{ghostCount} transparente(s)</span>}
           {lockCount > 0 && <span className="badge">{lockCount} travado(s)</span>}
         </h3>
-        {hiddenCount + ghostCount + lockCount > 0 && (
+        {hiddenCount + ghostCount + lockCount > 0 || hasIsolate(r) ? (
           <button className="link" onClick={() => onChange({})} title="Mostrar e destravar tudo de novo">
             mostrar tudo
           </button>
-        )}
+        ) : null}
       </div>
       <p className="muted small">{hint}</p>
+      {hasIsolate(r) && (
+        <p className="vis-isolate small">
+          Isolado: só {r.isolate!.elements?.length ? `${r.isolate!.elements.length} elemento(s)` : r.isolate!.systems?.length ? `o(s) sistema(s) ${r.isolate!.systems.join(", ")}` : `a(s) disciplina(s) ${r.isolate!.disciplines!.map((d) => DISCIPLINE_BY_ID[d as keyof typeof DISCIPLINE_BY_ID]?.label ?? d).join(", ")}`} visível(is).{" "}
+          <button className="link" onClick={() => onChange(clearIsolate(r))}>
+            desfazer isolamento
+          </button>
+        </p>
+      )}
       <input className="vis-search" placeholder="Buscar disciplina, tipo, sistema ou modelo…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="vis-section">
         <div className="vb-head sub">Indicações</div>
