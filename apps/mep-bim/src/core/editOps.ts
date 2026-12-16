@@ -142,6 +142,8 @@ export function insertCopies(
   const runs = [...st.runs];
   const drafts = [...st.drafts];
   const ids: number[] = [];
+  /** Ponto original → cópia (TAGs copiadas junto passam a apontar para a cópia). */
+  const pointCopy = new Map<number, { id: number; tag: string }>();
   for (const p of src.points) {
     const def = COMPONENT_BY_ID[p.componentId];
     const id = newPointId();
@@ -159,6 +161,7 @@ export function insertCopies(
       params: Object.fromEntries(Object.entries(p.params).filter(([k]) => k !== "Circuito")),
     });
     ids.push(id);
+    pointCopy.set(p.id, { id, tag: points[points.length - 1].tag });
   }
   for (const r of src.runs) {
     const type = RUN_TYPE_BY_ID[r.typeId];
@@ -177,7 +180,13 @@ export function insertCopies(
     ids.push(segmentElementId(id, 0));
   }
   for (const e of src.drafts) {
-    const c = { ...translateDraft(e, t.d), id: newDraftId(), storey: t.storey } as DraftEntity;
+    let c = { ...translateDraft(e, t.d), id: newDraftId(), storey: t.storey } as DraftEntity;
+    // TAG: a chamada vai junto; presa à cópia do equipamento se ele também foi copiado.
+    if (e.kind === "tag" && c.kind === "tag") {
+      const { ref, ...rest } = c;
+      const to = ref && pointCopy.get(ref.point);
+      c = { ...rest, p: [e.p[0] + t.d[0], e.p[1] + t.d[1]], ...(to && ref ? { ref: { point: to.id, off: ref.off }, label: to.tag } : {}) };
+    }
     if (t.view) c.view = t.view;
     else delete c.view;
     drafts.push(c);

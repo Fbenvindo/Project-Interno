@@ -6,6 +6,7 @@
 // algo já selecionado, o comando segue direto (apagar e recortar na hora; copiar e mover
 // pedem o ponto base); sem seleção, selecione (clique ou janela) e Enter conclui.
 // Geral: corte pelos elementos selecionados, corte por linha e vista 3D no local indicado.
+import { COMPONENT_BY_ID } from "../../../core/library";
 import { cloneGroupCopies } from "../../../core/groups";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -70,6 +71,7 @@ export type DraftCmd =
   | "cota-sequencia"
   | "cota-angular"
   | "coordenada"
+  | "tag"
   | "copiar"
   | "mover"
   | "recortar"
@@ -108,6 +110,7 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   "cota-sequencia": "Cota em sequência",
   "cota-angular": "Cota angular",
   coordenada: "Indicar coordenada",
+  tag: "TAG de equipamento",
   copiar: "Copiar",
   mover: "Mover",
   recortar: "Recortar",
@@ -366,6 +369,13 @@ export function useDraftTool(a: Args) {
           return p.length >= 3 ? { id, ...base, kind: "cota-angular", c: p[0], p1: p[1], p2: p[2], at: p[3] ?? p[2] } : null;
         case "coordenada":
           return p.length >= 1 ? { id, ...base, kind: "coordenada", p: p[0], at: p[1] ?? [p[0][0] + 0.5, p[0][1] + 0.5], label: coordLabel(p[0]) } : null;
+        case "tag": {
+          const ref = dimRefs.current[0];
+          const pt = ref ? store.points.find((q) => q.id === ref.point) : undefined;
+          if (p.length < 1 || !ref || !pt) return null;
+          const label = pt.tag?.trim() || COMPONENT_BY_ID[pt.componentId]?.label || "TAG";
+          return { id, ...base, kind: "tag", p: p[0], at: p[1] ?? [p[0][0] + 0.5, p[0][1] + 0.5], label, ref };
+        }
         default:
           return null;
       }
@@ -389,6 +399,7 @@ export function useDraftTool(a: Args) {
     "cota-sequencia": 3,
     "cota-angular": 4,
     coordenada: 2,
+    tag: 2,
     "corte-linha": 3,
     "vista-3d": 2,
     ampliacao: 2,
@@ -595,6 +606,12 @@ export function useDraftTool(a: Args) {
       return setSeq({ ...seq, last: p, ref });
     }
     if ((cmd === "cota-ortogonal" || cmd === "cota-inclinada" || cmd === "cota-sequencia") && next.length <= 2 && !a.isSection) dimRefs.current[next.length - 1] = dimRefFor(p, info);
+    if (cmd === "tag" && next.length === 1) {
+      const ref = dimRefFor(p, info);
+      if (!ref) return setMessage("TAG de equipamento: clique sobre um equipamento (quadro, bomba, hidrante, condensadora…).");
+      dimRefs.current[0] = ref;
+      setMessage(null);
+    }
     if (cmd === "poligonal") {
       if (next.length >= 3 && dist(next[0], p) < 1e-3) {
         addDraft({ ...(build(next.slice(0, -1)) as DraftEntity), closed: true, id: newDraftId() } as DraftEntity);
@@ -1136,6 +1153,7 @@ const shift = (e: DraftEntity, d: P2): Partial<DraftEntity> => {
     case "cota-angular":
       return { c: t(e.c), p1: t(e.p1), p2: t(e.p2), at: t(e.at) };
     case "coordenada":
+    case "tag":
       return { p: t(e.p), at: t(e.at) };
   }
 };
@@ -1166,6 +1184,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     "cota-sequencia": ["primeiro ponto", "segundo ponto", "posição da linha de cota (acima/abaixo: horizontal; ao lado: vertical)", "próximo ponto: nova cota a partir do anterior (Enter ou Esc encerra a sequência)"],
     "cota-angular": ["vértice do ângulo", "ponto na primeira direção", "ponto na segunda direção", "posição do arco de cota"],
     coordenada: ["ponto a indicar", "posição do texto"],
+    tag: ["clique no equipamento, onde a linha de chamada deve encostar", "posição do texto (a chamada sai da ponta do sublinhado do lado do equipamento)"],
     copiar: ["ponto base", "ponto de destino"],
     mover: ["ponto base", "ponto de destino"],
     colar: ["ponto de inserção (canto inferior esquerdo do que foi copiado, ou o ponto base da cópia)"],

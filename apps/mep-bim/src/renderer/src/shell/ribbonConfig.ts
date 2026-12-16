@@ -267,6 +267,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         draw("cota-sequencia", "Cota em sequência", "dCotaSeq"),
         draw("cota-angular", "Cota angular", "dCotaAngular"),
         draw("coordenada", "Indicar coordenada", "gIndicar"),
+        draw("tag", "TAG de equipamento", "dTag"),
       ],
     },
     {
@@ -710,6 +711,9 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
   ],
 };
+
+// TAG de equipamentos (quadros, bombas, hidrantes, condensadoras, evaporadoras…) também nas disciplinas.
+for (const t of ["eletrica", "hidraulica", "incendio", "climatizacao"] as const) RIBBON[t].push({ label: "Anotação", buttons: [draw("tag", "TAG de equipamento", "dTag")] });
 
 /** Disciplina da faixa (para cores e filtros) a partir da aba superior. */
 export const disciplineOfTab = (t: TopTab): DisciplineCfg | null => (t in DISCIPLINE_TABS ? DISCIPLINE_TABS[t as DisciplineTab] : null);
