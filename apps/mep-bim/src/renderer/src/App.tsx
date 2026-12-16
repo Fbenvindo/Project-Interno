@@ -9,7 +9,7 @@ import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from ".
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
-import { addToRule, elementKey, ghostIds, hiddenIds, lockedIds, MODEL_HOST, MODEL_PROJECT, type HideRules } from "../../core/visibility";
+import { addToRule, elementKey, ghostIds, hiddenIds, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { ViewCube } from "./viewer/ViewCube";
 import { archIdOf, archProperties, buildArch, moveArch, raiseArch, storeyZ as archStoreyZ, worldMesh } from "../../core/arch";
@@ -186,6 +186,21 @@ export function App() {
   const lockedRef = useRef<{ ids: Set<number>; notify: (n: number) => void }>({ ids: new Set(), notify: () => {} });
   /** Grupos como bloco: id de um membro → todos os ids da sua cópia (null durante a edição do grupo). */
   const blockRef = useRef<Map<number, number[]> | null>(null);
+  /** IFC vinculado como bloco: slot do vínculo → todos os ids dos seus elementos. */
+  const linkBlockRef = useRef<Map<number, number[]>>(new Map());
+  /** Shift no clique: seleciona só o elemento do vínculo (somente leitura), não o bloco. */
+  const shiftRef = useRef(false);
+  useEffect(() => {
+    const track = (e: KeyboardEvent | PointerEvent) => (shiftRef.current = e.shiftKey);
+    window.addEventListener("keydown", track, true);
+    window.addEventListener("keyup", track, true);
+    window.addEventListener("pointerdown", track, true);
+    return () => {
+      window.removeEventListener("keydown", track, true);
+      window.removeEventListener("keyup", track, true);
+      window.removeEventListener("pointerdown", track, true);
+    };
+  }, []);
   const setSelection = useCallback((next: number[] | ((cur: number[]) => number[])) => {
     setSelectionRaw((cur) => {
       let ids = typeof next === "function" ? next(cur) : next;
@@ -394,6 +409,26 @@ export function App() {
   const elementById = useMemo(() => new Map(allElements.map((e) => [e.expressID, e])), [allElements]);
   // ---- Visibilidade (geral e por vista) ------------------------------------------------------
   const slotToLink = useMemo(() => new Map(fedLinks.map((l) => [l.data.slot, l.meta.id])), [fedLinks]);
+  const linkBlocks = useMemo(() => {
+    const m = new Map<number, number[]>();
+    for (const e of model?.elements ?? []) {
+      const slot = linkSlotOf(e.expressID);
+      if (!slot) continue;
+      const l = m.get(slot);
+      if (l) l.push(e.expressID);
+      else m.set(slot, [e.expressID]);
+    }
+    return m;
+  }, [model]);
+  linkBlockRef.current = linkBlocks;
+  /** Seleção atual de um vínculo: o bloco inteiro ou um elemento só (somente leitura). */
+  const selectedLink = useMemo(() => {
+    const slot = selection.length ? linkSlotOf(selection[0]) : 0;
+    if (!slot || !selection.every((id) => linkSlotOf(id) === slot)) return null;
+    const meta = fedLinks.find((l) => l.data.slot === slot)?.meta;
+    const block = linkBlocks.get(slot) ?? [];
+    return { name: meta?.name ?? "vínculo", whole: selection.length === block.length && selection.length > 1, count: block.length };
+  }, [selection, fedLinks, linkBlocks]);
   /** Modelo de um elemento: principal, vínculo (id) ou instalações do projeto. */
   const modelOf = useCallback((id: number) => (id < 0 ? MODEL_PROJECT : linkSlotOf(id) ? (slotToLink.get(linkSlotOf(id)) ?? "vinculo") : MODEL_HOST), [slotToLink]);
   const visibilityCatalog = useMemo<VisibilityCatalog>(() => {
@@ -736,6 +771,19 @@ export function App() {
   }, []);
 
   const pick = useCallback((id: number | null, additive: boolean) => {
+    // IFC vinculado: o clique seleciona o vínculo inteiro (bloco); Shift+clique, só o elemento
+    // (para ver as propriedades; vínculos são só leitura). Vínculo travado: nada é selecionado.
+    const slot = id != null ? linkSlotOf(id) : 0;
+    if (id != null && slot) {
+      if (shiftRef.current) return setSelection([id]);
+      const block = linkBlockRef.current.get(slot) ?? [id];
+      const inBlock = new Set(block);
+      return setSelection((cur) => {
+        if (!additive) return block;
+        const rest = cur.filter((x) => !inBlock.has(x));
+        return cur.includes(id) ? rest : [...rest, ...block];
+      });
+    }
     setSelection((cur) => {
       if (id == null) return additive ? cur : [];
       if (!additive) return [id];
@@ -746,7 +794,11 @@ export function App() {
   }, []);
   useEffect(() => {
     viewerRef.current!.onPick = pick;
-    viewerRef.current!.onPickMany = (ids, additive) => setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
+    viewerRef.current!.onPickMany = (all, additive) => {
+      // A seleção por janela não pega elementos de IFC vinculado (são um bloco: clique nele).
+      const ids = all.filter((id) => !linkSlotOf(id));
+      setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
+    };
   }, [pick]);
 
   // Selecionar um segmento destaca o trecho inteiro.
@@ -1443,10 +1495,11 @@ export function App() {
   const activeViewDef = viewAnchor.current.v;
   // Travas da vista aberta: os travados ficam fora da seleção (e, portanto, de qualquer alteração).
   const lockRules = (view === "3d" ? view3dDef : activeViewDef)?.hidden;
-  const lockedNow = useMemo(() => lockedIds(allElements, modelOf, lockRules), [allElements, modelOf, lockRules]);
+  // Travas gerais (Visibilidade geral › cadeado, ex.: bloquear a seleção de um IFC vinculado) valem em todas as vistas.
+  const lockedNow = useMemo(() => lockedIds(allElements, modelOf, lockRules, store.visibility), [allElements, modelOf, lockRules, store.visibility]);
   lockedRef.current = {
     ids: lockedNow,
-    notify: (n) => files.setMessage(`${n} elemento(s) travado(s) nesta vista: não podem ser selecionados nem alterados (Propriedades da vista › cadeado).`),
+    notify: (n) => files.setMessage(`${n} elemento(s) travado(s): não podem ser selecionados nem alterados (cadeado na Visibilidade geral ou nas Propriedades da vista).`),
   };
   useEffect(() => {
     if (lockedNow.size) setSelectionRaw((cur) => (cur.some((id) => lockedNow.has(id)) ? cur.filter((id) => !lockedNow.has(id)) : cur));
@@ -1978,7 +2031,10 @@ export function App() {
       moveRef.current(d, d[1] ? `${fmt(Math.abs(d[1]))} m ${d[1] > 0 ? "para cima" : "para baixo"}` : `${fmt(Math.hypot(d[0], d[2]))} m`);
     };
   }, []);
-  const pickMany = useCallback((ids: number[], additive: boolean) => setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids)), []);
+  const pickMany = useCallback((all: number[], additive: boolean) => {
+    const ids = all.filter((id) => !linkSlotOf(id));
+    setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
+  }, []);
 
   const disc = toolDisc ? DISCIPLINE_TABS[toolDisc] : null;
   const selectedOne = selection.length === 1 ? (elementById.get(selection[0]) ?? null) : null;
@@ -2130,10 +2186,12 @@ export function App() {
         <div className="panel-body">
           <VisibilityEditor
             title="Visibilidade geral"
-            hint="Desmarque para ocultar em todas as vistas (plantas, cortes, 3D) e nas folhas. Para ocultar só numa vista, use as Propriedades da vista (sem nada selecionado)."
+            hint="Desmarque para ocultar em todas as vistas (plantas, cortes, 3D) e nas folhas. O cadeado bloqueia a seleção em todas as vistas (ex.: um IFC vinculado). Para ocultar só numa vista, use as Propriedades da vista (sem nada selecionado)."
             rules={store.visibility}
             onChange={(r) => store.setVisibility(() => r)}
             catalog={visibilityCatalog}
+            locks
+            lockScope="em todas as vistas"
           />
         </div>
       );
@@ -2374,6 +2432,8 @@ export function App() {
             onChange={(id, patch) => store.setLinks((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
             onRemove={removeLink}
             onRelocate={(id) => void relocateLink(id)}
+            selectionLocked={(id) => !!store.visibility?.lockModels?.includes(id)}
+            onLockSelection={(id, lock) => store.setVisibility((r) => toggleRule(r, "lockModels", id, lock))}
           />
         );
       case "programa":
@@ -2927,6 +2987,21 @@ export function App() {
                 >
                   Cancelar
                 </button>
+              </div>
+            )}
+            {model && selectedLink && (
+              <div className="group-edit-bar block-bar" role="status">
+                <span>
+                  {selectedLink.whole ? (
+                    <>
+                      IFC vinculado <b>{selectedLink.name}</b> selecionado como bloco ({selectedLink.count} elementos). Shift+clique seleciona só um elemento.
+                    </>
+                  ) : (
+                    <>
+                      Elemento do IFC vinculado <b>{selectedLink.name}</b>: somente leitura (propriedades na coluna à esquerda).
+                    </>
+                  )}
+                </span>
               </div>
             )}
             {!groupEdit && model && selectedBlock && (

@@ -14,6 +14,9 @@ interface Props {
   onChange: (id: string, patch: Partial<LinkMeta>) => void;
   onRemove: (id: string) => void;
   onRelocate: (id: string) => void;
+  /** Seleção bloqueada (cadeado na Visibilidade geral): clicar no IFC não seleciona nada. */
+  selectionLocked: (id: string) => boolean;
+  onLockSelection: (id: string, lock: boolean) => void;
 }
 
 /** Disciplinas oferecidas para o vínculo (luminotécnica entra como elétrica). */
@@ -22,7 +25,7 @@ const OPTIONS: { value: LinkMeta["discipline"]; label: string }[] = [
   ...DISCIPLINES.filter((d) => d.id !== "mep").map((d) => ({ value: d.id, label: d.id === "eletrica" ? "Elétrica / luminotécnica" : d.label })),
 ];
 
-export function VinculosPanel({ hostName, host, links, data, status, onAdd, onChange, onRemove, onRelocate }: Props) {
+export function VinculosPanel({ hostName, host, links, data, status, onAdd, onChange, onRemove, onRelocate, selectionLocked, onLockSelection }: Props) {
   return (
     <div className="panel-body vinculos">
       <div className="panel-head">
@@ -120,6 +123,9 @@ export function VinculosPanel({ hostName, host, links, data, status, onAdd, onCh
               </label>
               <label className="inline-check link-translucent">
                 <input type="checkbox" checked={l.translucent} onChange={(e) => onChange(l.id, { translucent: e.target.checked })} /> Transparente no 3D
+              </label>
+              <label className="inline-check link-translucent" title="Bloqueado: clicar no IFC não seleciona nada (vale em todas as vistas; também pelo cadeado em Modelo › Visibilidade geral)">
+                <input type="checkbox" checked={selectionLocked(l.id)} onChange={(e) => onLockSelection(l.id, e.target.checked)} /> Bloquear seleção
               </label>
             </div>
             {(l.align ?? DEFAULT_ALIGN).mode === "manual" && (
