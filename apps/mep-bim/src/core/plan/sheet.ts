@@ -110,7 +110,7 @@ export function renderSheet(drawing: PlanDrawing, format: SheetFormat, info: She
       {
         id: "planta",
         title: `PLANTA — ${drawing.storey}`,
-        subtitle: `ESCALA 1:${drawing.scale} · corte a ${drawing.cutHeight.toFixed(2).replace(".", ",")} m do piso`,
+        subtitle: `ESCALA 1:${drawing.scale}`,
         drawing,
       },
     ],
@@ -345,7 +345,6 @@ export function renderSheetViews(
       );
     });
   }
-  out.push(`<text x="${tb.x + tb.w - 2}" y="${tb.y + tb.h + 4.5}" font-size="2" text-anchor="end" fill="#666" ${FONT}>Gerado pelo SmartEasyBIM · formato ${format}</text>`);
 
   const inner = out.join("");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">${inner}</svg>`;

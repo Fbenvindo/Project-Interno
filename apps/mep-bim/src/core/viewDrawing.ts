@@ -23,7 +23,7 @@ import type { Space } from "./spaces";
 import { gridSectionPrims, type GridAxis } from "./grids";
 import { annotationShown, type AnnotationKind, type HideRules } from "./visibility";
 import type { Discipline, ElementInfo } from "./types";
-import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
+import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
 import { underlayHidesModel, underlayPrims, type Underlay } from "./dxf/underlay";
 
@@ -181,14 +181,7 @@ export function sectionGrids(grids: GridAxis[] | undefined, view: Pick<ViewDef, 
 
 export function viewSubtitle(view: ViewDef): string {
   const s = `ESCALA 1:${view.scale}`;
-  const fp = parseFloorPlanId(view.id);
-  const n = (v: number) => v.toFixed(2).replace(".", ",");
-  if (fp) {
-    const r = rangeOf(view, fp.type);
-    if (fp.type === "geral") return `${s} · planta geral: do piso até a laje de teto, forro em hachura`;
-    return `${s} · ${fp.type === "teto" ? "planta de teto: base na laje de teto" : "planta de piso: base no piso"}, ${n(r.below)} m abaixo e ${n(r.above)} m acima`;
-  }
-  if (view.kind === "planta") return `${s} · corte a ${n(view.cutHeight ?? 1.2)} m do piso`;
+  // Plantas (de piso, teto, geral) e ampliações: só a escala (sem a altura de corte).
   if (view.kind === "corte" && view.cut) return `${s} · profundidade ${view.cut.depth.toFixed(1).replace(".", ",")} m`;
   if (view.kind === "3d" || view.kind === "fluxograma") return "SEM ESCALA";
   if (view.kind === "isometrico") return `${s} · ISOMÉTRICO · ${view.iso?.systems.join(", ").toUpperCase() ?? ""} · VISTA DE ${ISO_DIR_LABEL[view.iso?.dir ?? 0].toUpperCase()}`;

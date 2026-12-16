@@ -79,6 +79,9 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
   const [adding, setAdding] = useState<{ storey: string; what: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const toggle = (k: string) => setClosed((c) => ({ ...c, [k]: !c[k] }));
+  /** Ordem das folhas na lista: de criação, crescente ou decrescente pelo nome (001, 002… 101). */
+  const [sheetOrder, setSheetOrder] = useState<"criacao" | "asc" | "desc">("criacao");
+  const sortedSheets = sortSheets(sheets, sheetOrder);
 
   const item = (key: ViewKey, label: string, opts: { id?: string; deletable?: boolean; copyable?: boolean; hint?: string; tag?: string } = {}) => (
     <li key={key} className={`vb-item ${active === key ? "on" : ""}`} title={opts.hint}>
@@ -115,11 +118,14 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
     </li>
   );
 
-  const group = (k: string, label: string, list: JSX.Element[], empty?: string, extra?: JSX.Element) => (
+  const group = (k: string, label: string, list: JSX.Element[], empty?: string, extra?: JSX.Element, tools?: JSX.Element) => (
     <li key={k} className="vb-group">
-      <button className="vb-head" onClick={() => toggle(k)}>
-        <span className={`caret ${closed[k] ? "" : "open"}`}>▸</span> {label} <span className="muted">({list.length})</span>
-      </button>
+      <div className="vb-head-row">
+        <button className="vb-head" onClick={() => toggle(k)}>
+          <span className={`caret ${closed[k] ? "" : "open"}`}>▸</span> {label} <span className="muted">({list.length})</span>
+        </button>
+        {tools}
+      </div>
       {!closed[k] && (
         <ul>
           {list.length ? list : empty ? <div className="vb-empty muted small">{empty}</div> : null}
@@ -246,13 +252,28 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
         {group(
           "folhas",
           "Folhas",
-          sheets.map((s) => item(`sheet:${s.id}`, s.name, { deletable: true })),
+          sortedSheets.map((s) => item(`sheet:${s.id}`, s.name, { deletable: true })),
           undefined,
           <li>
             <button className="link vb-new" onClick={onNewSheet}>
               + Nova folha
             </button>
           </li>,
+          sheets.length > 1 ? (
+            <button
+              className="vb-sort"
+              onClick={() => setSheetOrder((o) => (o === "criacao" ? "asc" : o === "asc" ? "desc" : "criacao"))}
+              title={
+                sheetOrder === "criacao"
+                  ? "Ordem de criação. Clique: ordem crescente (A→Z, 001→999)"
+                  : sheetOrder === "asc"
+                    ? "Ordem crescente. Clique: ordem decrescente"
+                    : "Ordem decrescente. Clique: volta à ordem de criação"
+              }
+            >
+              {sheetOrder === "criacao" ? "Ordenar" : sheetOrder === "asc" ? "A→Z ↑" : "Z→A ↓"}
+            </button>
+          ) : undefined,
         )}
       </ul>
       <div className="vb-disc">
@@ -299,4 +320,12 @@ export function parsePlanKey(key: string): { section: ViewSection; type: PlanTyp
   if (p === "trab-geral") return { section: "trabalho", type: "geral" };
   if (p === "doc-geral") return { section: "documentacao", type: "geral" };
   return null;
+}
+
+/** Folhas em ordem de criação, crescente ou decrescente pelo nome (números em ordem numérica: 2 antes de 10). */
+export function sortSheets<T extends { name: string }>(sheets: T[], order: "criacao" | "asc" | "desc"): T[] {
+  if (order === "criacao") return sheets;
+  const cmp = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" }).compare;
+  const out = [...sheets].sort((a, b) => cmp(a.name, b.name));
+  return order === "desc" ? out.reverse() : out;
 }
