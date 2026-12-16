@@ -286,6 +286,7 @@ export function snapGeometry(prims: Prim[], drafts: DraftEntity[], extraPoints: 
         g.points.push(e.p);
         break;
       case "tag":
+      case "tag-prumada":
         g.points.push(e.p, e.at);
         break;
     }

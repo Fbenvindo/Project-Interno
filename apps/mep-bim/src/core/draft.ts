@@ -2,6 +2,8 @@
 // textos, cotas e marcadores de coordenada. Coordenadas do projeto (IFC, m).
 import type { Prim } from "./plan/drawing";
 import type { P2 } from "./plan/section";
+import { RISER_TAG_PEN_MM, riserInfo, riserTagGeometry, type RiserDir, type RiserRef } from "./riserTag";
+import type { Run } from "./runs";
 
 interface Base {
   /** Id na cena: faixa −800.000 (fora de pontos, trechos e caixas). */
@@ -30,6 +32,12 @@ export type DraftEntity = Base &
      * ponto locado (acompanha ao mover) e o texto à etiqueta dele. `size`: altura do texto (mm de papel).
      */
     | { kind: "tag"; p: P2; at: P2; label: string; size?: number; ref?: DimRef }
+    /**
+     * TAG de prumada: círculo em `at` com o nome (em cima) e o diâmetro (embaixo); chamada até a
+     * prumada em `p`, com a seta de subida, descida ou passagem. `band`: faixa de cotas do pavimento
+     * (cena), para refazer o sentido quando a prumada muda. `ref` prende à prumada do trecho.
+     */
+    | { kind: "tag-prumada"; p: P2; at: P2; name: string; diam: string; dir: RiserDir; band: [number, number]; ref?: RiserRef; /** Raio do tubo (m). */ pr?: number }
   );
 
 export type DraftKind = DraftEntity["kind"];
@@ -43,15 +51,25 @@ export interface DimRef {
 }
 
 /** Ao salvar: guarda o GlobalId do ponto de cada vínculo (TAGs e cotas presas a pontos). */
-export function refsToFile(drafts: DraftEntity[], points: { id: number; guid: string }[]): DraftEntity[] {
+export function refsToFile(drafts: DraftEntity[], points: { id: number; guid: string }[], runs: { id: number; guid: string }[] = []): DraftEntity[] {
   const guid = new Map(points.map((p) => [p.id, p.guid]));
+  const runGuid = new Map(runs.map((r) => [r.id, r.guid]));
   const fix = (r: DimRef | null | undefined): DimRef | null => (r ? { ...r, guid: guid.get(r.point) ?? r.guid } : null);
-  return drafts.map((d) => (d.kind === "tag" && d.ref ? { ...d, ref: fix(d.ref)! } : d.kind === "cota" && d.refs ? { ...d, refs: [fix(d.refs[0]), fix(d.refs[1])] } : d));
+  return drafts.map((d) =>
+    d.kind === "tag" && d.ref
+      ? { ...d, ref: fix(d.ref)! }
+      : d.kind === "tag-prumada" && d.ref
+        ? { ...d, ref: { ...d.ref, guid: runGuid.get(d.ref.run) ?? d.ref.guid } }
+        : d.kind === "cota" && d.refs
+          ? { ...d, refs: [fix(d.refs[0]), fix(d.refs[1])] }
+          : d,
+  );
 }
 
 /** Ao abrir: refaz os ids dos pontos pelos GlobalIds; vínculo sem ponto correspondente é solto. */
-export function refsFromFile(drafts: DraftEntity[], points: { id: number; guid: string }[]): DraftEntity[] {
+export function refsFromFile(drafts: DraftEntity[], points: { id: number; guid: string }[], runs: { id: number; guid: string }[] = []): DraftEntity[] {
   const byGuid = new Map(points.map((p) => [p.guid, p.id]));
+  const runByGuid = new Map(runs.map((r) => [r.guid, r.id]));
   const fix = (r: DimRef | null | undefined): DimRef | null => {
     if (!r) return null;
     // Arquivos antigos (sem GlobalId): mantém o id salvo, como antes.
@@ -60,6 +78,12 @@ export function refsFromFile(drafts: DraftEntity[], points: { id: number; guid: 
     return id === undefined ? null : { ...r, point: id };
   };
   return drafts.map((d) => {
+    if (d.kind === "tag-prumada" && d.ref) {
+      const id = d.ref.guid ? runByGuid.get(d.ref.guid) : undefined;
+      if (id !== undefined) return { ...d, ref: { ...d.ref, run: id } };
+      const { ref: _r, ...rest } = d;
+      return rest;
+    }
     if (d.kind === "tag" && d.ref) {
       const ref = fix(d.ref);
       if (ref) return { ...d, ref };
@@ -134,6 +158,26 @@ export function syncTags<V>(drafts: DraftEntity[], points: { id: number; positio
     if (Math.abs(p[0] - d.p[0]) < 1e-9 && Math.abs(p[1] - d.p[1]) < 1e-9 && label === d.label) return d;
     changed = true;
     return { ...d, p, label };
+  });
+  return changed ? out : drafts;
+}
+
+/** TAGs de prumada presas a trechos: posição, nome, diâmetro e sentido seguem o trecho; trecho apagado solta a TAG. */
+export function syncRiserTags(drafts: DraftEntity[], runs: Run[], plan: (v: [number, number, number]) => P2): DraftEntity[] {
+  if (!drafts.some((d) => d.kind === "tag-prumada" && d.ref)) return drafts;
+  let changed = false;
+  const out = drafts.map((d) => {
+    if (d.kind !== "tag-prumada" || !d.ref) return d;
+    const info = riserInfo(runs, d.ref, d.band, plan);
+    if (!info) {
+      changed = true;
+      const { ref: _ref, ...rest } = d;
+      return rest;
+    }
+    const same = Math.abs(info.p[0] - d.p[0]) < 1e-9 && Math.abs(info.p[1] - d.p[1]) < 1e-9 && info.name === d.name && info.diam === d.diam && info.dir === d.dir && info.index === d.ref.index && info.pr === d.pr;
+    if (same) return d;
+    changed = true;
+    return { ...d, p: info.p, name: info.name, diam: info.diam, dir: info.dir, pr: info.pr, ref: { ...d.ref, index: info.index } };
   });
   return changed ? out : drafts;
 }
@@ -253,7 +297,7 @@ const PEN = 0.25;
  */
 export function draftPrims(e: DraftEntity, scale: number): Prim[] {
   const m = scale / 1000; // metros de modelo por mm de papel
-  const layer = e.kind === "cota" || e.kind === "cota-angular" ? "ANOT-COTAS" : e.kind === "tag" ? "ANOT-TAGS" : e.kind === "texto" || e.kind === "coordenada" ? "ANOT-TEXTOS" : "ANOT-DESENHO";
+  const layer = e.kind === "cota" || e.kind === "cota-angular" ? "ANOT-COTAS" : e.kind === "tag" ? "ANOT-TAGS" : e.kind === "tag-prumada" ? "ANOT-PRUMADAS" : e.kind === "texto" || e.kind === "coordenada" ? "ANOT-TEXTOS" : "ANOT-DESENHO";
   const base = { layer, color: COLOR, id: e.id };
   const line = (a: P2, b: P2, weight = PEN): Prim => ({ t: "line", a, b, weight, ...base });
   const text = (p: P2, s: string, angle = 0, anchor: "start" | "middle" | "end" = "middle", size = 2.5): Prim => ({ t: "text", p, text: s, height: size * m, anchor, angle, ...base });
@@ -284,6 +328,18 @@ export function draftPrims(e: DraftEntity, scale: number): Prim[] {
         line(L.underline[0], L.underline[1], TAG_PEN_MM),
         line(L.from, e.p, TAG_PEN_MM),
         { t: "circle", c: e.p, r: 0.6 * m, weight: TAG_PEN_MM, fill: COLOR, ...base },
+      ];
+    }
+    case "tag-prumada": {
+      const g = riserTagGeometry(e, scale);
+      const W = RISER_TAG_PEN_MM;
+      return [
+        { t: "circle", c: g.center, r: g.r, weight: W, ...base },
+        line(g.mid[0], g.mid[1], W),
+        { t: "text", p: g.nameAt, text: e.name, height: g.h, anchor: "middle", angle: 0, ...base },
+        { t: "text", p: g.diamAt, text: e.diam, height: g.h, anchor: "middle", angle: 0, ...base },
+        line(g.leader[0], g.leader[1], W),
+        ...g.arrows.map((pts): Prim => ({ t: "poly", pts, closed: true, weight: W, fill: COLOR, ...base })),
       ];
     }
     case "cota": {
@@ -384,6 +440,7 @@ export function draftSnapPoints(e: DraftEntity): P2[] {
     case "coordenada":
       return [e.p];
     case "tag":
+    case "tag-prumada":
       return [e.p, e.at];
   }
 }
@@ -410,6 +467,8 @@ export function translateDraft(e: DraftEntity, d: P2): DraftEntity {
       return { ...e, p: t(e.p), at: t(e.at) };
     case "tag":
       // Presa a um equipamento: só o texto anda (a chamada continua no equipamento).
+      return e.ref ? { ...e, at: t(e.at) } : { ...e, p: t(e.p), at: t(e.at) };
+    case "tag-prumada":
       return e.ref ? { ...e, at: t(e.at) } : { ...e, p: t(e.p), at: t(e.at) };
   }
 }
@@ -472,6 +531,10 @@ export function mirrorDraft(e: DraftEntity, axis: [P2, P2]): DraftEntity {
       const b = t(L.underline[1]);
       const { ref: _ref, ...rest } = e;
       return { ...rest, p: t(e.p), at: [Math.min(a[0], b[0]), Math.min(a[1], b[1])] };
+    }
+    case "tag-prumada": {
+      const { ref: _ref, ...rest } = e;
+      return { ...rest, p: t(e.p), at: t(e.at) };
     }
   }
 }
@@ -588,4 +651,5 @@ export const DRAFT_LABEL: Record<DraftKind, string> = {
   "cota-angular": "Cota angular",
   coordenada: "Coordenada",
   tag: "TAG de equipamento",
+  "tag-prumada": "TAG de prumada",
 };

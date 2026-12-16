@@ -2,7 +2,7 @@ import type { ProjectStamp } from "../../../core/plan/titleLayout";
 import type { SpaceZone } from "../../../core/autoCircuits";
 import { PECAS_ARQ_VAZIO, type PecasArquitetura } from "../../../core/hidr/substituicao";
 import { useCallback, useMemo, useState } from "react";
-import { dimProjector, syncDims } from "../../../core/draft";
+import { dimProjector, syncDims, syncRiserTags } from "../../../core/draft";
 import { trimAtBoxes, type PlacedPoint } from "../../../core/points";
 import type { Run } from "../../../core/runs";
 import type { Circuit } from "../../../core/circuits";
@@ -110,6 +110,11 @@ export function usePointsStore() {
       const proj = dimProjector();
       if (proj && next.points !== s.present.points) {
         const drafts = syncDims(next.drafts, s.present.points, next.points, proj);
+        if (drafts !== next.drafts) next = { ...next, drafts };
+      }
+      // TAGs de prumada acompanham o trecho (posição, nome, diâmetro e sentido).
+      if (proj && next.runs !== s.present.runs) {
+        const drafts = syncRiserTags(next.drafts, next.runs, proj);
         if (drafts !== next.drafts) next = { ...next, drafts };
       }
       // Cópia de grupo movida/girada/espelhada como bloco: a transformação dela acompanha.

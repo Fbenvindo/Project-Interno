@@ -831,14 +831,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const gripDraft = useMemo(() => {
     if (selection.length !== 1) return null;
     const d = storeyDrafts.find((x) => x.id === selection[0]);
-    return d && (d.kind === "cota" || d.kind === "linha" || d.kind === "tag") ? d : null;
+    return d && (d.kind === "cota" || d.kind === "linha" || d.kind === "tag" || d.kind === "tag-prumada") ? d : null;
   }, [selection, storeyDrafts]);
   const grips = useMemo((): { key: GripKey; p: P2 }[] => {
     if (!gripDraft) return [];
     if (gripDraft.kind === "linha") return [{ key: "a", p: gripDraft.a }, { key: "b", p: gripDraft.b }];
     if (gripDraft.kind === "cota") return [{ key: "a", p: gripDraft.a }, { key: "b", p: gripDraft.b }, { key: "at", p: gripDraft.at }];
     // TAG: a alça move o texto; a chamada se refaz pela nova posição.
-    if (gripDraft.kind === "tag") return [{ key: "at", p: gripDraft.at }];
+    if (gripDraft.kind === "tag" || gripDraft.kind === "tag-prumada") return [{ key: "at", p: gripDraft.at }];
     return [];
   }, [gripDraft]);
   const gripRef = useRef<{ key: GripKey } | null>(null);
@@ -855,7 +855,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   /** Cota/linha com a alça `key` levada a `p` (pontas de cota prendem-se ao ponto locado debaixo). */
   const withGrip = (d: NonNullable<typeof gripDraft>, key: GripKey, p: P2): DraftEntity => {
     if (d.kind === "linha") return key === "a" ? { ...d, a: p } : { ...d, b: p };
-    if (d.kind === "tag") return { ...d, at: p };
+    if (d.kind === "tag" || d.kind === "tag-prumada") return { ...d, at: p };
     if (key === "at") return { ...d, at: p };
     let ref: DimRef | null = null;
     if (!isSection) {

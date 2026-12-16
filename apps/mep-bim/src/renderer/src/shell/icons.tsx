@@ -390,6 +390,14 @@ const P: Record<string, ReactNode> = {
       <circle cx="21" cy="5" r="1.4" />
     </>
   ),
+  dTagPrumada: (
+    <>
+      <circle cx="15" cy="9" r="6" />
+      <path d="M9 9 H21" />
+      <path d="M10.8 13.2 L4 20" />
+      <path d="M10.8 13.2 L8 13.6 L10.4 16 Z" />
+    </>
+  ),
   dTag: (
     <>
       <rect x="3" y="14" width="6" height="6" />

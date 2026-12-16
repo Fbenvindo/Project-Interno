@@ -182,6 +182,10 @@ export function insertCopies(
   for (const e of src.drafts) {
     let c = { ...translateDraft(e, t.d), id: newDraftId(), storey: t.storey } as DraftEntity;
     // TAG: a chamada vai junto; presa à cópia do equipamento se ele também foi copiado.
+    if (e.kind === "tag-prumada" && c.kind === "tag-prumada") {
+      const { ref: _ref, ...rest } = c;
+      c = { ...rest, p: [e.p[0] + t.d[0], e.p[1] + t.d[1]] };
+    }
     if (e.kind === "tag" && c.kind === "tag") {
       const { ref, ...rest } = c;
       const to = ref && pointCopy.get(ref.point);
