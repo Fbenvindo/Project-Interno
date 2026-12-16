@@ -1,6 +1,6 @@
 // Perfil do empreendimento: torres, pavimentos (comuns ou por torre), altura piso a piso,
 // repetição dos pavimentos tipo e cotas. Base dos fluxogramas (faixas e colunas).
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { WebSyncBar } from "../gestao/WebSyncBar";
 import { web } from "../gestao/webData";
 import {
@@ -26,6 +26,8 @@ interface Props {
   onApplyToFlows: () => void;
   /** Ligação do projeto com o SmartEasyWEB (para trocar o perfil). */
   servidor?: { url: string; empreendimentoId: string; empreendimento: string };
+  /** Seção das unidades (apartamentos) lidas do IFC. */
+  units?: ReactNode;
 }
 
 const num = (v: string, d: number) => {
@@ -33,7 +35,13 @@ const num = (v: string, d: number) => {
   return Number.isFinite(n) ? n : d;
 };
 
-export function PerfilPanel({ profile, onChange, modelStoreys, flowCount, onApplyToFlows, servidor }: Props) {
+export function PerfilPanel({ profile, onChange: change, modelStoreys, flowCount, onApplyToFlows, servidor, units }: Props) {
+  // Trocar o perfil inteiro (modelo, típico, SmartEasyWEB) mantém as unidades detectadas.
+  const onChange: Props["onChange"] = (fn, key) =>
+    change((cur) => {
+      const next = fn(cur);
+      return next && cur?.unidades && !next.unidades ? { ...next, unidades: cur.unidades } : next;
+    }, key);
   const p = profile ?? EMPTY_PROFILE;
   const set = (fn: (p: BuildingProfile) => BuildingProfile, key: string | null = "perfil") => onChange((cur) => fn(cur ?? EMPTY_PROFILE), key);
   const setFloor = (id: string, patch: Partial<BuildingFloor>, key?: string) => set((x) => ({ ...x, floors: x.floors.map((f) => (f.id === id ? { ...f, ...patch } : f)) }), key ?? `pav:${id}`);
@@ -202,6 +210,8 @@ export function PerfilPanel({ profile, onChange, modelStoreys, flowCount, onAppl
           térreo, lazer) e aparece no fluxograma atravessando as colunas; os demais ficam só nas torres marcadas.
         </p>
       </section>
+
+      {units}
 
       <section className="card">
         <h3>Começar a partir de</h3>

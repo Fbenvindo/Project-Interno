@@ -3448,3 +3448,58 @@ h3 {
   background: rgba(217, 119, 6, 0.12);
   border: 1px solid rgba(217, 119, 6, 0.4);
 }
+
+/* ---- Unidades (apartamentos) no Perfil do empreendimento ---- */
+.unid-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+}
+.unid-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) 32px 44px 34px minmax(80px, 1fr) auto;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+}
+.unid-row.head {
+  color: var(--muted);
+  font-size: 11px;
+}
+.unid-row select,
+.unid-row input {
+  min-width: 0;
+  width: 100%;
+}
+.unid-type {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.unid-type i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.unid-map {
+  display: block;
+  margin: 6px 0;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.unid-rep summary {
+  cursor: pointer;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.unid-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0;
+}

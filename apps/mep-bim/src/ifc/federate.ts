@@ -79,6 +79,12 @@ export interface LinkData {
 /** Ids de elementos dos vínculos: slot × 100.000.000 + expressID do arquivo de origem. */
 export const LINK_ID_BASE = 100_000_000;
 export const linkSlotOf = (id: number) => (id >= LINK_ID_BASE ? Math.floor(id / LINK_ID_BASE) : 0);
+/**
+ * Bloco de IFC de um elemento: 0 = modelo principal (IFC aberto), slot = vínculo; null = elemento do
+ * projeto (ids negativos: pontos, trechos, desenhos, arquitetura do app). Cada IFC é selecionado como
+ * um bloco único (Shift+clique seleciona só o elemento).
+ */
+export const ifcBlockOf = (id: number): number | null => (id > 0 ? linkSlotOf(id) : null);
 
 type Affine = { o: Vec3; x: Vec3; y: Vec3; z: Vec3 };
 

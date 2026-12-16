@@ -22,7 +22,7 @@ import { SHEETS } from "../../core/plan/sheet";
 import { cde as cdeApi, loadSession, type ServerDoc } from "./gestao/cdeClient";
 import { docFileName, modelDocMeta } from "../../core/cde";
 import { archDiscipline } from "../../core/arch";
-import { linkSlotOf } from "../../ifc/federate";
+import { ifcBlockOf, linkSlotOf } from "../../ifc/federate";
 import { cacheClear, cacheList } from "./ifc/modelCache";
 import { deletedText, deleteSelection } from "./desenho/deleteSelection";
 import { desktop, openIfc } from "./platform";
@@ -95,7 +95,10 @@ import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
-import { addToGroup, finishEdit, groupBlocks, instanceOfGuid } from "../../core/groups";
+import { addToGroup, finishEdit, groupBlocks, instanceOfGuid, placeCopy } from "../../core/groups";
+import { classifyUnits, detectLevel, fixtureKind, plannedCopies, syncCopies, unitOfCopy, unitsState, wallLevels } from "../../core/unidades";
+import { EMPTY_PROFILE } from "../../core/building";
+import { UnidadesSection } from "./shell/UnidadesSection";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, WORKSPACES, tabsFor, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab, type Workspace } from "./shell/ribbonConfig";
 import { WorkspacePicker, workspaceColor } from "./shell/WorkspacePicker";
@@ -413,10 +416,11 @@ export function App() {
   // ---- Visibilidade (geral e por vista) ------------------------------------------------------
   const slotToLink = useMemo(() => new Map(fedLinks.map((l) => [l.data.slot, l.meta.id])), [fedLinks]);
   const linkBlocks = useMemo(() => {
+    // Cada IFC é um bloco: o modelo principal (chave 0) e cada vínculo (chave = slot).
     const m = new Map<number, number[]>();
     for (const e of model?.elements ?? []) {
-      const slot = linkSlotOf(e.expressID);
-      if (!slot) continue;
+      const slot = ifcBlockOf(e.expressID);
+      if (slot == null) continue;
       const l = m.get(slot);
       if (l) l.push(e.expressID);
       else m.set(slot, [e.expressID]);
@@ -426,12 +430,17 @@ export function App() {
   linkBlockRef.current = linkBlocks;
   /** Seleção atual de um vínculo: o bloco inteiro ou um elemento só (somente leitura). */
   const selectedLink = useMemo(() => {
-    const slot = selection.length ? linkSlotOf(selection[0]) : 0;
-    if (!slot || !selection.every((id) => linkSlotOf(id) === slot)) return null;
+    const slot = selection.length ? ifcBlockOf(selection[0]) : null;
+    if (slot == null || !selection.every((id) => ifcBlockOf(id) === slot)) return null;
     const meta = fedLinks.find((l) => l.data.slot === slot)?.meta;
     const block = linkBlocks.get(slot) ?? [];
-    return { name: meta?.name ?? "vínculo", whole: selection.length === block.length && selection.length > 1, count: block.length };
-  }, [selection, fedLinks, linkBlocks]);
+    return {
+      host: slot === 0,
+      name: slot === 0 ? (fileName ?? "modelo principal") : (meta?.name ?? "vínculo"),
+      whole: selection.length === block.length && selection.length > 1,
+      count: block.length,
+    };
+  }, [selection, fedLinks, linkBlocks, fileName]);
   /** Modelo de um elemento: principal, vínculo (id) ou instalações do projeto. */
   const modelOf = useCallback((id: number) => (id < 0 ? MODEL_PROJECT : linkSlotOf(id) ? (slotToLink.get(linkSlotOf(id)) ?? "vinculo") : MODEL_HOST), [slotToLink]);
   const visibilityCatalog = useMemo<VisibilityCatalog>(() => {
@@ -776,8 +785,8 @@ export function App() {
   const pick = useCallback((id: number | null, additive: boolean) => {
     // IFC vinculado: o clique seleciona o vínculo inteiro (bloco); Shift+clique, só o elemento
     // (para ver as propriedades; vínculos são só leitura). Vínculo travado: nada é selecionado.
-    const slot = id != null ? linkSlotOf(id) : 0;
-    if (id != null && slot) {
+    const slot = id != null ? ifcBlockOf(id) : null;
+    if (id != null && slot != null) {
       if (shiftRef.current) return setSelection([id]);
       const block = linkBlockRef.current.get(slot) ?? [id];
       const inBlock = new Set(block);
@@ -799,8 +808,8 @@ export function App() {
     viewerRef.current!.onPick = pick;
     viewerRef.current!.onContext = (id, x, y) => openContextRef.current(id, x, y);
     viewerRef.current!.onPickMany = (all, additive) => {
-      // A seleção por janela não pega elementos de IFC vinculado (são um bloco: clique nele).
-      const ids = all.filter((id) => !linkSlotOf(id));
+      // A seleção por janela não pega elementos de IFC (principal ou vinculado: são blocos, clique neles).
+      const ids = all.filter((id) => ifcBlockOf(id) == null);
       setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
     };
   }, [pick]);
@@ -2099,9 +2108,70 @@ export function App() {
     };
   }, []);
   const pickMany = useCallback((all: number[], additive: boolean) => {
-    const ids = all.filter((id) => !linkSlotOf(id));
+    const ids = all.filter((id) => ifcBlockOf(id) == null);
     setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
   }, []);
+
+  // ---- Unidades (apartamentos) do IFC de arquitetura ------------------------------------------
+  const [unitsBusy, setUnitsBusy] = useState(false);
+  const detectUnits = () => {
+    const m = planModel;
+    if (!m) return;
+    setUnitsBusy(true);
+    // Deixa a tela mostrar "Lendo o IFC…" antes do cálculo (alguns segundos em modelos grandes).
+    window.setTimeout(() => {
+      try {
+        const meshes = new Map(m.meshes.map((x) => [x.expressID, x]));
+        const levels = wallLevels(m.elements, m.storeyLevels);
+        const wet = m.elements.some((e) => fixtureKind(e) === "bacia" || fixtureKind(e) === "chuveiro");
+        const found = levels.map((l, i) => detectLevel(l, m.elements, meshes, { nextY: levels[i + 1]?.y, requireWet: wet }));
+        for (const l of found) delete l.preview;
+        const types = classifyUnits(found.flatMap((l) => l.units));
+        const n = found.reduce((s, l) => s + l.units.length, 0);
+        store.setProfile((p) => {
+          const base = p ?? EMPTY_PROFILE;
+          return { ...base, unidades: syncCopies(unitsState(found, types, base.unidades), store.groups.instances) };
+        }, null);
+        files.setMessage(
+          n
+            ? `${n} unidade(s) em ${found.filter((l) => l.units.length).length} nível(is), ${types.length} tipo(s). ${wet ? "" : "O IFC não tem bacias/chuveiros: unidades pelos ambientes fechados."}`
+            : "Nenhuma unidade encontrada: o IFC precisa das paredes e portas (e, de preferência, das louças) dos apartamentos.",
+        );
+      } finally {
+        setUnitsBusy(false);
+      }
+    }, 30);
+  };
+  const insertUnitCopies = (typeId: string, groupId: string) => {
+    const cur = store.profile?.unidades;
+    const gtype = store.groups.types.find((t) => t.id === groupId);
+    const src = gtype && store.groups.instances.find((i) => i.id === gtype.source);
+    if (!cur || !gtype || !src || !model) return;
+    let state = syncCopies({ ...cur, types: cur.types.map((t) => (t.id === typeId ? { ...t, group: groupId } : t)) }, store.groups.instances);
+    const plan = plannedCopies(state, typeId, src);
+    if ("error" in plan) return files.setMessage(`${plan.error} Desenhe a cópia de referência dentro de uma unidade do tipo (ou use "Definir ponto de inserção" em Grupos).`);
+    let part = { points: store.points, runs: store.runs, groups: store.groups };
+    const copies = new Map<string, string>();
+    let k = 0;
+    for (const p of plan) {
+      const c = placeCopy(part.groups, groupId, p.at, part.points, part.runs, model.storeyLevels);
+      if (!c) continue;
+      let groups = c.groups;
+      if (p.unit.status === "diferente") {
+        // Diferente: a cópia vira um grupo próprio (ajustes só nela).
+        const id = `grupo-${Date.now().toString(36)}-u${k++}`;
+        groups = { types: [...groups.types, { id, name: `${gtype.name} · ${p.unit.id}`, source: c.instance.id }], instances: groups.instances.map((i) => (i.id === c.instance.id ? { ...i, typeId: id } : i)) };
+      }
+      part = { points: [...part.points, ...c.points], runs: [...part.runs, ...c.runs], groups };
+      copies.set(p.unit.id, c.instance.id);
+    }
+    const from = unitOfCopy(state, src);
+    state = { ...state, units: state.units.map((u) => (copies.has(u.id) ? { ...u, copy: copies.get(u.id) } : u === from ? { ...u, copy: src.id } : u)) };
+    const final = part;
+    store.mutate((c) => ({ ...c, points: final.points, runs: final.runs, groups: final.groups }));
+    store.setProfile((p) => (p ? { ...p, unidades: state } : p), null);
+    files.setMessage(`${copies.size} cópia(s) de "${gtype.name}" inserida(s) nas unidades do ${state.types.find((t) => t.id === typeId)?.name ?? "tipo"}.`);
+  };
 
   const disc = toolDisc ? DISCIPLINE_TABS[toolDisc] : null;
   const selectedOne = selection.length === 1 ? (elementById.get(selection[0]) ?? null) : null;
@@ -2274,6 +2344,24 @@ export function App() {
           }
           flowCount={store.views.filter((v) => v.kind === "fluxograma").length}
           servidor={store.cde.servidor}
+          units={
+            <UnidadesSection
+              state={store.profile?.unidades ?? null}
+              groups={store.groups}
+              busy={unitsBusy}
+              levels={store.profile?.unidades?.levels ?? []}
+              onDetect={detectUnits}
+              onChange={(fn) => store.setProfile((p) => (p?.unidades ? { ...p, unidades: fn(p.unidades) } : p), "unidades")}
+              onInsert={insertUnitCopies}
+              onClear={() =>
+                store.setProfile((p) => {
+                  if (!p) return p;
+                  const { unidades: _u, ...rest } = p;
+                  return rest;
+                })
+              }
+            />
+          }
           onApplyToFlows={() => {
             const p = store.profile;
             if (!p) return;
@@ -3062,11 +3150,12 @@ export function App() {
                 <span>
                   {selectedLink.whole ? (
                     <>
-                      {isSebFile(selectedLink.name) ? "Projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b> selecionado como bloco ({selectedLink.count} elementos). Shift+clique seleciona só um elemento.
+                      {selectedLink.host ? "IFC principal" : isSebFile(selectedLink.name) ? "Projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b> selecionado como bloco ({selectedLink.count} elementos). Shift+clique seleciona só um elemento.
                     </>
                   ) : (
                     <>
-                      Elemento do {isSebFile(selectedLink.name) ? "projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b>: somente leitura (propriedades na coluna à esquerda).
+                      Elemento do {selectedLink.host ? "IFC principal" : isSebFile(selectedLink.name) ? "projeto vinculado" : "IFC vinculado"} <b>{selectedLink.name}</b>
+                      {selectedLink.host ? " (propriedades na coluna à esquerda)." : ": somente leitura (propriedades na coluna à esquerda)."}
                     </>
                   )}
                 </span>
