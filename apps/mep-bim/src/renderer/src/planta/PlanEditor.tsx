@@ -235,6 +235,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showGrids = shows("eixos");
   const showCuts = shows("cortes");
   const showRooms = shows("ambientes");
+  const showRoomAreas = shows("area-ambientes");
   const showClearance = shows("area-livre");
   const showDims = shows("cotas");
   const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
@@ -265,6 +266,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         mepStyle,
         realSymbols,
         roomLabels: showRooms,
+        roomAreas: showRoomAreas,
+        roomStyle: store.disciplines.includes("arquitetura") ? "arquitetura" : "instalacoes",
         avoid: baseFull.prims,
         grids: showGrids && !isIso ? model.grids : undefined,
         clearance: showClearance,
@@ -277,7 +280,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showClearance, baseFull]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
   // Textos arrastados nesta vista (mesma chave da folha).

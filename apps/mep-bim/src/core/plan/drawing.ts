@@ -31,6 +31,8 @@ export type Prim = Base &
         angle?: number;
         /** Rótulo de várias linhas: centro do rótulo. Na vista girada, gira só o centro e as linhas seguem empilhadas. */
         stack?: P2;
+        /** Espessura do traço do texto na impressão (mm); ausente = só o preenchimento. */
+        weight?: number;
       }
   );
 

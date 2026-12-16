@@ -75,6 +75,13 @@ export interface PlanInput {
   doors?: Record<string, DoorOverride>;
   /** Escrever nome e área dos ambientes (padrão: sim; a camada do modelo não escreve). */
   roomLabels?: boolean;
+  /** Área (e número) sob o nome do ambiente (padrão: sim). */
+  roomAreas?: boolean;
+  /**
+   * Projeto de arquitetura: nome 2,5 mm e área 2 mm. Instalações (o modelo de arquitetura é só
+   * referência): nome e área com 1,8 mm e traço de 0,2 mm, para não competir com as instalações.
+   */
+  roomStyle?: "arquitetura" | "instalacoes";
   /** Eixos do projeto (IfcGrid) a desenhar. */
   grids?: GridAxis[];
   /**
@@ -108,6 +115,12 @@ export interface BeamOptions {
   show: boolean;
   text: boolean;
 }
+
+/** Textos dos ambientes (mm de papel): altura do nome e da área e espessura do traço. */
+export const ROOM_TEXT = {
+  arquitetura: { nome: 2.5, area: 2, traco: 0 },
+  instalacoes: { nome: 1.8, area: 1.8, traco: 0.2 },
+};
 
 /** Quadros com área livre de operação e manutenção indicada na planta. */
 const CLEARANCE_PANELS = new Set(["qgbt", "quadro-distribuicao"]);
@@ -853,21 +866,25 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       .filter((b): b is NonNullable<typeof b> => b != null);
     const free = (minX: number, minY: number, maxX: number, maxY: number) =>
       !mepBoxes.some((b) => b.min[0] < maxX && b.max[0] > minX && b.min[1] < maxY && b.max[1] > minY);
+    const archRooms = input.roomStyle === "arquitetura";
+    const showArea = input.roomAreas !== false;
+    const h = (archRooms ? ROOM_TEXT.arquitetura.nome : ROOM_TEXT.instalacoes.nome) * m;
+    const hArea = (archRooms ? ROOM_TEXT.arquitetura.area : ROOM_TEXT.instalacoes.area) * m;
+    const weight = archRooms ? {} : { weight: ROOM_TEXT.instalacoes.traco };
     for (const sp of input.roomLabels === false ? [] : (input.spaces ?? [])) {
       if (!sameFloor(levels, sp.storey, storey)) continue;
-      const h = 2.5 * m;
       const title = (sp.name || sp.number).toUpperCase();
       const area = `${sp.number ? sp.number + " · " : ""}${sp.area.toFixed(2).replace(".", ",")} m²`;
-      const halfW = (Math.max(title.length * 0.62 * h, area.length * 0.55 * 2 * m) / 2) * 1.1;
+      const halfW = (Math.max(title.length * 0.62 * h, showArea ? area.length * 0.55 * hArea : 0) / 2) * 1.1;
       const ys = sp.polygon.map((q) => q[1]);
       const H = Math.max(...ys) - Math.min(...ys);
       let c = centroid(sp.polygon);
       if (!pointInPolygon(c, sp.polygon)) c = sp.polygon[0];
       const options = [0, -0.18, 0.18, -0.3, 0.3, -0.4, 0.4].map((k): P2 => [c[0], c[1] + k * H]);
-      const best =
-        options.find((o) => pointInPolygon(o, sp.polygon) && free(o[0] - halfW, o[1] - 1.6 * h, o[0] + halfW, o[1] + 1.6 * h)) ?? c;
-      prims.push({ t: "text", p: [best[0], best[1] + h * 0.7], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333", stack: best });
-      prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: 2 * m, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555", stack: best });
+      const half = showArea ? 1.6 * h : 0.8 * h;
+      const best = options.find((o) => pointInPolygon(o, sp.polygon) && free(o[0] - halfW, o[1] - half, o[0] + halfW, o[1] + half)) ?? c;
+      prims.push({ t: "text", p: [best[0], best[1] + (showArea ? h * 0.7 : 0)], text: title, height: h, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#333333", stack: best, ...weight });
+      if (showArea) prims.push({ t: "text", p: [best[0], best[1] - h * 0.7], text: area, height: hArea, anchor: "middle", layer: "ARQ-AMBIENTES", color: "#555555", stack: best, ...weight });
     }
   }
 

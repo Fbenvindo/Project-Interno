@@ -234,6 +234,19 @@ describe("planta do pavimento", () => {
     expect(byLayer(buildPlan(input({ spaces: model.spaces, storey: "1º Pavimento" })).prims, "ARQ-AMBIENTES")).toHaveLength(0);
   });
 
+  it("ambientes: 1,8 mm e traço 0,2 nas instalações; 2,5 mm na arquitetura; área pode ser ocultada", () => {
+    const texts = (extra: object) => byLayer(buildPlan(input({ spaces: model.spaces, ...extra })).prims, "ARQ-AMBIENTES") as Extract<Prim, { t: "text" }>[];
+    const m = 50 / 1000;
+    const mep = texts({ roomStyle: "instalacoes" });
+    expect(mep.every((t) => Math.abs(t.height - 1.8 * m) < 1e-9 && t.weight === 0.2)).toBe(true);
+    const arq = texts({ roomStyle: "arquitetura" });
+    expect(arq.find((t) => t.text === "SALA TÉCNICA")!.height).toBeCloseTo(2.5 * m, 9);
+    expect(arq.every((t) => t.weight === undefined)).toBe(true);
+    const semArea = texts({ roomStyle: "instalacoes", roomAreas: false }).map((t) => t.text);
+    expect(semArea).toEqual(expect.arrayContaining(["SALA TÉCNICA", "DEPÓSITO"]));
+    expect(semArea.some((t) => t.includes("m²"))).toBe(false);
+  });
+
   it("respeita as disciplinas desligadas", () => {
     const d = buildPlan(input({ disciplines: new Set(["eletrica"]) }));
     expect(d.prims.every((p) => p.layer.startsWith("ELE"))).toBe(true);
