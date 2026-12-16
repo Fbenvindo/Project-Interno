@@ -17,11 +17,13 @@ interface Props {
   rules: HideRules | undefined;
   onChange: (r: HideRules) => void;
   catalog: VisibilityCatalog;
-  /** Mostra os cadeados (travar sem ocultar): só nas vistas. */
+  /** Mostra os cadeados (travar sem ocultar). */
   locks?: boolean;
+  /** Onde a trava vale (texto das dicas). */
+  lockScope?: string;
 }
 
-export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks }: Props) {
+export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks, lockScope = "nesta vista" }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>({ models: true });
   const [q, setQ] = useState("");
   const r = rules ?? {};
@@ -99,7 +101,11 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks 
                         e.preventDefault();
                         onChange(toggleRule(r, lockField, i.key, !locked.has(i.key)));
                       }}
-                      title={locked.has(i.key) ? "Travado nesta vista: visível, mas não pode ser selecionado nem alterado. Clique para destravar" : "Travar nesta vista (continua visível, sem seleção nem alteração)"}
+                      title={
+                        locked.has(i.key)
+                          ? `Travado ${lockScope}: visível, mas não pode ser selecionado nem alterado. Clique para destravar`
+                          : `Travar ${lockScope} (continua visível, sem seleção nem alteração)`
+                      }
                       aria-pressed={locked.has(i.key)}
                     >
                       <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
