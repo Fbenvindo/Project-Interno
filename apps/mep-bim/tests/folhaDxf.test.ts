@@ -51,6 +51,21 @@ describe("folha: dobras, carimbo padrão e DXF", () => {
     const cli = d.items.find((i) => i.k === "tx" && i.text === "ACME ÇÃO");
     expect(cli && cli.k === "tx" && cli.p[0] > 600 && cli.p[1] < 120).toBe(true);
   });
+
+  it("DWG/DXF da folha: limite do papel, fonte Arial e sem texto duplicado do halo", () => {
+    const r = renderSheetViews([{ id: "v", title: "COBERTURA — PARTE 2", subtitle: "ESCALA 1:50", image: { href: "data:image/png;base64,AA", widthMm: 200, aspect: 2 } }], "A1", info, DEFAULT_TITLE_BLOCK);
+    const dxf = sheetSvgToDxf(r.svg, SHEETS.A1.h);
+    // Estilo STANDARD em Arial (TrueType): o travessão sai como travessão, não "?".
+    expect(dxf).toMatch(/\nSTYLE\n2\nSTANDARD\n[\s\S]*?\n3\narial\.ttf\n/);
+    expect(dxf).toContain("COBERTURA \\U+2014 PARTE 2");
+    const d = readDxf(dxf);
+    const edge = d.items.find((i) => i.layer === "FOLHA-LIMITE");
+    expect(edge && edge.k === "pl" ? edge.pts.slice(0, 4) : null).toEqual([[0, 594], [841, 594], [841, 0], [0, 0]]);
+    // Texto com halo branco (legibilidade na tela) vira um texto só.
+    const halo =
+      '<svg><text x="10" y="10" font-size="3" fill="#000" stroke="#ffffff" stroke-width="1" paint-order="stroke">T1</text><text x="10" y="10" font-size="3" fill="#000">T1</text></svg>';
+    expect(readDxf(sheetSvgToDxf(halo, 100)).items.filter((i) => i.k === "tx")).toHaveLength(1);
+  });
 });
 
 describe("título das vistas na folha", () => {

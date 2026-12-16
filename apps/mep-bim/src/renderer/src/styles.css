@@ -3398,6 +3398,28 @@ h3 {
   height: 9px;
 }
 
+/* Cabeçalho do grupo do navegador com ferramenta (ex.: ordenar folhas). */
+.vb-head-row {
+  display: flex;
+  align-items: center;
+}
+.vb-head-row .vb-head {
+  flex: 1;
+  min-width: 0;
+}
+.vb-sort {
+  flex: none;
+  margin-right: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.vb-sort:hover {
+  border-color: var(--cyan, #0ea5e9);
 /* ---- Menu do botão direito: ocultar / isolar ---- */
 .aid-menu.vis-menu {
   width: 310px;

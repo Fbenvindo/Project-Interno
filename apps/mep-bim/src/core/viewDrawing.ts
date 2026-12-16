@@ -23,7 +23,7 @@ import type { Space } from "./spaces";
 import { gridSectionPrims, type GridAxis } from "./grids";
 import { annotationShown, type AnnotationKind, type HideRules } from "./visibility";
 import type { Discipline, ElementInfo } from "./types";
-import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, parseFloorPlanId, rangeOf, viewFilter, viewMarkers, type ViewDef } from "./views";
+import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
 import { underlayHidesModel, underlayPrims, type Underlay } from "./dxf/underlay";
 
@@ -77,7 +77,7 @@ function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
   const b = d.bounds;
   // Ampliação: a caixa é a interseção da região com o recorte.
   const bounds = b ? { min: [Math.max(b.min[0], cb.min[0]), Math.max(b.min[1], cb.min[1])] as P2, max: [Math.min(b.max[0], cb.max[0]), Math.min(b.max[1], cb.max[1])] as P2 } : cb;
-  return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: viewAngle("auto", d.prims) };
+  return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: d.autoAngle ?? viewAngle("auto", d.prims) };
 }
 
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
@@ -163,7 +163,10 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     if ((view.kind === "planta" || view.kind === "ampliacao") && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y), exclude: view.id })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
-    return { ...d, prims, bounds, legend: filterLegend(d.legend, f) };
+    // Giro automático (maior eixo): calculado como no editor, sobre o modelo cortado do pavimento inteiro
+    // (com o fundo DWG), não sobre o pedaço recortado; senão a ampliação na folha pode girar 90° a mais.
+    const autoAngle = viewAngle("auto", [...underlayPrims(ctx.underlays ?? [], view.storey, view.scale), ...base.prims]);
+    return { ...d, prims, bounds, legend: filterLegend(d.legend, f), autoAngle };
   }
   return null;
 }
@@ -181,14 +184,7 @@ export function sectionGrids(grids: GridAxis[] | undefined, view: Pick<ViewDef, 
 
 export function viewSubtitle(view: ViewDef): string {
   const s = `ESCALA 1:${view.scale}`;
-  const fp = parseFloorPlanId(view.id);
-  const n = (v: number) => v.toFixed(2).replace(".", ",");
-  if (fp) {
-    const r = rangeOf(view, fp.type);
-    if (fp.type === "geral") return `${s} · planta geral: do piso até a laje de teto, forro em hachura`;
-    return `${s} · ${fp.type === "teto" ? "planta de teto: base na laje de teto" : "planta de piso: base no piso"}, ${n(r.below)} m abaixo e ${n(r.above)} m acima`;
-  }
-  if (view.kind === "planta") return `${s} · corte a ${n(view.cutHeight ?? 1.2)} m do piso`;
+  // Plantas (de piso, teto, geral) e ampliações: só a escala (sem a altura de corte).
   if (view.kind === "corte" && view.cut) return `${s} · profundidade ${view.cut.depth.toFixed(1).replace(".", ",")} m`;
   if (view.kind === "3d" || view.kind === "fluxograma") return "SEM ESCALA";
   if (view.kind === "isometrico") return `${s} · ISOMÉTRICO · ${view.iso?.systems.join(", ").toUpperCase() ?? ""} · VISTA DE ${ISO_DIR_LABEL[view.iso?.dir ?? 0].toUpperCase()}`;

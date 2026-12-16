@@ -8,6 +8,7 @@ import { renderSheetViews } from "../src/core/plan/sheet";
 import { deserializeProject, serializeProject } from "../src/core/project";
 import { CoordinateSystem } from "../src/core/math";
 import { viewDrawing } from "../src/core/viewDrawing";
+import { viewAngle } from "../src/core/plan/orient";
 import {
   applyHalftone,
   clipPrims,
@@ -165,6 +166,25 @@ describe("corte vertical no modelo de exemplo", () => {
     expect(vd!.prims.some((p) => p.t === "text" && p.text === "NOTA")).toBe(true);
     // Documentação: fundo em meio-tom.
     expect(vd!.prims.filter((p) => p.layer === "ARQ-CORTE").every((p) => p.color === "#8c8c8c")).toBe(true);
+  });
+
+  it("ampliação gira na folha como na tela: o giro automático vem do pavimento inteiro, não do recorte", () => {
+    const meshes = new Map(model.meshes.map((m) => [m.expressID, m]));
+    const ctx = { elements: model.elements, meshes, cs: model.coordinates, storeyLevels: model.storeyLevels, points: [], runs: [], drafts: [], views: [], projectDisciplines: ["eletrica" as const] };
+    const storey = model.storeyLevels.find((l) => /tipo/i.test(l.name))?.name ?? model.storeyLevels[0].name;
+    const planta: ViewDef = { id: "p", name: "Planta", kind: "planta", section: "documentacao", storey, scale: 50, cutHeight: 1.2 };
+    const full = viewDrawing(planta, ctx)!;
+    const b = full.bounds!;
+    const [w, h] = [b.max[0] - b.min[0], b.max[1] - b.min[1]];
+    // Uma faixa alta e estreita e uma larga e baixa: as duas giram igual à planta do pavimento.
+    const tall: ViewDef = { id: "a1", name: "Amp alta", kind: "ampliacao", section: "documentacao", storey, scale: 25, cutHeight: 1.2, region: { min: [b.min[0], b.min[1]], max: [b.min[0] + w * 0.3, b.max[1]] } };
+    const wide: ViewDef = { ...tall, id: "a2", name: "Amp larga", region: { min: [b.min[0], b.min[1]], max: [b.max[0], b.min[1] + h * 0.3] } };
+    for (const v of [tall, wide, { ...tall, id: "a3", crop: [tall.region!.min, [tall.region!.max[0], tall.region!.min[1]], tall.region!.max, [tall.region!.min[0], tall.region!.max[1]]] as [number, number][] }]) {
+      const d = viewDrawing(v, ctx)!;
+      expect(d.autoAngle).toBeCloseTo(full.autoAngle!, 6);
+    }
+    // Pelo pedaço recortado, a faixa alta giraria 90° (era o que a folha fazia).
+    expect(Math.abs(viewAngle("auto", viewDrawing(tall, ctx)!.prims) - full.autoAngle!)).toBeCloseTo(Math.PI / 2, 6);
   });
 });
 
