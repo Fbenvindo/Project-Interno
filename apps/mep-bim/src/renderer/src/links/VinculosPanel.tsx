@@ -1,4 +1,4 @@
-// Vínculos IFC: modelos de outras disciplinas sobrepostos ao modelo principal.
+// Vínculos IFC e de projetos SmartEasyBIM (.seb): modelos de outras disciplinas sobrepostos ao principal.
 import { DISCIPLINES, DISCIPLINE_BY_ID } from "../../../core/disciplines";
 import { DEFAULT_ALIGN, type LinkAlign, type LinkData, type LinkMeta } from "../../../ifc/federate";
 import { fmtCoord } from "../../../core/georef";
@@ -14,6 +14,8 @@ interface Props {
   onChange: (id: string, patch: Partial<LinkMeta>) => void;
   onRemove: (id: string) => void;
   onRelocate: (id: string) => void;
+  /** Lê o arquivo de novo (pelo caminho salvo ou do CDE): traz as alterações da outra equipe. */
+  onReload: (id: string) => void;
   /** Seleção bloqueada (cadeado na Visibilidade geral): clicar no IFC não seleciona nada. */
   selectionLocked: (id: string) => boolean;
   onLockSelection: (id: string, lock: boolean) => void;
@@ -25,19 +27,20 @@ const OPTIONS: { value: LinkMeta["discipline"]; label: string }[] = [
   ...DISCIPLINES.filter((d) => d.id !== "mep").map((d) => ({ value: d.id, label: d.id === "eletrica" ? "Elétrica / luminotécnica" : d.label })),
 ];
 
-export function VinculosPanel({ hostName, host, links, data, status, onAdd, onChange, onRemove, onRelocate, selectionLocked, onLockSelection }: Props) {
+export function VinculosPanel({ hostName, host, links, data, status, onAdd, onChange, onRemove, onRelocate, onReload, selectionLocked, onLockSelection }: Props) {
   return (
     <div className="panel-body vinculos">
       <div className="panel-head">
-        <h2>Vínculos IFC</h2>
-        <button className="btn primary" onClick={onAdd}>
-          + Vincular IFC…
+        <h2>Vínculos</h2>
+        <button className="btn primary" onClick={onAdd} title="Modelos IFC ou projetos SmartEasyBIM (.seb)">
+          + Vincular IFC / SEB…
         </button>
       </div>
       <p className="muted small">
         Modelos de outras disciplinas (arquitetura, estrutura, luminotécnica…) sobrepostos ao principal, alinhados pelas coordenadas do projeto. Entram
         no 3D, na planta, nos cortes, nas interferências, nos ambientes e no encaixe dos pontos em paredes e lajes. O arquivo do projeto guarda o caminho
-        de cada vínculo e os reabre junto.
+        de cada vínculo e os reabre junto. Um projeto SmartEasyBIM (.seb) vinculado mostra os pontos, trechos e caixas daquele projeto (sem o IFC de
+        arquitetura dele), montados com as peças da biblioteca; use “recarregar” para trazer as alterações salvas pela outra equipe.
       </p>
 
       <section className="card link-card host">
@@ -50,7 +53,7 @@ export function VinculosPanel({ hostName, host, links, data, status, onAdd, onCh
         </div>
       </section>
 
-      {links.length === 0 && <p className="muted">Nenhum vínculo. Use “Vincular IFC…” (pode escolher vários arquivos de uma vez).</p>}
+      {links.length === 0 && <p className="muted">Nenhum vínculo. Use “Vincular IFC / SEB…” (pode escolher vários arquivos de uma vez).</p>}
 
       {links.map((l) => {
         const d = data.get(l.id);
@@ -72,6 +75,11 @@ export function VinculosPanel({ hostName, host, links, data, status, onAdd, onCh
               <b className="grow link-name" title={l.path ?? l.name}>
                 {l.name}
               </b>
+              {(l.path || l.cde) && (
+                <button className="link" title="Ler o arquivo de novo (alterações salvas pela outra equipe)" onClick={() => onReload(l.id)}>
+                  recarregar
+                </button>
+              )}
               <button className="link danger-link" onClick={() => window.confirm(`Remover o vínculo "${l.name}"?`) && onRemove(l.id)}>
                 remover
               </button>
@@ -87,7 +95,7 @@ export function VinculosPanel({ hostName, host, links, data, status, onAdd, onCh
             )}
             {d && (
               <div className="muted small">
-                {d.raw.schema} · {d.elements.length} elementos
+                {d.raw.schema === "SEB" ? "Projeto SmartEasyBIM" : d.raw.schema} · {d.elements.length} elementos
                 {d.spaces.length ? ` · ${d.spaces.length} ambiente(s)` : ""}
                 {l.discipline === "auto" && counts.length > 0 && (
                   <>
