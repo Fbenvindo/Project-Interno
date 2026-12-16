@@ -274,6 +274,15 @@ def manchas(pts: list[tuple[float, float]], celula: float, folga: int = 2, fraca
     return sorted([r for r in resultado if r[1] >= fracao_minima * total], key=lambda r: -r[1])
 
 
+def justa(caixa: Caixa, pts: list[tuple[float, float]]) -> Caixa:
+    """A caixa da mancha vem arredondada para a grade: aperta nos pontos de dentro dela."""
+    c = Caixa()
+    for x, y in pts:
+        if caixa.x0 <= x <= caixa.x1 and caixa.y0 <= y <= caixa.y1:
+            c.add(x, y)
+    return c if c.valida else caixa
+
+
 def detectar_pavimentos(msp, regras: Regras, mm_unidade: float, minimo: int = 20) -> list[Pavimento]:
     """Separa as plantas pela geometria (cada mancha contínua de linhas é uma planta) e dá a
     cada uma o nome da vista do Revit cujos blocos caem dentro dela. O ponto de inserção dos
@@ -304,32 +313,45 @@ def detectar_pavimentos(msp, regras: Regras, mm_unidade: float, minimo: int = 20
     if not base:
         return [Pavimento(vista_principal, nome_pavimento(vista_principal) if vista_principal else "", Caixa())]
 
-    grupos = manchas(base, celula)
+    grupos = manchas(base, celula, fracao_minima=0)
+    total = sum(n for _, n in grupos)
+    pequena = 0.002 * total  # mancha menor que isso não mexe na medida (linha perdida, símbolo)
     vistas = {v: pts for v, pts in pts_por_vista.items() if len(pts) >= minimo}
-    por_vista: dict[str, Caixa] = {}
+    manchas_vista: dict[str, list[tuple[Caixa, int]]] = defaultdict(list)
     sem_vista: list[Caixa] = []
-    for caixa, _n in grupos:
+    for caixa, n in grupos:
         votos = Counter()
         for v, pts in vistas.items():
             votos[v] = sum(1 for x, y in pts if caixa.distancia(x, y) <= celula)
         v = votos.most_common(1)[0][0] if votos and votos.most_common(1)[0][1] > 0 else None
-        if v is None:
+        if v is not None:
+            manchas_vista[v].append((caixa, n))
+        elif n >= 0.02 * total:
             sem_vista.append(caixa)
-            continue
+    # Toda vista com blocos vira pavimento, mesmo pequena (ex.: um anexo numa folha à parte); das
+    # manchas dela, as pequenas só contam se forem a maior que ela tem.
+    por_vista: dict[str, Caixa] = {}
+    for v, lista in manchas_vista.items():
+        maior = max(n for _, n in lista)
         c = por_vista.setdefault(v, Caixa())
-        c.add(caixa.x0, caixa.y0)
-        c.add(caixa.x1, caixa.y1)
+        for caixa, n in lista:
+            if n >= pequena or n == maior:
+                c.add(caixa.x0, caixa.y0)
+                c.add(caixa.x1, caixa.y1)
     if len(por_vista) <= 1:
         caixa = Caixa()
-        for c, _n in grupos:
-            caixa.add(c.x0, c.y0); caixa.add(c.x1, c.y1)
+        for c, n in grupos:
+            if n >= 0.02 * total:
+                caixa.add(c.x0, c.y0); caixa.add(c.x1, c.y1)
         v = next(iter(por_vista), vista_principal)
-        return [Pavimento(v, nome_pavimento(v) if v else "", caixa)]
+        return [Pavimento(v, nome_pavimento(v) if v else "", justa(caixa, base))]
     pavs = [Pavimento(v, nome_pavimento(v), c) for v, c in por_vista.items()]
     # Manchas sem blocos de nenhuma vista (uma escada, um anexo) vão para a planta mais próxima.
     for c in sem_vista:
         alvo = min(pavs, key=lambda p: p.caixa.distancia((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2))
         alvo.caixa.add(c.x0, c.y0); alvo.caixa.add(c.x1, c.y1)
+    for p in pavs:
+        p.caixa = justa(p.caixa, base)
     return sorted(pavs, key=lambda p: (p.caixa.x0, -p.caixa.y0))
 
 
