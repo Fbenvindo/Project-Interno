@@ -285,6 +285,9 @@ export function snapGeometry(prims: Prim[], drafts: DraftEntity[], extraPoints: 
       case "coordenada":
         g.points.push(e.p);
         break;
+      case "tag":
+        g.points.push(e.p, e.at);
+        break;
     }
   }
   return g;

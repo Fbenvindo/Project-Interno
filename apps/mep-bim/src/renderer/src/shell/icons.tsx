@@ -390,6 +390,13 @@ const P: Record<string, ReactNode> = {
       <circle cx="21" cy="5" r="1.4" />
     </>
   ),
+  dTag: (
+    <>
+      <rect x="3" y="14" width="6" height="6" />
+      <path d="M9 14 L13 9 H21" />
+      <path d="M14 6 H20" />
+    </>
+  ),
   dTexto: (
     <>
       <path d="M5 5 H19 M12 5 V19 M9 19 H15" />
