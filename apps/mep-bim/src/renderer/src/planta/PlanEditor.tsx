@@ -278,14 +278,19 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
     if (showCuts && (!viewDef || viewDef.kind === "planta" || viewDef.kind === "ampliacao"))
-      prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
+      prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y), exclude: viewDef?.id })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
-  const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
+  // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
+  const crop = useMemo(() => {
+    if (viewDef?.crop) return normalizeCrop(viewDef.crop);
+    const r = viewDef?.kind === "ampliacao" ? viewDef.region : undefined;
+    return r ? normalizeCrop([r.min, [r.max[0], r.min[1]], r.max, [r.min[0], r.max[1]]]) : null;
+  }, [viewDef?.crop, viewDef?.kind, viewDef?.region]);
   // Textos arrastados nesta vista (mesma chave da folha).
   const textOffsets = viewDef?.textOffsets;
   const base = useMemo(() => {
@@ -1377,22 +1382,6 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         <g dangerouslySetInnerHTML={{ __html: outlines }} />
         <g dangerouslySetInnerHTML={{ __html: mepSvg }} />
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: previewSvg(viewer.getStaticPreview()) + previewSvg(hover?.previews ?? []) + snapMarker }} />
-        {viewDef?.kind === "ampliacao" && viewDef.region && (
-          <path
-            pointerEvents="none"
-            fillRule="evenodd"
-            fill="#6b7280"
-            fillOpacity={0.28}
-            d={`M${vb.x - vb.w} ${vb.y - vb.h}h${vb.w * 3}v${vb.h * 3}h${-vb.w * 3}Z M${(
-              // Com recorte editado, a área clara acompanha o recorte (não a região original).
-              cropShown ??
-              ([viewDef.region.min, [viewDef.region.max[0], viewDef.region.min[1]], viewDef.region.max, [viewDef.region.min[0], viewDef.region.max[1]]] as P2[])
-            )
-              .map((q) => T.to(q))
-              .map((q) => `${q[0]} ${-q[1]}`)
-              .join(" L")}Z`}
-          />
-        )}
         {cropShown && (
           <polygon
             pointerEvents="none"

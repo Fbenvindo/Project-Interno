@@ -340,12 +340,14 @@ const MARK = "#111827";
  * Os cortes aparecem em todas as plantas e ampliações (qualquer pavimento e seção); as ampliações e
  * isométricos, no pavimento deles (nas plantas de documentação, só os de documentação).
  */
-export function viewMarkers(views: ViewDef[], storey: string, scale: number, opts: { all?: boolean; same?: (a: string, b: string) => boolean } = {}): Prim[] {
+export function viewMarkers(views: ViewDef[], storey: string, scale: number, opts: { all?: boolean; same?: (a: string, b: string) => boolean; exclude?: string } = {}): Prim[] {
   const m = scale / 1000;
   const out: Prim[] = [];
   const base = { layer: "ANOT-VISTAS", color: MARK };
   const same = opts.same ?? ((x: string, y: string) => x === y);
   for (const v of views) {
+    // A ampliação não mostra a própria marca (só as das outras vistas).
+    if (v.id === opts.exclude) continue;
     // Cortes: em qualquer vista (todos os pavimentos, trabalho e documentação), pois atravessam o edifício.
     if (!opts.all && v.section !== "documentacao" && v.kind !== "corte") continue;
     const region = v.kind === "ampliacao" ? v.region : v.kind === "isometrico" ? v.iso?.region : undefined;
