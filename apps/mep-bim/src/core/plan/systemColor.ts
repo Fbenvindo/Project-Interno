@@ -3,6 +3,7 @@
 import type { Discipline } from "../types";
 import { RUN_TYPE_BY_ID, type Run } from "../runs";
 import { PRINT_COLOR } from "./drawing";
+import { systemOf } from "../systemCatalog";
 
 export interface SystemColor {
   /** Nome do sistema na legenda. */
@@ -68,7 +69,9 @@ export function runSystemColor(
   const t = RUN_TYPE_BY_ID[run.typeId];
   if (!t) return null;
   const rules = RULES[t.discipline] ?? [];
-  for (const name of [run.system, t.system]) {
+  // Sistema do catálogo: a palavra-chave dele decide (RES = recalque de esgoto, não água fria).
+  const hint = systemOf(run.system)?.hint;
+  for (const name of [hint, run.system, t.system]) {
     if (!name?.trim()) continue;
     const r = rules.find((x) => x.test.test(name));
     if (r) return { label: r.label, color: r.color };
