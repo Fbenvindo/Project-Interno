@@ -11,5 +11,6 @@ contextBridge.exposeInMainWorld('cde', {
   restart: () => ipcRenderer.invoke('cde:restart'),
   linkGestao: (url) => ipcRenderer.invoke('cde:linkGestao', url),
   unlinkGestao: () => ipcRenderer.invoke('cde:unlinkGestao'),
+  setLimpeza: (ajustes) => ipcRenderer.invoke('cde:setLimpeza', ajustes),
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
 });

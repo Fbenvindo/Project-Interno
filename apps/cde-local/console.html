@@ -67,6 +67,21 @@
       </div>
 
       <div class="card">
+        <h2>Limpeza de DWG</h2>
+        <div id="limpezaInfo" class="muted"></div>
+        <div style="display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; margin-top: 8px">
+          <label for="limpezaRaiz">Pasta dos projetos</label>
+          <input id="limpezaRaiz" placeholder="\\srv-int\INTERATIVA\Projetos de Instalações\Projetos Correntes" style="font: inherit; padding: 5px 8px; border: 1px solid #d1d5db; border-radius: 6px" />
+          <label for="limpezaOda">ODA File Converter</label>
+          <input id="limpezaOda" placeholder="C:\Program Files\ODA\ODAFileConverter 26.10.0\ODAFileConverter.exe" style="font: inherit; padding: 5px 8px; border: 1px solid #d1d5db; border-radius: 6px" />
+          <label for="limpezaPython">Python</label>
+          <input id="limpezaPython" placeholder="python" style="font: inherit; padding: 5px 8px; border: 1px solid #d1d5db; border-radius: 6px" />
+        </div>
+        <div class="row" style="margin-top: 8px"><button id="saveLimpeza">Salvar</button></div>
+        <p class="muted">O SmartEasyWEB lista os DWGs da pasta Terceiros de cada empreendimento e grava as plantas limpas na pasta A-. Use o caminho de rede (\\srv-int\…), não a letra da unidade.</p>
+      </div>
+
+      <div class="card">
         <h2>Configuração</h2>
         <div class="row">
           <label>Porta <input type="number" id="port" min="1024" max="65535" /></label>
@@ -105,6 +120,16 @@
         $('gestaoInfo').textContent = g.url ? `Ligado a ${g.url} · chave ${g.impressao} · desde ${new Date(g.ligadoEm).toLocaleString('pt-BR')}` : 'Não ligado a um SmartEasyWEB.';
         if (document.activeElement !== $('gestaoUrl') && !$('gestaoUrl').value) $('gestaoUrl').value = g.url || '';
         $('unlinkGestao').disabled = !g.url;
+        const l = s.limpeza;
+        $('saveLimpeza').disabled = !l;
+        if (l) {
+          for (const [id, k] of [['limpezaRaiz', 'raiz'], ['limpezaOda', 'oda'], ['limpezaPython', 'python']])
+            if (document.activeElement !== $(id)) $(id).value = l[k] || '';
+          $('limpezaInfo').textContent = [
+            l.raizOk ? 'Pasta dos projetos encontrada.' : 'Pasta dos projetos não encontrada.',
+            l.odaOk ? 'ODA File Converter encontrado.' : 'Sem o ODA File Converter: só DXF.',
+          ].join(' ');
+        }
       }
       const act = (fn) => async () => {
         try {
@@ -121,6 +146,7 @@
       $('savePort').onclick = act(() => window.cde.setPort($('port').value));
       $('linkGestao').onclick = act(() => window.cde.linkGestao($('gestaoUrl').value));
       $('unlinkGestao').onclick = act(() => confirm('Desligar do SmartEasyWEB? O servidor deixa de aceitar os arquivos dele até ligar de novo.') && window.cde.unlinkGestao());
+      $('saveLimpeza').onclick = act(() => window.cde.setLimpeza({ raiz: $('limpezaRaiz').value, oda: $('limpezaOda').value, python: $('limpezaPython').value }));
       $('autostart').onchange = act(() => window.cde.setAutostart($('autostart').checked));
       window.cde.onState(render);
       window.cde.state().then(render);

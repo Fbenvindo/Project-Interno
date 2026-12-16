@@ -11,7 +11,7 @@ function lanAddresses() {
 }
 
 async function startServer({ dataDir, port = 4000, host = '0.0.0.0', webDir }) {
-  const { app, db, clash, gestao, clashV2 } = await createApp({ dataDir, webDir });
+  const { app, db, clash, gestao, clashV2, limpeza } = await createApp({ dataDir, webDir });
   const server = await new Promise((resolve, reject) => {
     const s = app.listen(port, host, () => resolve(s));
     s.on('error', reject);
@@ -21,11 +21,13 @@ async function startServer({ dataDir, port = 4000, host = '0.0.0.0', webDir }) {
     port: actualPort,
     db,
     gestao,
+    limpeza,
     urls: [`http://localhost:${actualPort}`, ...lanAddresses().map((a) => `http://${a}:${actualPort}`)],
     hostUrl: `http://${os.hostname()}:${actualPort}`,
     close: async () => {
       await clash.stop();
       await clashV2.stop();
+      await limpeza.stop();
       return new Promise((resolve) => {
         server.close(() => {
           db.close();

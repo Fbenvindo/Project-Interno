@@ -715,7 +715,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     regras = Regras(a.regras)
     nomes = json.loads(a.nomes) if a.nomes else None
-    log = (lambda *_: None) if a.json else print
+    # Com --json, o andamento vai para o stderr (o servidor CDE mostra na tela) e o resultado, para o stdout.
+    log = (lambda m: print(m, file=sys.stderr, flush=True)) if a.json else print
     resultados = []
     for f in a.entrada:
         try:

@@ -37,6 +37,12 @@ O que não tem regra (portas, janelas, pisos, pilares, eixos) fica no layer orig
 aparecem no relatório em `layers_sem_regra` e `blocos_sem_regra`. Para classificar um deles,
 acrescente o padrão em `regras.json`.
 
+## Pelo SmartEasyWEB
+
+O uso normal é pela tela *Gestão Técnica → Limpeza de DWG* do empreendimento. O servidor CDE roda
+este script. A preparação do servidor está no README do `cde-local`, seção "Limpeza de DWG de
+arquitetura".
+
 ## Instalação no servidor
 
 1. Instale o Python 3.10 ou mais novo.

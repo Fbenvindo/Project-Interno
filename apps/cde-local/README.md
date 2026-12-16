@@ -105,6 +105,33 @@ vale para uma operação, num arquivo, por pouco tempo.
   passa a abrir o SmartEasyWEB. Os dados antigos continuam na pasta; para consultá-los, inicie com
   a variável `CDE_LEGADO=1`.
 
+## Limpeza de DWG de arquitetura
+
+No SmartEasyWEB, em *Gestão Técnica → Limpeza de DWG*, o empreendimento escolhe as plantas de
+arquitetura da pasta `Terceiros` da pasta do empreendimento. O servidor roda a limpeza
+(`limpeza-dwg/`) numa fila, um arquivo de cada vez, e grava `A-<pavimento>.dwg` na pasta `A-`.
+As regras da limpeza estão em `limpeza-dwg/README.md`.
+
+Para preparar o servidor:
+
+1. Instale o Python 3.10 ou mais novo.
+2. Instale as dependências:
+   ```bat
+   pip install -r limpeza-dwg\requirements.txt
+   ```
+3. Instale o ODA File Converter (gratuito). Sem ele, a limpeza só lê e grava DXF.
+4. No painel do SmartEasyBIM CDE, em **Limpeza de DWG**, informe e salve:
+   - a pasta dos projetos, pelo caminho de rede (ex.: `\\srv-int\...\Projetos Correntes`);
+   - o caminho do `ODAFileConverter.exe`;
+   - o comando do Python.
+
+   Sem o painel, use as variáveis `LIMPEZA_RAIZ`, `ODA_FILE_CONVERTER` e `LIMPEZA_PYTHON`.
+
+Detalhes do funcionamento:
+- A pasta do empreendimento é sugerida pelo código (`643` → `643-hdauf-hbsaude`).
+- Rodar de novo a limpeza de um arquivo substitui o `A-` gerado antes.
+- Os arquivos da pasta `A-` podem ser renomeados pela tela do SmartEasyWEB.
+
 ## Dados e backup
 
 Por padrão os dados ficam em `Documentos\SmartEasyBIM CDE`; dá para trocar a pasta no painel. A
