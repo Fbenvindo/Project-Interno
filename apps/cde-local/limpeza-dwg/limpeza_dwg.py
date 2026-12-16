@@ -365,9 +365,9 @@ def escolher_escala(largura_mm: float, altura_mm: float, regras: Regras) -> int:
 
 
 def altura_texto(escala: int, regras: Regras, titulo: bool = False) -> float:
+    """Altura no desenho (mm) para o texto sair impresso com a altura das regras."""
     t = regras.texto
-    base = t["altura_titulo_mm"] if titulo else t["altura_mm"]
-    return base * escala / t["escala_referencia"]
+    return (t["altura_titulo_impressa_mm"] if titulo else t["altura_impressa_mm"]) * escala
 
 
 def preparar_camadas(doc, regras: Regras):

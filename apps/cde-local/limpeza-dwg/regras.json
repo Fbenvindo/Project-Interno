@@ -12,10 +12,9 @@
     "fonte": "Arial",
     "arquivo_fonte": "arial.ttf",
     "estilo": "A-ARIAL",
-    "altura_mm": 18,
-    "altura_titulo_mm": 50,
-    "escala_referencia": 1000,
-    "_altura": "Altura no desenho (mm) = altura_mm x escala / escala_referencia. Ex.: 1:1000 -> 18 mm; 1:100 -> 1,8 mm."
+    "altura_impressa_mm": 1.8,
+    "altura_titulo_impressa_mm": 5.0,
+    "_altura": "Altura impressa (régua 18 = 1,8 mm; título 5 mm), igual em qualquer escala. No desenho (mm): altura impressa x escala. Ex.: 1:50 -> 90 mm; 1:125 -> 225 mm; 1:1000 -> 1800 mm."
   },
 
   "folha": {

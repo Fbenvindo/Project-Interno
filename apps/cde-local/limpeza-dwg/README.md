@@ -28,8 +28,9 @@ do escritório, ao lado do servidor CDE, sem AutoCAD.
 
    Dentro dos blocos movidos, tudo passa para o layer 0 com cor *ByBlock*. Assim o bloco assume
    a cor do layer novo.
-5. **Ajusta os textos:** Arial, com altura proporcional à escala (`texto` em `regras.json`). Insere
-   o título do pavimento abaixo da planta.
+5. **Ajusta os textos:** Arial, saindo impressos com 1,8 mm (régua 18) em qualquer escala; no
+   desenho, a altura é 1,8 mm x escala (1:50 -> 90 mm). O título do pavimento, abaixo da planta,
+   sai com 5 mm impressos (`texto` em `regras.json`).
 6. **Grava** `A-<pavimento>.dwg` na pasta de saída: a pasta `A-` do empreendimento.
 
 O que não tem regra (portas, janelas, pisos, pilares, eixos) fica no layer original. Esses itens

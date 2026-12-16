@@ -53,6 +53,12 @@ class TestLimpeza(unittest.TestCase):
         self.assertEqual(r.categoria("G-ANNO-DIMS", "Elevações de ponto - Spot elevation - Planta-302740-02 LAYOUT PAV_ TIPO"), "cota_nivel")
         self.assertEqual(r.categoria("G-ANNO-SYMB", "Corte - M_Final do corte - Preenchido-1-TIPO"), "remover")
 
+    def test_altura_texto_impressa(self):
+        r = L.Regras()
+        self.assertAlmostEqual(L.altura_texto(50, r), 90)
+        self.assertAlmostEqual(L.altura_texto(125, r), 225)
+        self.assertAlmostEqual(L.altura_texto(50, r, titulo=True), 250)
+
     def test_escala_a0(self):
         r = L.Regras()
         self.assertEqual(L.escolher_escala(32000, 36000, r), 50)
@@ -73,6 +79,10 @@ class TestLimpeza(unittest.TestCase):
             textos = sorted((e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()) for e in msp.query("TEXT MTEXT"))
             self.assertEqual(textos, ["+0,15", "25.00 m²", "PAV. TIPO", "SALA"])
             self.assertTrue(all(e.dxf.layer == "a-textos" for e in msp.query("TEXT MTEXT")))
+            # Planta de 20 m -> 1:25; texto 1,8 mm impresso = 45 mm no desenho (mm).
+            esc = next(p["escala"] for p in res["pavimentos"] if p["nome"] == "PAV. TIPO")
+            sala = next(e for e in msp.query("MTEXT") if e.plain_text() == "SALA")
+            self.assertAlmostEqual(sala.dxf.char_height, 1.8 * esc)
             # Só os blocos do pavimento TIPO ficaram, nos layers novos.
             layers = {e.dxf.layer for e in msp.query("INSERT")}
             self.assertEqual(layers, {"a-layout", "a-hidraulica"})
