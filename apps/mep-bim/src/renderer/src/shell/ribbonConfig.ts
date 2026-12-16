@@ -2,8 +2,23 @@
 import type { DraftCmd } from "../desenho/useDraftTool";
 import type { ArchKind } from "../../../core/arch";
 
-export type TopTab = "arquivo" | "criar" | "modificar" | "geral" | "modelo" | "arquitetura" | "estrutura" | "programa" | "eletrica" | "hidraulica" | "incendio" | "climatizacao" | "pranchas";
-export type DisciplineTab = "eletrica" | "hidraulica" | "incendio" | "climatizacao";
+export type TopTab =
+  | "arquivo"
+  | "criar"
+  | "modificar"
+  | "geral"
+  | "modelo"
+  | "arquitetura"
+  | "estrutura"
+  | "programa"
+  | "eletrica"
+  | "eletronica"
+  | "hidraulica"
+  | "incendio"
+  | "climatizacao"
+  | "coordenacao"
+  | "pranchas";
+export type DisciplineTab = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "climatizacao";
 
 export const TOP_TABS: { id: TopTab; label: string }[] = [
   { id: "arquivo", label: "Arquivo" },
@@ -15,11 +30,37 @@ export const TOP_TABS: { id: TopTab; label: string }[] = [
   { id: "estrutura", label: "Estrutura" },
   { id: "programa", label: "Programa" },
   { id: "eletrica", label: "Elétrica" },
+  { id: "eletronica", label: "Sist. eletrônicos" },
   { id: "hidraulica", label: "Hidráulica" },
   { id: "incendio", label: "Incêndio" },
   { id: "climatizacao", label: "Climatização" },
+  { id: "coordenacao", label: "Coordenação" },
   { id: "pranchas", label: "Pranchas" },
 ];
+
+// ---- Disciplina de trabalho (escolhida ao entrar no aplicativo) ------------------------------
+
+export type Workspace = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "hvac" | "coordenacao" | "geral";
+
+/** Menus de qualquer disciplina. */
+export const COMMON_TABS: TopTab[] = ["arquivo", "criar", "modificar", "geral", "modelo", "pranchas"];
+
+export const WORKSPACES: { id: Workspace; label: string; hint: string; tab: TopTab | null }[] = [
+  { id: "eletrica", label: "Elétrica", hint: "Pontos, entrada de energia, infraestrutura e circuitos", tab: "eletrica" },
+  { id: "eletronica", label: "Sistemas eletrônicos", hint: "Dados, comunicação, SDAI, controle de acesso, CFTV…", tab: "eletronica" },
+  { id: "hidraulica", label: "Hidráulica", hint: "Água fria e quente, esgoto, pluvial e gás", tab: "hidraulica" },
+  { id: "incendio", label: "Incêndio", hint: "Sprinklers, hidrantes, bombas e rede", tab: "incendio" },
+  { id: "hvac", label: "HVAC", hint: "Distribuição de ar, equipamentos e rede frigorífica", tab: "climatizacao" },
+  { id: "coordenacao", label: "Coordenação", hint: "Interferências, quantitativos, referências e gestão", tab: "coordenacao" },
+  { id: "geral", label: "Geral", hint: "Todas as funcionalidades", tab: null },
+];
+
+/** Menus mostrados na disciplina de trabalho: os comuns e o da disciplina (Geral: todos). */
+export function tabsFor(ws: Workspace): TopTab[] {
+  if (ws === "geral") return TOP_TABS.map((t) => t.id);
+  const own = WORKSPACES.find((w) => w.id === ws)?.tab;
+  return TOP_TABS.map((t) => t.id).filter((id) => COMMON_TABS.includes(id) || id === own);
+}
 
 /** Ferramenta ativa: define o painel da direita e o modo de edição. */
 export type ToolSpec =
@@ -114,6 +155,13 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     text: "#B45309",
     groups: ["Iluminação", "Tomadas e comandos", "Entrada de energia", "Telecom e segurança"],
     runs: ["eletroduto-pvc", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-pead", "eletrocalha", "perfilado", "barramento-gimi-bxe-cu", "barramento-gimi-bxe-al", "barramento-schneider-kta", "barramento-bbtec-espacada", "barramento-novemp-mbi", "barramento-cobre", "barramento-aluminio", "eletroduto-dados"],
+  },
+  eletronica: {
+    label: "Sistemas eletrônicos",
+    color: "#7C3AED",
+    text: "#6D28D9",
+    groups: ["Telecom e segurança", "Incêndio"],
+    runs: ["eletroduto-dados", "eletroduto-pvc", "eletroduto-flexivel", "eletroduto-flexivel-reforcado", "eletroduto-aco-eletrolitico", "eletroduto-aco", "eletroduto-pead", "eletrocalha", "perfilado"],
   },
   hidraulica: {
     label: "Hidráulica",
@@ -381,14 +429,6 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       ],
     },
     {
-      label: "Telecom",
-      buttons: [
-        loc("dados", "Dados / TV", "dados", "ponto-dados"),
-        loc("wifi", "Wi-Fi", "wifi", "access-point"),
-        loc("cftv", "CFTV", "camera", "camera-cftv"),
-      ],
-    },
-    {
       label: "Infraestrutura",
       buttons: [
         run("eletroduto", "Eletroduto rígido", "eletroduto", "eletroduto-pvc"),
@@ -413,6 +453,59 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         { key: "novo-fluxograma", label: "Novo fluxograma", icon: "fluxoNovo", action: "novoFluxograma", needsModel: true },
         { key: "perfil-el", label: "Perfil do empreendimento", icon: "predio", tool: { kind: "perfil" } },
       ],
+    },
+  ],
+  eletronica: [
+    {
+      label: "Dados e comunicação",
+      buttons: [
+        loc("dados", "Dados", "dados", "ponto-dados"),
+        loc("tv", "TV", "dados", "ponto-tv"),
+        loc("wifi", "Wi-Fi", "wifi", "access-point"),
+      ],
+    },
+    {
+      label: "Segurança",
+      buttons: [loc("cftv", "CFTV", "camera", "camera-cftv")],
+    },
+    {
+      label: "SDAI",
+      buttons: [
+        loc("el-detector", "Detector", "detector", "detector-fumaca"),
+        loc("el-acionador", "Acionador", "acionador", "acionador-manual"),
+        loc("el-sirene", "Sirene", "sirene", "sirene"),
+      ],
+    },
+    {
+      label: "Infraestrutura",
+      buttons: [
+        run("el-eletroduto-dados", "Eletroduto de dados", "eletroduto", "eletroduto-dados"),
+        run("el-eletroduto", "Eletroduto rígido", "eletroduto", "eletroduto-pvc"),
+        run("el-eletroduto-flex", "Eletroduto flexível", "eletrodutoFlex", "eletroduto-flexivel"),
+        run("el-eletrocalha", "Eletrocalha", "eletrocalha", "eletrocalha"),
+        run("el-perfilado", "Perfilado", "perfilado", "perfilado"),
+      ],
+    },
+  ],
+  coordenacao: [
+    {
+      label: "Compatibilização",
+      buttons: [
+        { key: "c-interferencias", label: "Interferências", icon: "interferencias", tool: { kind: "interferencias" }, needsModel: true },
+        { key: "c-quantitativos", label: "Quantitativos", icon: "quantitativos", tool: { kind: "quantitativos" }, needsModel: true },
+      ],
+    },
+    {
+      label: "Referências",
+      buttons: [
+        { key: "c-vinculos", label: "Vínculos IFC", icon: "vinculo", tool: { kind: "vinculos" }, needsModel: true },
+        { key: "c-coordenadas", label: "Coordenadas", icon: "coordenadas", tool: { kind: "coordenadas" }, needsModel: true },
+        { key: "c-fundos", label: "Fundos DWG", icon: "planta", tool: { kind: "fundos" }, needsModel: true },
+      ],
+    },
+    {
+      label: "Gestão (ISO 19650)",
+      buttons: [{ key: "c-gestao", label: "Documentos e emissões", icon: "quantitativos", tool: { kind: "gestao" }, needsModel: true }],
     },
   ],
   hidraulica: [

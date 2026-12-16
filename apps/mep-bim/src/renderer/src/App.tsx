@@ -95,7 +95,8 @@ import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
 import { addToGroup, finishEdit, groupBlocks, instanceOfGuid } from "../../core/groups";
 import { deserializeProject, serializeProject } from "../../core/project";
-import { DISCIPLINE_TABS, TOP_TABS, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab } from "./shell/ribbonConfig";
+import { DISCIPLINE_TABS, TOP_TABS, WORKSPACES, tabsFor, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab, type Workspace } from "./shell/ribbonConfig";
+import { WorkspacePicker, workspaceColor } from "./shell/WorkspacePicker";
 
 type View = "planta" | "3d" | "prancha" | "fluxograma" | "vazio";
 type TabView = Exclude<View, "vazio">;
@@ -107,6 +108,15 @@ const fmtLevel = (z: number) => `${z >= 0 ? "+" : "−"}${Math.abs(z).toFixed(2)
 type Theme = "claro" | "escuro";
 
 const THEME_KEY = "smarteasybim.tema";
+const WORKSPACE_KEY = "smarteasybim.disciplina";
+function readWorkspace(): Workspace | null {
+  try {
+    const w = localStorage.getItem(WORKSPACE_KEY);
+    return WORKSPACES.some((x) => x.id === w) ? (w as Workspace) : null;
+  } catch {
+    return null;
+  }
+}
 function readTheme(): Theme {
   try {
     return localStorage.getItem(THEME_KEY) === "escuro" ? "escuro" : "claro";
@@ -196,6 +206,11 @@ export function App() {
 
   // Casca: aba superior, ferramenta ativa, vista central, painéis e tema.
   const [top, setTop] = useState<TopTab>("arquivo");
+  /** Disciplina de trabalho: escolhida na entrada do aplicativo (a última fica marcada). */
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [lastWorkspace] = useState<Workspace | null>(readWorkspace);
+  const [pickingWorkspace, setPickingWorkspace] = useState(true);
+  const visibleTabs = useMemo(() => TOP_TABS.filter((t) => tabsFor(workspace ?? "geral").includes(t.id)), [workspace]);
   const toolCounter = useRef(0);
   const [tool, setToolState] = useState<Tool>({ kind: "propriedades", n: 0 });
   /** Disciplina em que a ferramenta foi escolhida (filtra biblioteca e tipos de trecho). */
@@ -427,6 +442,23 @@ export function App() {
       else if (t !== "arquivo" && t !== top) chooseTool({ kind: "propriedades" });
     },
     [chooseTool, top],
+  );
+
+  const chooseWorkspace = useCallback(
+    (w: Workspace) => {
+      setWorkspace(w);
+      setPickingWorkspace(false);
+      try {
+        localStorage.setItem(WORKSPACE_KEY, w);
+      } catch {
+        /* armazenamento indisponível */
+      }
+      // Abre no menu da disciplina (Geral: no Arquivo); menu atual fora da disciplina volta ao Arquivo.
+      const own = WORKSPACES.find((x) => x.id === w)?.tab;
+      if (own) chooseTop(own);
+      else if (!tabsFor(w).includes(top)) chooseTop("arquivo");
+    },
+    [chooseTop, top],
   );
 
   // ---- Tema ------------------------------------------------------------------
@@ -2411,12 +2443,18 @@ export function App() {
           </span>
         </div>
         <nav className="top-nav" aria-label="Disciplinas">
-          {TOP_TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button key={t.id} className={`top-tab ${top === t.id ? "active" : ""}`} onClick={() => chooseTop(t.id)}>
               {t.label}
             </button>
           ))}
         </nav>
+        {workspace && (
+          <button className="ws-chip" onClick={() => setPickingWorkspace(true)} title="Trocar a disciplina de trabalho">
+            <span className="ws-dot" style={{ background: workspaceColor(workspace) }} />
+            {WORKSPACES.find((x) => x.id === workspace)?.label}
+          </button>
+        )}
         <div className="spacer" />
         <div className="project-title" title={fileName ?? ""}>
           {model ? (
@@ -3037,6 +3075,7 @@ export function App() {
             )}
             {pecasArq && model && <PecasArquitetura model={model} store={store} onClose={() => setPecasArq(false)} onSelect={selectPoints} onMessage={files.setMessage} />}
             {dwgDialog && <NovoProjetoDwg onCancel={() => setDwgDialog(false)} onCreate={createDwgProject} />}
+            {pickingWorkspace && <WorkspacePicker current={workspace ?? lastWorkspace} onChoose={chooseWorkspace} onCancel={workspace ? () => setPickingWorkspace(false) : null} />}
             {progress && (
               <div className="overlay">
                 <div className="spinner" />
