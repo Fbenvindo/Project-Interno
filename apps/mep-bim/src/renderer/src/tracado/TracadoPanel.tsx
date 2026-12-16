@@ -36,6 +36,8 @@ import {
   type RunType,
 } from "../../../core/runs";
 import type { ElementInfo, Vec3 } from "../../../core/types";
+import type { Discipline } from "../../../core/types";
+import { defaultSystemCode, SYSTEM_BY_CODE, systemsFor, systemText, tagPrefixFor } from "../../../core/systemCatalog";
 import { levelBelow,
   BOX_REASON_LABEL,
   boxElementId,
@@ -146,7 +148,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const type = RUN_TYPE_BY_ID[typeId];
   const [sizeLabel, setSizeLabel] = useState(type.defaultSize);
   const size = type.sizes.find((s) => s.label === sizeLabel) ?? type.sizes[0];
-  const [system, setSystem] = useState(type.system);
+  const [system, setSystem] = useState(defaultSystem(type));
   const [circuit, setCircuit] = useState("");
   const [slope, setSlope] = useState(type.slopeFor?.(size) ?? 0);
   const [workElevation, setWorkElevation] = useState(2.8);
@@ -201,7 +203,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     const s = keepWidth != null ? nearestSize(t, keepWidth) : t.sizes.find((x) => x.label === t.defaultSize)!;
     setTypeId(id);
     setSizeLabel(s.label);
-    setSystem(t.system);
+    setSystem(defaultSystem(t));
     setSlope(t.slopeFor?.(s) ?? 0);
     // Cada rede tem as suas formas de instalação: se a atual não vale para ela, usa a padrão.
     setInstall((cur) => (typeAllowed(t, cur.mode) ? cur : defaultInstallFor(t)));
@@ -253,7 +255,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   }, [typeIds]);
   // Sistema de iluminação ou pontos de iluminação selecionados para ligar: entreforro.
   useEffect(() => {
-    if (/ilumina/i.test(system)) lightingDefault();
+    // Só iluminação (EIL): "iluminação e tomadas" (EIT) não leva ao entreforro.
+    if (/ilumina/i.test(system) && !/tomada/i.test(system)) lightingDefault();
   }, [system, lightingDefault]);
   useEffect(() => {
     if (selectedPoints.length && selectedPoints.every(isLightingPoint)) lightingDefault();
@@ -627,7 +630,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         id: newRunId(),
         guid: newGuid(),
         typeId: runType.id,
-        tag: nextRunTag(store.runs, runType.tagPrefix),
+        tag: nextRunTag(store.runs, tagPrefixFor(L.system, runType.tagPrefix)),
         size: runSize,
         system: L.system.trim(),
         slope: L.slope,
@@ -665,7 +668,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         id: newRunId(),
         guid: newGuid(),
         typeId: L.type.id,
-        tag: nextRunTag(store.runs, L.type.tagPrefix),
+        tag: nextRunTag(store.runs, tagPrefixFor(L.system, L.type.tagPrefix)),
         size: L.size,
         system: L.system.trim(),
         slope: 0,
@@ -705,7 +708,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         id: newRunId(),
         guid: newGuid(),
         typeId: L.type.id,
-        tag: nextRunTag(all, L.type.tagPrefix),
+        tag: nextRunTag(all, tagPrefixFor(L.system, L.type.tagPrefix)),
         size: L.size,
         system: L.system.trim(),
         slope: L.slope,
@@ -1106,7 +1109,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
           )}
         </div>
         <datalist id="systems-list-run">
-          {systems.map((s) => (
+          {systemOptions(type.discipline, systems).map((s) => (
             <option key={s} value={s} />
           ))}
         </datalist>
@@ -1500,7 +1503,10 @@ function RunEditor({
         )}
         <label>
           Sistema
-          <input list="systems-list-run-edit" value={commonSystem} placeholder={commonSystem ? "" : "(vários)"} onChange={(e) => store.updateRuns(ids, () => ({ system: e.target.value }), "system")} />
+          <input list="systems-list-run-edit" value={commonSystem} placeholder={commonSystem ? "" : "(vários)"} onChange={(e) => {
+                const tags = retagForSystem(runs, store.runs, e.target.value);
+                store.updateRuns(ids, (r) => ({ system: e.target.value, ...(tags.has(r.id) ? { tag: tags.get(r.id)! } : {}) }), "system");
+              }} />
         </label>
         {circuits && (
           <label>
@@ -1514,7 +1520,7 @@ function RunEditor({
         )}
       </div>
       <datalist id="systems-list-run-edit">
-        {systems.map((s) => (
+        {systemOptions(t.discipline, systems).map((s) => (
           <option key={s} value={s} />
         ))}
       </datalist>
@@ -1700,4 +1706,38 @@ function InstallChooser({
       </div>
     </div>
   );
+}
+
+/** Sistema inicial do tipo de trecho: o do catálogo do escritório (ex.: "AFG - …"), senão o do tipo. */
+function defaultSystem(t: RunType): string {
+  const code = defaultSystemCode(t.id, t.discipline);
+  return code ? systemText(SYSTEM_BY_CODE[code]) : t.system;
+}
+
+/** Sugestões do campo Sistema: os do catálogo para a disciplina e os já usados no projeto. */
+function systemOptions(discipline: Discipline, used: string[]): string[] {
+  const cat = systemsFor(discipline).map(systemText);
+  return [...cat, ...used.filter((x) => !cat.includes(x))];
+}
+
+/**
+ * Trocar o sistema troca a etiqueta automática (sigla-número) pela da nova sigla; etiquetas
+ * editadas à mão ficam como estão.
+ */
+function retagForSystem(sel: Run[], all: Run[], next: string): Map<number, string> {
+  const out = new Map<number, string>();
+  const pool = all.filter((r) => !sel.some((x) => x.id === r.id));
+  for (const r of sel) {
+    const t = RUN_TYPE_BY_ID[r.typeId];
+    const oldPrefix = tagPrefixFor(r.system, t.tagPrefix);
+    const newPrefix = tagPrefixFor(next, t.tagPrefix);
+    if (oldPrefix === newPrefix || !new RegExp(`^${oldPrefix}-\\d+$`).test(r.tag)) {
+      pool.push(r);
+      continue;
+    }
+    const tag = nextRunTag(pool, newPrefix);
+    out.set(r.id, tag);
+    pool.push({ ...r, tag });
+  }
+  return out;
 }
