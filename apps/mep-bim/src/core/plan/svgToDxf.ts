@@ -77,6 +77,13 @@ function aci(color: string | undefined): number {
 
 const num = (v: string | undefined, d = 0) => (v == null || v === "" ? d : Number(v));
 const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
+/**
+ * Estilo de texto STANDARD em Arial (TrueType), a mesma fonte da folha no app: sem ele o AutoCAD usa
+ * a txt.shx, mais larga e sem alguns caracteres (o travessão vira "?").
+ */
+export function textStyleTable(font = "arial.ttf"): string[] {
+  return ["0", "TABLE", "2", "STYLE", "70", "1", "0", "STYLE", "2", "STANDARD", "70", "0", "40", "0", "41", "1", "50", "0", "71", "0", "42", "2.5", "3", font, "4", "", "0", "ENDTAB"];
+}
 const dxfText = (s: string) => s.replace(/[^\x20-\x7E]/g, (c) => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
 
 interface Frame {
@@ -170,7 +177,7 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
 
   const stack: { tag: string; f: Frame }[] = [];
   let cur: Frame = { m: I, layer: "FOLHA" };
-  let pendingText: { attrs: Record<string, string>; f: Frame; body: string } | null = null;
+  let pendingText: { attrs: Record<string, string>; f: Frame; body: string; halo?: boolean } | null = null;
   const re = /<(\/?)([a-zA-Z]+)((?:\s+[^\s=>/]+="[^"]*")*)\s*(\/?)>|([^<]+)/g;
   let viewN = 0;
   for (const m of svg.matchAll(re)) {
@@ -187,8 +194,9 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
     }
     if (close) {
       if (tag === "text" && pendingText) {
-        const { attrs: a, f, body } = pendingText;
+        const { attrs: a, f, body, halo: isHalo } = pendingText;
         pendingText = null;
+        if (isHalo) continue;
         const size = num(a["font-size"], 3);
         const parts = body.split("\u0001").filter((s, i) => i > 0 || s.trim());
         let y = num(a.y);
@@ -241,13 +249,21 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
     }
     if (tag === "text") {
       if (self) continue;
-      pendingText = { attrs, f, body: "" };
+      // Halo branco sob o texto (legibilidade na tela): no DXF ficaria um texto duplicado.
+      const halo = attrs["paint-order"] === "stroke" && /^#?(fff|ffffff|white)$/i.test(attrs.stroke ?? "");
+      pendingText = { attrs, f, body: "", halo };
       continue;
     }
     if (tag === "line") {
       line([num(attrs.x1), num(attrs.y1)], [num(attrs.x2), num(attrs.y2)], f, color, dash);
     } else if (tag === "rect") {
-      if (!stroke) continue; // fundo branco da folha
+      const [x0, y0, w0, h0] = [num(attrs.x), num(attrs.y), num(attrs.width), num(attrs.height)];
+      // Fundo branco da folha: vira o limite do papel (linha de corte), na camada FOLHA-LIMITE.
+      if (!stroke && f.layer === "FOLHA" && x0 === 0 && y0 === 0 && Math.abs(h0 - sheetH) < 0.01) {
+        poly([[0, 0], [w0, 0], [w0, h0], [0, h0]], true, { ...f, layer: "FOLHA-LIMITE" }, 7, false);
+        continue;
+      }
+      if (!stroke) continue;
       const [x, y, w, h] = [num(attrs.x), num(attrs.y), num(attrs.width), num(attrs.height)];
       poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true, f, color, dash);
     } else if (tag === "polyline" || tag === "polygon") {
@@ -309,6 +325,7 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
     h(49, -1);
   }
   h(0, "ENDTAB");
+  out.push(...textStyleTable());
   h(0, "TABLE");
   h(2, "LAYER");
   h(70, layers.size);

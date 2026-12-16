@@ -5,6 +5,7 @@
 import type { PlanDrawing, Prim } from "./drawing";
 import type { P2 } from "./section";
 import { toMap, type MapConversion } from "../georef";
+import { textStyleTable } from "./svgToDxf";
 
 /** Cor ACI por prefixo de camada. */
 const ACI: Record<string, number> = { ARQ: 8, EST: 8, ELE: 30, HID: 5, INC: 1, TEL: 6, HVAC: 3, GAS: 2, MEP: 4, OUT: 9 };
@@ -96,6 +97,7 @@ export function exportDxf(drawing: PlanDrawing, opts: DxfOptions = {}): string {
   g(49, dash);
   g(49, -gap);
   g(0, "ENDTAB");
+  out.push(...textStyleTable());
   g(0, "TABLE");
   g(2, "LAYER");
   g(70, layers.length);
