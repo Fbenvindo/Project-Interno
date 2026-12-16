@@ -77,7 +77,7 @@ function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
   const b = d.bounds;
   // Ampliação: a caixa é a interseção da região com o recorte.
   const bounds = b ? { min: [Math.max(b.min[0], cb.min[0]), Math.max(b.min[1], cb.min[1])] as P2, max: [Math.min(b.max[0], cb.max[0]), Math.min(b.max[1], cb.max[1])] as P2 } : cb;
-  return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: viewAngle("auto", d.prims) };
+  return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: d.autoAngle ?? viewAngle("auto", d.prims) };
 }
 
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
@@ -163,7 +163,10 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     if ((view.kind === "planta" || view.kind === "ampliacao") && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y) })];
     if (view.kind === "ampliacao" && view.region) prims = clipPrims(prims, view.region);
     const bounds = view.kind === "ampliacao" && view.region ? { min: view.region.min, max: view.region.max } : boundsOf(prims);
-    return { ...d, prims, bounds, legend: filterLegend(d.legend, f) };
+    // Giro automático (maior eixo): calculado como no editor, sobre o modelo cortado do pavimento inteiro
+    // (com o fundo DWG), não sobre o pedaço recortado; senão a ampliação na folha pode girar 90° a mais.
+    const autoAngle = viewAngle("auto", [...underlayPrims(ctx.underlays ?? [], view.storey, view.scale), ...base.prims]);
+    return { ...d, prims, bounds, legend: filterLegend(d.legend, f), autoAngle };
   }
   return null;
 }
