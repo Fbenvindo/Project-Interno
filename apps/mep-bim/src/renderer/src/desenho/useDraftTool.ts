@@ -7,6 +7,7 @@
 // pedem o ponto base); sem seleção, selecione (clique ou janela) e Enter conclui.
 // Geral: corte pelos elementos selecionados, corte por linha e vista 3D no local indicado.
 import { COMPONENT_BY_ID } from "../../../core/library";
+import { riserAt, riserInfo, type RiserRef } from "../../../core/riserTag";
 import { cloneGroupCopies } from "../../../core/groups";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -72,6 +73,7 @@ export type DraftCmd =
   | "cota-angular"
   | "coordenada"
   | "tag"
+  | "tag-prumada"
   | "copiar"
   | "mover"
   | "recortar"
@@ -111,6 +113,7 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   "cota-angular": "Cota angular",
   coordenada: "Indicar coordenada",
   tag: "TAG de equipamento",
+  "tag-prumada": "TAG de prumada",
   copiar: "Copiar",
   mover: "Mover",
   recortar: "Recortar",
@@ -227,6 +230,10 @@ export function useDraftTool(a: Args) {
   const [pts, setPts] = useState<P2[]>([]);
   /** Pontas da cota em criação presas a pontos locados (índice = clique). */
   const dimRefs = useRef<(DimRef | null)[]>([]);
+  /** TAG de prumada em criação: a prumada clicada. */
+  const riserRef = useRef<RiserRef | null>(null);
+  /** Faixa de cotas do pavimento (cena): define subida, descida ou passagem. */
+  const band: [number, number] = [level, level + a.storeyHeight];
   /** Cota em sequência: a última ponta, a linha de cota e a direção da primeira cota. */
   const [seq, setSeq] = useState<{ last: P2; at: P2; mode: "horizontal" | "vertical"; ref: DimRef | null } | null>(null);
   const [phase, setPhase] = useState<Phase>("selecionar");
@@ -376,6 +383,12 @@ export function useDraftTool(a: Args) {
           const label = pt.tag?.trim() || COMPONENT_BY_ID[pt.componentId]?.label || "TAG";
           return { id, ...base, kind: "tag", p: p[0], at: p[1] ?? [p[0][0] + 0.5, p[0][1] + 0.5], label, ref };
         }
+        case "tag-prumada": {
+          const ref = riserRef.current;
+          const info = ref && riserInfo(store.runs, ref, band, toPlan);
+          if (p.length < 1 || !ref || !info) return null;
+          return { id, ...base, kind: "tag-prumada", p: info.p, at: p[1] ?? [info.p[0] + 0.6, info.p[1] + 0.6], name: info.name, diam: info.diam, dir: info.dir, band, ref: { ...ref, index: info.index } };
+        }
         default:
           return null;
       }
@@ -400,6 +413,7 @@ export function useDraftTool(a: Args) {
     "cota-angular": 4,
     coordenada: 2,
     tag: 2,
+    "tag-prumada": 2,
     "corte-linha": 3,
     "vista-3d": 2,
     ampliacao: 2,
@@ -606,6 +620,12 @@ export function useDraftTool(a: Args) {
       return setSeq({ ...seq, last: p, ref });
     }
     if ((cmd === "cota-ortogonal" || cmd === "cota-inclinada" || cmd === "cota-sequencia") && next.length <= 2 && !a.isSection) dimRefs.current[next.length - 1] = dimRefFor(p, info);
+    if (cmd === "tag-prumada" && next.length === 1) {
+      const ref = riserAt(store.runs, p, band, toPlan);
+      if (!ref) return setMessage("TAG de prumada: clique sobre uma prumada (trecho vertical) deste pavimento.");
+      riserRef.current = ref;
+      setMessage(null);
+    }
     if (cmd === "tag" && next.length === 1) {
       const ref = dimRefFor(p, info);
       if (!ref) return setMessage("TAG de equipamento: clique sobre um equipamento (quadro, bomba, hidrante, condensadora…).");
@@ -1154,6 +1174,7 @@ const shift = (e: DraftEntity, d: P2): Partial<DraftEntity> => {
       return { c: t(e.c), p1: t(e.p1), p2: t(e.p2), at: t(e.at) };
     case "coordenada":
     case "tag":
+    case "tag-prumada":
       return { p: t(e.p), at: t(e.at) };
   }
 };
@@ -1184,6 +1205,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     "cota-sequencia": ["primeiro ponto", "segundo ponto", "posição da linha de cota (acima/abaixo: horizontal; ao lado: vertical)", "próximo ponto: nova cota a partir do anterior (Enter ou Esc encerra a sequência)"],
     "cota-angular": ["vértice do ângulo", "ponto na primeira direção", "ponto na segunda direção", "posição do arco de cota"],
     coordenada: ["ponto a indicar", "posição do texto"],
+    "tag-prumada": ["clique na prumada (trecho vertical)", "posição do círculo (nome em cima, diâmetro embaixo; a seta indica subida, descida ou passagem)"],
     tag: ["clique no equipamento, onde a linha de chamada deve encostar", "posição do texto (a chamada sai da ponta do sublinhado do lado do equipamento)"],
     copiar: ["ponto base", "ponto de destino"],
     mover: ["ponto base", "ponto de destino"],

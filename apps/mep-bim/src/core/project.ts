@@ -178,7 +178,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     })),
     ...(data.program && Object.keys(data.program.rooms).length ? { programa: data.program } : {}),
     ...(data.georef ? { georreferenciamento: data.georef } : {}),
-    ...(data.drafts?.length ? { desenhos: refsToFile(data.drafts, data.points) } : {}),
+    ...(data.drafts?.length ? { desenhos: refsToFile(data.drafts, data.points, data.runs) } : {}),
     ...(data.views?.length ? { vistas: data.views } : {}),
     ...(data.sheets?.length ? { folhas: data.sheets } : {}),
     ...(data.disciplines?.length ? { disciplinas: data.disciplines } : {}),
@@ -251,7 +251,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
     ...(v.alinhamento ? { align: v.alinhamento } : {}),
     ...(v.cde && typeof v.cde.docId === "string" ? { cde: v.cde } : {}),
   }));
-  const drafts = Array.isArray(file.desenhos) ? refsFromFile(file.desenhos, points) : [];
+  const drafts = Array.isArray(file.desenhos) ? refsFromFile(file.desenhos, points, runs) : [];
   syncDraftIds(drafts);
   return { points, runs, circuits, program, links, georef: file.georreferenciamento ?? null, drafts,
     views: migrateViews(file.vistas),
