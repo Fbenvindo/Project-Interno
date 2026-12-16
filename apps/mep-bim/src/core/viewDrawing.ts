@@ -149,6 +149,8 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       mepStyle: view.mepStyle,
       realSymbols: view.realSymbols,
       roomLabels: show("ambientes"),
+      roomAreas: show("area-ambientes"),
+      roomStyle: ctx.projectDisciplines.includes("arquitetura") ? "arquitetura" : "instalacoes",
       grids: show("eixos") ? ctx.grids : undefined,
       clearance: show("area-livre"),
       avoid: base.prims,

@@ -400,7 +400,10 @@ function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
   const size = (p.height * 1000) / scale;
   const rot = p.angle ? ` transform="rotate(${f2((-p.angle * 180) / Math.PI)} ${f2(at[0])} ${f2(at[1])})"` : "";
   // Halo branco: mantém o texto legível sobre linhas e hachuras.
-  return `<text x="${f2(at[0])}" y="${f2(at[1])}" font-size="${f2(size)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" stroke="#ffffff" stroke-width="${f2(size * 0.3)}" stroke-linejoin="round" paint-order="stroke" ${FONT}${rot}${id}>${esc(p.text)}</text>`;
+  const halo = `<text x="${f2(at[0])}" y="${f2(at[1])}" font-size="${f2(size)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" stroke="#ffffff" stroke-width="${f2(size * 0.3)}" stroke-linejoin="round" paint-order="stroke" ${FONT}${rot}${id}>${esc(p.text)}</text>`;
+  // Texto com espessura de traço (ex.: ambientes nas instalações, 0,2 mm): contorno da própria cor sobre o halo.
+  if (!p.weight) return halo;
+  return `${halo}<text x="${f2(at[0])}" y="${f2(at[1])}" font-size="${f2(size)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" stroke="${p.color}" stroke-width="${f2(p.weight)}" stroke-linejoin="round" ${FONT}${rot}>${esc(p.text)}</text>`;
 }
 
 /** Símbolo da legenda (mm, Y para cima) desenhado com centro em (cx, cy). */

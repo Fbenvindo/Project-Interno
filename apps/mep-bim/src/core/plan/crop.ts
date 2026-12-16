@@ -151,7 +151,7 @@ function clipConvex(subject: P2[], clip: P2[]): P2[] {
   return out;
 }
 
-const segInfo = (p: Prim) => ({ weight: "weight" in p ? p.weight : 0.18, layer: p.layer, color: p.color, id: p.id, opacity: p.opacity, dashed: "dashed" in p ? p.dashed : undefined, dashdot: "dashdot" in p ? p.dashdot : undefined });
+const segInfo = (p: Prim) => ({ weight: ("weight" in p ? p.weight : undefined) ?? 0.18, layer: p.layer, color: p.color, id: p.id, opacity: p.opacity, dashed: "dashed" in p ? p.dashed : undefined, dashdot: "dashdot" in p ? p.dashdot : undefined });
 
 /**
  * Primitivas recortadas pelo polígono: linhas e contornos são cortados na borda, preenchimentos
