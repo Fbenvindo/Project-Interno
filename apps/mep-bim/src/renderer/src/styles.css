@@ -3420,6 +3420,7 @@ h3 {
 }
 .vb-sort:hover {
   border-color: var(--cyan, #0ea5e9);
+}
 /* ---- Menu do botão direito: ocultar / isolar ---- */
 .aid-menu.vis-menu {
   width: 310px;
