@@ -58,6 +58,8 @@ interface Props {
   selection: number[];
   elementById: Map<number, ElementInfo>;
   onPick: (id: number | null, additive: boolean) => void;
+  /** Clique com o botão direito sem arrastar (menu de contexto): elemento sob o cursor ou null. */
+  onContext?: (id: number | null, clientX: number, clientY: number) => void;
   /** Janela de seleção: ids encontrados; additive = somar à seleção atual (Ctrl/Shift). */
   onPickMany?: (ids: number[], additive: boolean) => void;
   /** Fundo preto: a planta é desenhada invertida (traço claro). */
@@ -183,7 +185,8 @@ function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () =
   }, deps);
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy, onContext }: Props) {
+  const rightDown = useRef<{ x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
   const level = model.storeyLevels.find((s) => s.name === storey)?.level ?? 0;
@@ -275,14 +278,19 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     let prims = d.prims;
     // Marcas de cortes e ampliações do pavimento (na de trabalho, todas; na de documentação, as de documentação).
     if (showCuts && (!viewDef || viewDef.kind === "planta" || viewDef.kind === "ampliacao"))
-      prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y) })];
+      prims = [...prims, ...viewMarkers(store.views, storey, SCALE, { all: viewDef?.section !== "documentacao", same: (x, y) => sameFloor(model.storeyLevels, x, y), exclude: viewDef?.id })];
     if (viewDef?.section === "documentacao" && viewDef.workNotes)
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
-  const crop = useMemo(() => (viewDef?.crop ? normalizeCrop(viewDef.crop) : null), [viewDef?.crop]);
+  // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
+  const crop = useMemo(() => {
+    if (viewDef?.crop) return normalizeCrop(viewDef.crop);
+    const r = viewDef?.kind === "ampliacao" ? viewDef.region : undefined;
+    return r ? normalizeCrop([r.min, [r.max[0], r.min[1]], r.max, [r.min[0], r.max[1]]]) : null;
+  }, [viewDef?.crop, viewDef?.kind, viewDef?.region]);
   // Textos arrastados nesta vista (mesma chave da folha).
   const textOffsets = viewDef?.textOffsets;
   const base = useMemo(() => {
@@ -957,6 +965,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    rightDown.current = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
     if (edit) return;
     if (e.button === 0 && selectMode && crop && !zoomWin) {
       const g = cropEdit ? cropGripAt(e.clientX, e.clientY) : null;
@@ -1108,6 +1117,13 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     raf.current = requestAnimationFrame(updateHover);
   };
   const onPointerUp = (e: PointerEvent) => {
+    const rd = rightDown.current;
+    rightDown.current = null;
+    const isContext = !!onContext && e.button === 2 && !!rd && !planTool && Math.hypot(e.clientX - rd.x, e.clientY - rd.y) < 4;
+    onPointerUpInner(e);
+    if (isContext) onContext!(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.clientX, e.clientY);
+  };
+  const onPointerUpInner = (e: PointerEvent) => {
     if (cropRef.current) {
       cropRef.current = null;
       const next = cropDrag ? normalizeCrop(cropDrag) : null;
@@ -1352,7 +1368,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       onPointerUp={onPointerUp}
       onPointerLeave={() => ((lastPointer.current = null), setHover(null), setCursor(null), setToolCursor(null))}
       onWheel={onWheel}
-      onContextMenu={(e) => (planTool || selectMode) && e.preventDefault()}
+      onContextMenu={(e) => (planTool || selectMode || onContext) && e.preventDefault()}
       onDoubleClick={(e) => {
         if (planTool) return planTool.finish();
         if (handler) return handler.doubleClick?.();
@@ -1366,22 +1382,6 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         <g dangerouslySetInnerHTML={{ __html: outlines }} />
         <g dangerouslySetInnerHTML={{ __html: mepSvg }} />
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: previewSvg(viewer.getStaticPreview()) + previewSvg(hover?.previews ?? []) + snapMarker }} />
-        {viewDef?.kind === "ampliacao" && viewDef.region && (
-          <path
-            pointerEvents="none"
-            fillRule="evenodd"
-            fill="#6b7280"
-            fillOpacity={0.28}
-            d={`M${vb.x - vb.w} ${vb.y - vb.h}h${vb.w * 3}v${vb.h * 3}h${-vb.w * 3}Z M${(
-              // Com recorte editado, a área clara acompanha o recorte (não a região original).
-              cropShown ??
-              ([viewDef.region.min, [viewDef.region.max[0], viewDef.region.min[1]], viewDef.region.max, [viewDef.region.min[0], viewDef.region.max[1]]] as P2[])
-            )
-              .map((q) => T.to(q))
-              .map((q) => `${q[0]} ${-q[1]}`)
-              .join(" L")}Z`}
-          />
-        )}
         {cropShown && (
           <polygon
             pointerEvents="none"

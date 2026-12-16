@@ -66,6 +66,8 @@ describe("vistas: trabalho e documentação", () => {
     expect(texts(marks)).toEqual(["Ampliação 1 — Térreo", "A", "A", "B", "B"]);
     // E em outro pavimento (o corte atravessa o edifício); a ampliação fica só no dela.
     expect(texts(viewMarkers(views, "1º Pavimento", 50, { all: true }))).toEqual(["A", "A", "B", "B"]);
+    // Dentro da própria ampliação, a marca dela não aparece (só as das outras vistas).
+    expect(texts(viewMarkers(views, "Térreo", 50, { exclude: "a" }))).toEqual(["A", "A", "B", "B"]);
     expect(nextViewName(views, "corte")).toBe("Corte C");
   });
 

@@ -3420,4 +3420,30 @@ h3 {
 }
 .vb-sort:hover {
   border-color: var(--cyan, #0ea5e9);
+/* ---- Menu do botão direito: ocultar / isolar ---- */
+.aid-menu.vis-menu {
+  width: 310px;
+}
+.vis-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.vis-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vis-menu .stack-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.vis-isolate {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.4);
 }
