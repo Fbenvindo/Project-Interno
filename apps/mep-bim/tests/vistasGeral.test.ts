@@ -35,7 +35,9 @@ describe("planta geral (do piso ao teto)", () => {
     expect(r.type).toBe("geral");
     expect(r.base).toBe(0);
     expect(r.cut).toBeCloseTo(1.5);
-    expect(r.base + r.above).toBeCloseTo(2.88 + 0.2);
+    // Padrão: inferior no piso e superior colado na laje de teto.
+    expect(r.below).toBe(0);
+    expect(r.base + r.above).toBeCloseTo(2.88);
   });
 
   it("desenha o forro em hachura cinza translúcida só na planta geral", () => {

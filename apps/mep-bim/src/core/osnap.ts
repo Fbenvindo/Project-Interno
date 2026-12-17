@@ -378,3 +378,75 @@ export function trackSnap(
   const q = opts.step && opts.step > 0 ? stepSnap(c.q, c.l.o, opts.step, c.l.u) : c.q;
   return { p: q, lines: [c.l], angle: c.angle };
 }
+
+// ---- Índice espacial do encaixe -------------------------------------------------------------
+// Numa planta com o IFC inteiro são centenas de milhares de segmentos: percorrer todos a cada
+// movimento do mouse deixava o arraste (mover) e os comandos lentos. O índice guarda cada item
+// nas células da grade que a caixa dele toca; a consulta devolve só os itens perto do cursor.
+
+export interface SnapIndex {
+  g: SnapGeometry;
+  cell: number;
+  segs: Map<number, number[]>;
+  circles: Map<number, number[]>;
+  points: Map<number, number[]>;
+  centers: Map<number, number[]>;
+  quads: Map<number, number[]>;
+}
+
+/** Acima disto, um item ocupa células demais: vai para a lista "grandes" (sempre consultada). */
+const MAX_CELLS = 4096;
+const bigKey = -1e15;
+const key = (a: number, b: number) => a * 2097152 + b;
+
+export function indexSnapGeometry(g: SnapGeometry, cell = 1): SnapIndex {
+  const idx: SnapIndex = { g, cell, segs: new Map(), circles: new Map(), points: new Map(), centers: new Map(), quads: new Map() };
+  const put = (m: Map<number, number[]>, k: number, i: number) => {
+    const l = m.get(k);
+    if (l) l.push(i);
+    else m.set(k, [i]);
+  };
+  const box = (m: Map<number, number[]>, i: number, x0: number, y0: number, x1: number, y1: number) => {
+    const [i0, j0, i1, j1] = [Math.floor(x0 / cell), Math.floor(y0 / cell), Math.floor(x1 / cell), Math.floor(y1 / cell)];
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS) return put(m, bigKey, i);
+    for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) put(m, key(a, b), i);
+  };
+  g.segs.forEach(([a, b], i) => {
+    const [x0, x1] = a[0] < b[0] ? [a[0], b[0]] : [b[0], a[0]];
+    const [y0, y1] = a[1] < b[1] ? [a[1], b[1]] : [b[1], a[1]];
+    // Curto ou alinhado aos eixos: a caixa já é justa.
+    if ((Math.floor(x1 / cell) - Math.floor(x0 / cell) + 1) * (Math.floor(y1 / cell) - Math.floor(y0 / cell) + 1) <= 9 || x1 - x0 < cell || y1 - y0 < cell) return box(idx.segs, i, x0, y0, x1, y1);
+    // Inclinado e longo: só as células ao longo dele (amostras a meia célula e as vizinhas).
+    const n = Math.ceil((2 * dist(a, b)) / cell);
+    if (n > MAX_CELLS) return put(idx.segs, bigKey, i);
+    const seen = new Set<number>();
+    for (let k = 0; k <= n; k++) {
+      const ci = Math.floor((a[0] + ((b[0] - a[0]) * k) / n) / cell);
+      const cj = Math.floor((a[1] + ((b[1] - a[1]) * k) / n) / cell);
+      for (let da = -1; da <= 1; da++)
+        for (let db = -1; db <= 1; db++) {
+          const kk = key(ci + da, cj + db);
+          if (!seen.has(kk)) (seen.add(kk), put(idx.segs, kk, i));
+        }
+    }
+  });
+  g.circles.forEach((c, i) => box(idx.circles, i, c.c[0] - c.r, c.c[1] - c.r, c.c[0] + c.r, c.c[1] + c.r));
+  for (const f of ["points", "centers", "quads"] as const) g[f].forEach((q, i) => box(idx[f], i, q[0], q[1], q[0], q[1]));
+  return idx;
+}
+
+/** Só a geometria perto dos pontos dados (raio r): para o findSnap/orthoSnap. Mesma ordem da lista completa. */
+export function snapNear(idx: SnapIndex, at: P2[], r: number): SnapGeometry {
+  const pick = <T>(m: Map<number, number[]>, arr: T[]): T[] => {
+    const ids = new Set<number>(m.get(bigKey) ?? []);
+    for (const p of at) {
+      const [i0, j0, i1, j1] = [Math.floor((p[0] - r) / idx.cell), Math.floor((p[1] - r) / idx.cell), Math.floor((p[0] + r) / idx.cell), Math.floor((p[1] + r) / idx.cell)];
+      // Zoom muito afastado (raio enorme): sem índice.
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS) return arr;
+      for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) for (const i of m.get(key(a, b)) ?? []) ids.add(i);
+    }
+    return [...ids].sort((x, y) => x - y).map((i) => arr[i]);
+  };
+  const { g } = idx;
+  return { segs: pick(idx.segs, g.segs), circles: pick(idx.circles, g.circles), points: pick(idx.points, g.points), centers: pick(idx.centers, g.centers), quads: pick(idx.quads, g.quads) };
+}

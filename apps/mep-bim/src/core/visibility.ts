@@ -23,6 +23,8 @@ export interface HideRules {
   ghostTypes?: string[];
   /** Indicações ocultas: eixos, cortes/ampliações e nomes dos ambientes. */
   annotations?: AnnotationKind[];
+  /** Eixos ocultos pelo nome (ex.: "B105"). */
+  grids?: string[];
   /**
    * Travados (só nas vistas): continuam visíveis, mas não podem ser selecionados nem alterados.
    * Modelos, disciplinas, tipos de elemento e sistemas.

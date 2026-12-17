@@ -102,17 +102,30 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
     const saved = await saveFile({ defaultName: `${base}.svg`, content: rendered.svg, filters: [{ name: "SVG", extensions: ["svg"] }] });
     if (saved) setMessage(`SVG: ${saved}`);
   };
+  /** Erro na exportação: aparece em alerta (o status fica abaixo dos botões e passava despercebido). */
+  const fail = (what: string, e: unknown) => {
+    const msg = `Não foi possível exportar ${what}: ${e instanceof Error ? e.message : String(e)}`;
+    setMessage(msg);
+    window.alert(msg);
+  };
   const exportSheetDxf = async () => {
-    const saved = await saveFile({ defaultName: `${base}.dxf`, content: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h), filters: [{ name: "DXF", extensions: ["dxf"] }] });
-    if (saved) setMessage(`DXF da folha: ${saved}`);
+    try {
+      const saved = await saveFile({ defaultName: `${base}.dxf`, content: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h), filters: [{ name: "DXF", extensions: ["dxf"] }] });
+      if (saved) setMessage(`DXF da folha: ${saved}`);
+    } catch (e) {
+      fail("o DXF da folha", e);
+    }
   };
   const exportSheetDwg = async () => {
-    const r = await saveDwg({ defaultName: `${base}.dwg`, dxf: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h) });
-    if (r && typeof r === "object") {
-      setMessage(r.error);
-      window.alert(r.error); // a mensagem de status fica abaixo dos botões e passava despercebida
+    try {
+      const r = await saveDwg({ defaultName: `${base}.dwg`, dxf: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h) });
+      if (r && typeof r === "object") {
+        setMessage(r.error);
+        window.alert(r.error);
+      } else if (r) setMessage(`DWG da folha: ${r}`);
+    } catch (e) {
+      fail("o DWG da folha", e);
     }
-    else if (r) setMessage(`DWG da folha: ${r}`);
   };
   const [dxfCoords, setDxfCoords] = useState<"projeto" | "mapa">("projeto");
   const exportDxfOf = async (viewId: string) => {
@@ -120,12 +133,16 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
     const v = byId.get(viewId);
     if (!d || !v) return;
     const utm = dxfCoords === "mapa" && georef?.map && v.kind !== "corte";
-    const saved = await saveFile({
-      defaultName: `${base}-${slug(v.name)}${utm ? "-utm" : ""}.dxf`,
-      content: exportDxf(d, { map: utm ? georef!.map : null }),
-      filters: [{ name: "DXF (AutoCAD)", extensions: ["dxf"] }],
-    });
-    if (saved) setMessage(`DXF: ${saved} (em mm, escala real; símbolos para 1:${d.scale})`);
+    try {
+      const saved = await saveFile({
+        defaultName: `${base}-${slug(v.name)}${utm ? "-utm" : ""}.dxf`,
+        content: exportDxf(d, { map: utm ? georef!.map : null }),
+        filters: [{ name: "DXF (AutoCAD)", extensions: ["dxf"] }],
+      });
+      if (saved) setMessage(`DXF: ${saved} (em mm, escala real; símbolos para 1:${d.scale})`);
+    } catch (e) {
+      fail(`o DXF de ${v.name}`, e);
+    }
   };
   const updateVp = (viewId: string, patch: Partial<SheetDef["viewports"][number]>) =>
     set("viewports", sheet.viewports.map((vp) => (vp.viewId === viewId ? { ...vp, ...patch } : vp)));

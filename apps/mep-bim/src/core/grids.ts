@@ -4,6 +4,8 @@
 import type { Prim } from "./plan/drawing";
 import type { P2 } from "./plan/section";
 import { clipSegmentPoly, insidePolygon } from "./plan/crop";
+import { sameFloor } from "./floors";
+import type { StoreyLevel } from "./points";
 
 export interface GridAxis {
   /** GlobalId do IfcGrid + nome do eixo (identifica o eixo entre modelos). */
@@ -143,4 +145,40 @@ export function mergeGrids(...lists: GridAxis[][]): GridAxis[] {
       out.push(g);
     }
   return out;
+}
+
+/** Nomes dos eixos (para ocultar pelo nome), em ordem natural. */
+export const gridTags = (axes: GridAxis[]): string[] => [...new Set(axes.map((g) => g.tag).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
+
+/**
+ * Eixos que aparecem numa vista: sem os ocultos pelo nome; numa planta, só os do IfcGrid do
+ * pavimento (o Revit exporta um IfcGrid por pavimento, e os de um andar não valem nos outros) e
+ * os sem pavimento; sem repetir o mesmo eixo (mesmo nome e posição) vindo de vários IfcGrid.
+ */
+export function visibleGrids(axes: GridAxis[] | undefined, opts: { storey?: string | null; levels?: StoreyLevel[]; hidden?: (string[] | undefined)[] } = {}): GridAxis[] {
+  if (!axes?.length) return [];
+  const hidden = new Set(opts.hidden?.flatMap((h) => h ?? []) ?? []);
+  let list = hidden.size ? axes.filter((g) => !hidden.has(g.tag)) : axes;
+  if (opts.storey && opts.levels) {
+    const own = list.filter((g) => g.storey && sameFloor(opts.levels!, g.storey, opts.storey));
+    if (own.length) list = [...own, ...list.filter((g) => !g.storey)];
+    else if (list.some((g) => g.storey)) {
+      // Pavimento sem IfcGrid próprio: os eixos do IfcGrid de pavimento mais próximo abaixo (ou o primeiro).
+      const levelOf = new Map(opts.levels.map((l) => [l.name, l.level]));
+      const y = levelOf.get(opts.storey) ?? 0;
+      const withLevel = list.filter((g) => g.storey && levelOf.has(g.storey));
+      const below = withLevel.filter((g) => levelOf.get(g.storey!)! <= y + 1e-6).sort((a, b) => levelOf.get(b.storey!)! - levelOf.get(a.storey!)!);
+      const pick = below[0]?.storey ?? withLevel.sort((a, b) => levelOf.get(a.storey!)! - levelOf.get(b.storey!)!)[0]?.storey;
+      if (pick) list = list.filter((g) => !g.storey || sameFloor(opts.levels!, g.storey, pick));
+    }
+  }
+  const seen = new Set<string>();
+  const r = (v: number) => Math.round(v * 100);
+  return list.filter((g) => {
+    const [p, q] = g.a[0] < g.b[0] || (g.a[0] === g.b[0] && g.a[1] <= g.b[1]) ? [g.a, g.b] : [g.b, g.a];
+    const k = `${g.tag}|${r(p[0])},${r(p[1])}|${r(q[0])},${r(q[1])}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }

@@ -340,8 +340,7 @@ export function sheetSvgToDxf(svg: string, sheetH: number): string {
   h(0, "ENDSEC");
   h(0, "SECTION");
   h(2, "ENTITIES");
-  out.push(...ents);
-  h(0, "ENDSEC");
-  h(0, "EOF");
-  return out.join("\n") + "\n";
+  // Sem "out.push(...ents)": numa folha grande são milhões de valores e o espalhamento estoura a pilha.
+  const tail = ["0", "ENDSEC", "0", "EOF"];
+  return out.join("\n") + "\n" + ents.join("\n") + (ents.length ? "\n" : "") + tail.join("\n") + "\n";
 }

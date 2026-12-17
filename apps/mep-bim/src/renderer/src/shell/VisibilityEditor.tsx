@@ -9,6 +9,8 @@ import { ANNOTATIONS, clearIsolate, elementKey, hasIsolate, LOCK_FIELD, toggleRu
 export interface VisibilityCatalog {
   models: { key: string; label: string; count: number }[];
   elements: ElementInfo[];
+  /** Nomes dos eixos do projeto (IfcGrid). */
+  grids?: string[];
 }
 
 interface Props {
@@ -161,6 +163,25 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks,
           ))}
         </ul>
       </div>
+      {(catalog.grids?.length ?? 0) > 0 && (
+        <div className="vis-section">
+          <button className="vb-head sub" onClick={() => setOpen((o) => ({ ...o, grids: !o.grids }))} title="Eixos do IFC pelo nome: desmarque os que não devem aparecer (ex.: eixos fora do lugar no modelo)">
+            <span className={`caret ${open.grids ? "open" : ""}`}>▸</span> Eixos <span className="muted">({catalog.grids!.length - catalog.grids!.filter((t) => r.grids?.includes(t)).length}/{catalog.grids!.length} visíveis)</span>
+          </button>
+          {open.grids && (
+            <ul className="vis-list">
+              {catalog.grids!.filter((t) => !ql || t.toLowerCase().includes(ql)).map((t) => (
+                <li key={t}>
+                  <label>
+                    <input type="checkbox" checked={!r.grids?.includes(t)} onChange={(e) => onChange(toggleRule(r, "grids", t, !e.target.checked))} />
+                    <span className="grow">Eixo {t}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {section("models", "Modelos IFC", catalog.models)}
       {section("disciplines", "Disciplinas", disciplines, "ghostDisciplines")}
       {section("types", "Tipos de elemento", types, "ghostTypes")}

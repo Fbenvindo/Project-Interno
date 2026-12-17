@@ -82,3 +82,14 @@ describe("título das vistas na folha", () => {
     expect(titleOf(renderSheetViews([vp], "A1", info, null, null, { caption: "centro" }).svg)[2]).toBe("middle");
   });
 });
+
+describe("folha grande", () => {
+  it("exporta 300 mil linhas sem estourar a pilha", () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 300000; i++) lines.push(`<line x1="${i % 800}" y1="10" x2="${(i % 800) + 1}" y2="20" stroke="#000"/>`);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 841 594"><g id="planta">${lines.join("")}</g></svg>`;
+    const dxf = sheetSvgToDxf(svg, 594);
+    expect(dxf.match(/\nLINE\n/g)?.length).toBe(300000);
+    expect(dxf.endsWith("0\nENDSEC\n0\nEOF\n")).toBe(true);
+  });
+});
