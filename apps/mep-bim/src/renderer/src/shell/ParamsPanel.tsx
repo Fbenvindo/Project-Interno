@@ -1,7 +1,7 @@
 // Paleta de propriedades no estilo do Revit: seletor de tipo, grupos de parâmetros
 // (Restrições, disciplina, Dimensões, Identidade, Dados IFC) editáveis para os
 // objetos criados no app e somente leitura para os elementos do IFC.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { allowedModes, applyInstall, boxIndexOf, defaultInstallFor, DEFAULT_INSTALL, isConduitRun, isConduitType, modeLabel, runFloorProbeY, typeAllowed, withCeilingClearance, type ConduitInstall, type InstallMode } from "../../../core/conduits";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import { formatNumber } from "../../../core/format";
@@ -23,6 +23,8 @@ import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
 import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
 import { SUPPORT_PARAM, supportSpacing, TRAY_FIXING_LABEL, trayFixingOf, traySupports } from "../../../core/traySupports";
+import { isRiser, riserEnd, setRiserEnd, type RiserEnd } from "../../../core/prumada";
+import { FRIGO_PARAM, refnetTee, REFNET_ENTRADA_HORIZONTAL, REFNET_ENTRADA_LABEL, REFNET_ENTRADA_VERTICAL } from "../../../core/frigoCatalog";
 import { ARCH_LABEL, archDiscipline, archIdOf, archProperties, type ArchElement } from "../../../core/arch";
 
 interface Props {
@@ -719,6 +721,8 @@ function RunRows({
     );
     store.updateRuns(ids, (r) => changes.get(r.id)!);
   };
+  /** Ramal frigorífico ligado no meio de outro trecho: orientação da junta refnet. */
+  const refnet = useMemo(() => (single ? refnetTee(single, store.runs) : null), [single, store.runs]);
   const setParam = (name: string, v: string) => store.updateRuns(ids, (r) => ({ params: { ...r.params, [name]: v } }), `param:${name}`);
 
   // ---- Altura (parte horizontal do trecho, acima do piso) ----------------------------------------
@@ -827,6 +831,46 @@ function RunRows({
         )}
       </Group>
 
+      {single && isRiser(single) && (
+        <Group title="Prumada">
+          {(["inicio", "fim"] as RiserEnd[]).map((w) => {
+            const e = riserEnd(single, w, model.storeyLevels);
+            const base = model.storeyLevels.find((l) => l.name === e.storey)?.level ?? 0;
+            const put = (y: number) => store.updateRuns([single.id], (r) => setRiserEnd(r, w, y, model.storeyLevels));
+            const label = w === "inicio" ? "Início" : "Término";
+            return (
+              <Fragment key={w}>
+                {model.storeyLevels.length > 0 && (
+                  <Row label={`${label}: pavimento`}>
+                    <SelectCell
+                      value={e.storey ?? ""}
+                      options={model.storeyLevels.map((l) => [l.name, l.name])}
+                      onChange={(name) => put((model.storeyLevels.find((l) => l.name === name)?.level ?? 0) + e.offset)}
+                    />
+                  </Row>
+                )}
+                <Row label={`${label}: cota no pavimento (m)`}>
+                  <NumberCell value={e.offset} onCommit={(v) => put(base + v)} step={0.05} />
+                </Row>
+                <Row label={`${label}: elevação (m)`}>
+                  <NumberCell value={Math.round(e.y * 1000) / 1000} onCommit={put} step={0.05} />
+                </Row>
+              </Fragment>
+            );
+          })}
+        </Group>
+      )}
+      {refnet && (
+        <Group title="Refnet">
+          <Row label="Rede principal chega">
+            <SelectCell
+              value={String(single!.params[FRIGO_PARAM.entrada] ?? "desenho")}
+              options={[["desenho", "No sentido do desenho"], ...(refnet.vertical ? REFNET_ENTRADA_VERTICAL : REFNET_ENTRADA_HORIZONTAL).map((e): [string, string] => [e, REFNET_ENTRADA_LABEL[e].replace("Rede chega ", "")])]}
+              onChange={(v) => setParam(FRIGO_PARAM.entrada, v)}
+            />
+          </Row>
+        </Group>
+      )}
       <Group title="Dimensões">
         <Row label="Bitola">
           {sameType ? (

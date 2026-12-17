@@ -22,6 +22,7 @@ import {
 import { floorNormals } from "./tray3d";
 import {
   FRIGO_PARAM,
+  refnetFlow,
   isFrigoRun,
   ISOLAMENTO,
   juntaGeo,
@@ -281,7 +282,8 @@ export function frigoModels(runs: Run[]): FrigoModels {
     const ub = atStart ? bf.us[0] : bf.us[bf.us.length - 1];
     const blen = atStart ? bf.lens[0] : bf.lens[bf.lens.length - 1];
     // Sentido do escoamento no principal: o do desenho do trecho (da condensadora para frente).
-    const hd = hf.dirs[hk];
+    // Entrada escolhida pelo usuário (rede chegando por cima, por baixo, pelo início ou pelo fim).
+    const hd = refnetFlow(hf.dirs[hk], branch.params?.[FRIGO_PARAM.entrada]);
     // Direção do desvio: a do ramal, sem a componente ao longo do principal.
     let a = sub(away, mul(hd, dot(away, hd)));
     if (len(a) < 1e-6) continue;
