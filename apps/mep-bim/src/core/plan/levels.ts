@@ -5,7 +5,7 @@
 import { floorOf, sameFloor } from "../floors";
 import type { StoreyLevel } from "../points";
 import type { ElementInfo } from "../types";
-import { GENERAL_CUT, parseFloorPlanId, rangeOf, type PlanType, type ViewDef } from "../views";
+import { CEILING_RANGE_ABOVE_FLOOR, GENERAL_CUT, parseFloorPlanId, RANGE_AUTO, rangeOf, type PlanType, type ViewDef } from "../views";
 
 export interface PlanRange {
   type: PlanType;
@@ -114,7 +114,32 @@ export function planRangeOf(view: ViewDef, elements: ElementInfo[], levels: Stor
     const top = ceilingBase(elements, levels, p.storey, floor);
     return { type: "geral", base: floor, below: r.below, above: Math.max(GENERAL_CUT, top - floor) + r.above, cut: floor + GENERAL_CUT };
   }
-  return { type: p.type, base: p.type === "teto" ? ceilingBase(elements, levels, p.storey, floor) : floor, below: r.below, above: r.above };
+  if (p.type === "teto") {
+    const base = ceilingBase(elements, levels, p.storey, floor);
+    // Automático: de 20 cm acima do piso até a laje.
+    const below = r.below === RANGE_AUTO ? Math.max(0, base - floor - CEILING_RANGE_ABOVE_FLOOR) : r.below;
+    return { type: "teto", base, below, above: r.above };
+  }
+  // Automático: até a face inferior da laje de piso.
+  const below = r.below === RANGE_AUTO ? floor - floorSlabBottom(elements, floor) : r.below;
+  return { type: p.type, base: floor, below, above: r.above };
+}
+
+/** Espessura assumida da laje de piso quando o modelo não tem laje no nível (m). */
+const DEFAULT_FLOOR_SLAB = 0.2;
+
+/** Face inferior da laje de piso (Y da cena): a laje de maior área com o topo no nível do piso (ou logo abaixo, sob o contrapiso). */
+export function floorSlabBottom(elements: ElementInfo[], floor: number): number {
+  const bottoms: { y: number; w: number }[] = [];
+  for (const e of elements) {
+    if (!SLAB_TYPES.has(e.ifcType) || !e.bbox) continue;
+    const top = e.bbox.max[1];
+    const a = footprint(e);
+    if (a < MIN_AREA || top < floor - 0.25 || top > floor + TOL || e.bbox.min[1] >= floor - 0.02) continue;
+    bottoms.push({ y: e.bbox.min[1], w: a });
+  }
+  const g = groups(bottoms).sort((a, b) => b.w - a.w)[0];
+  return g ? Math.min(g.y, floor) : floor - DEFAULT_FLOOR_SLAB;
 }
 
 /** Profundidade padrão abaixo do piso (m) das ampliações, como na planta de piso. */

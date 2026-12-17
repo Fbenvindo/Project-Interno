@@ -18,12 +18,29 @@ describe("níveis das plantas de pavimento", () => {
     expect(ceilingBase(els, levels, "Térreo", 0)).toBeCloseTo(2.88);
   });
 
+  it("faixa padrão: piso da face inferior da laje de piso a 2,3 m; teto de 20 cm acima do piso até a laje", () => {
+    const els = [slab(1, "Térreo", [0, 10], [0, 10], [-0.15, 0]), slab(2, "1º", [0, 10], [0, 10], [2.88, 3])];
+    const piso = planRangeOf(floorPlanOf([], "documentacao", "piso", "Térreo"), els, levels)!;
+    expect(piso.base).toBe(0);
+    expect(piso.below).toBeCloseTo(0.15);
+    expect(piso.above).toBeCloseTo(2.3);
+    const teto = planRangeOf(floorPlanOf([], "documentacao", "teto", "Térreo"), els, levels)!;
+    expect(teto.base).toBeCloseTo(2.88);
+    expect(teto.base - teto.below).toBeCloseTo(0.2);
+    expect(teto.above).toBe(0);
+    // Sem laje no nível: 20 cm de laje assumidos.
+    expect(planRangeOf(floorPlanOf([], "documentacao", "piso", "Térreo"), [], levels)!.below).toBeCloseTo(0.2);
+  });
+
   it("lajes em níveis diferentes no mesmo pavimento viram plantas separadas", () => {
     const els = [slab(1, "Térreo", [0, 10], [0, 10], [-0.15, 0]), slab(3, "Térreo", [10, 16], [0, 6], [0.3, 0.45]), slab(4, "Térreo", [0, 0.5], [0, 0.5], [0.2, 0.25])];
     // A laje pequena (0,25 m²) não define nível.
     expect(floorSubLevels(els, levels, "Térreo")).toEqual([0, 0.45]);
     const v = floorPlanOf([], "trabalho", "piso", "Térreo", 1);
-    expect(planRangeOf(v, els, levels)).toEqual({ type: "piso", base: 0.45, below: 1, above: 1.5 });
+    // Inferior automático: a face inferior da laje do nível (0,30).
+    const r = planRangeOf(v, els, levels)!;
+    expect(r).toMatchObject({ type: "piso", base: 0.45, above: 2.3 });
+    expect(r.below).toBeCloseTo(0.15);
   });
 
   it("pavimentos em par (osso e piso acabado, a poucos cm): o de cima é o próximo andar", () => {
@@ -42,7 +59,10 @@ describe("níveis das plantas de pavimento", () => {
 
   it("sem laje de cima: o nível do pavimento de cima", () => {
     const v = floorPlanOf([], "documentacao", "teto", "Térreo");
-    expect(planRangeOf(v, [], levels)).toEqual({ type: "teto", base: 3 - 0.12, below: 1.5, above: 0.2 });
+    // Inferior automático: 20 cm acima do piso; superior colado na laje.
+    const r = planRangeOf(v, [], levels)!;
+    expect(r).toMatchObject({ type: "teto", base: 3 - 0.12, above: 0 });
+    expect(r.below).toBeCloseTo(3 - 0.12 - 0.2);
   });
 });
 
@@ -59,7 +79,8 @@ describe("planta de piso × planta de teto no modelo de exemplo", () => {
     const meshes = new Map(model.meshes.map((m) => [m.expressID, m]));
     const storey = model.storeys[0];
     const ids = (type: "piso" | "teto") => {
-      const v = floorPlanOf([], "trabalho", type, storey);
+      // Faixa antiga (teto até 1,5 m abaixo da laje): a padrão do teto desce até 20 cm do piso e mostra também as tomadas.
+      const v = { ...floorPlanOf([], "trabalho", type, storey), range: type === "teto" ? { below: 1.5, above: 0.2 } : { below: 1, above: 1.5 } };
       const d = buildPlan({ elements: model.elements, meshes, cs: model.coordinates, storeyLevels: model.storeyLevels, storey, cutHeight: 1.2, points: [], runs: [], scale: 50, disciplines: new Set(["arquitetura", "estrutura", "eletrica", "hidraulica", "hvac", "incendio", "telecom", "gas", "outros"] as never), labels: { tags: true, circuits: true, power: true, sizes: true }, range: planRangeOf(v, model.elements, model.storeyLevels) });
       return new Set(d.prims.map((p) => p.id).filter((x): x is number => typeof x === "number"));
     };

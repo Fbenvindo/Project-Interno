@@ -42,10 +42,10 @@ import { renderSheetViews, type SheetFormat, type SheetViewport } from "../../co
 import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, turnsAngle, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
-import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
+import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, RANGE_AUTO, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
 import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
-import { floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
+import { DEFAULT_PLAN_KEY, floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
 import { newDraftId, setDimProjector } from "../../core/draft";
 import { analyzeFloors, floorName, principalOf, sameFloor, setFloorGroups } from "../../core/floors";
 import { floorSubLevels, planRangeOf } from "../../core/plan/levels";
@@ -328,7 +328,7 @@ export function App() {
   const georef = useMemo(() => (hostModel ? effectiveGeoref(hostModel.georef, store.georef) : EMPTY_GEOREF), [hostModel, store.georef]);
   // ---- Vistas: Trabalho / Documentação, vistas 3D e folhas ----------------------------------
   /** Planta aberta: "trab" ou "doc" do pavimento atual, ou "view:<id>" (ampliação, corte, planta extra). */
-  const [planKey, setPlanKey] = useState<string>("trab");
+  const [planKey, setPlanKey] = useState<string>(DEFAULT_PLAN_KEY);
   /** Plantas de trabalho: tipo (piso/teto) e vigas — as de documentação guardam isso na própria vista. */
   const [workDisplay, setWorkDisplay] = useState<Pick<ViewDef, "planType" | "showBeams" | "showBeamText" | "mepStyle" | "realSymbols">>({ planType: "piso", showBeams: true, showBeamText: true, mepStyle: "simbolica" });
   const [view3dId, setView3dId] = useState<string | null>(null);
@@ -387,9 +387,8 @@ export function App() {
       if (best) {
         setStorey(best);
         setView("planta");
-        // Só itens de teto (luminárias) nesse pavimento: planta de teto; havendo tomadas etc., a de piso.
-        const onlyCeiling = opened.points.filter((p) => p.storey === best).every((p) => COMPONENT_BY_ID[p.componentId]?.mounting === "teto");
-        setPlanKey(PLAN_PREFIX.trabalho[onlyCeiling ? "teto" : "piso"]);
+        // Abre na planta geral de trabalho (padrão de todos os pavimentos).
+        setPlanKey(DEFAULT_PLAN_KEY);
       }
     },
     hostPath,
@@ -955,7 +954,7 @@ export function App() {
         return e ? color3d(e, c) : c;
       });
       store.reset();
-      setPlanKey("trab");
+      setPlanKey(DEFAULT_PLAN_KEY);
       setView3dId(null);
       setSheetId(null);
       setSnapshots(new Map());
@@ -1363,7 +1362,7 @@ export function App() {
       }));
       if (name) {
         setStorey(name);
-        setPlanKey((k) => (k.startsWith("view:") ? "trab" : k));
+        setPlanKey((k) => (k.startsWith("view:") ? DEFAULT_PLAN_KEY : k));
       } else setView("3d");
       setTimeout(() => viewerRef.current?.fitTo(), 60);
     },
@@ -1559,6 +1558,13 @@ export function App() {
     () => (planModel && activeViewDef ? planRangeOf(activeViewDef, planModel.elements, planModel.storeyLevels) : undefined),
     [planModel, activeViewDef, floorPlan?.section, floorPlan?.type],
   );
+  /** Faixa mostrada nos campos: o valor automático (laje de piso / 20 cm acima do piso) já calculado. */
+  const shownRange = useMemo(() => {
+    const t = floorPlan?.type ?? activeViewDef?.planType;
+    if (!activeViewDef || !t) return null;
+    const r = rangeOf(activeViewDef, t);
+    return { below: r.below === RANGE_AUTO ? Math.round((planRange?.below ?? 0) * 100) / 100 : r.below, above: r.above, autoBelow: r.below === RANGE_AUTO };
+  }, [activeViewDef, floorPlan?.type, planRange]);
   /** Barra da vista: ampliações e plantas à parte também escolhem piso, teto ou geral (com a faixa da planta do pavimento). */
   const barPlanLike = !floorPlan && (activeViewDef?.kind === "planta" || activeViewDef?.kind === "ampliacao");
   const barType: PlanType | null = floorPlan ? floorPlan.type : barPlanLike && activeViewDef?.range ? (activeViewDef.planType ?? "piso") : null;
@@ -1698,12 +1704,12 @@ export function App() {
   );
   const openKey = useCallback(
     (key: string) => {
-      // Pavimento: abre a planta de piso de Trabalho (piso/teto e seção pelos botões da barra).
+      // Pavimento: abre a planta geral de Trabalho (piso/teto e seção pelos botões da barra).
       const fk = parseFloorKey(key);
       if (fk) {
         setStorey(fk.storey);
         setSubByStorey((m) => ({ ...m, [fk.storey]: fk.sub }));
-        setPlanKey("trab");
+        setPlanKey(DEFAULT_PLAN_KEY);
         setView("planta");
         return;
       }
@@ -1863,7 +1869,7 @@ export function App() {
 
   /** Fecha uma aba: o conteúdo dela volta ao padrão (planta de trabalho, modelo completo sem recortes, sem folha). */
   const closeTab = (t: TabView) => {
-    if (t === "planta") setPlanKey("trab");
+    if (t === "planta") setPlanKey(DEFAULT_PLAN_KEY);
     if (t === "3d") {
       setView3dId(null);
       viewerRef.current?.setExtraClip(null);
@@ -2727,6 +2733,7 @@ export function App() {
                 <div className="dock-body">
                   <VistaPanel
                     view={view === "3d" ? view3dDef : activeViewDef}
+                    shownRange={shownRange}
                     workDisplay={{ ...workDisplay, planType: planTypeOpen }}
                     onWorkDisplay={setWorkDisplay}
                     storey={storey}
@@ -2865,7 +2872,7 @@ export function App() {
                         drafts: cur.drafts.filter((d) => d.view !== id),
                         sheets: cur.sheets.map((sh) => ({ ...sh, viewports: sh.viewports.filter((vp) => vp.viewId !== id) })),
                       }));
-                      if (planKey === key) setPlanKey("trab");
+                      if (planKey === key) setPlanKey(DEFAULT_PLAN_KEY);
                       if (view3dId === id) setView3dId(null);
                     }}
                     onDuplicate={duplicateKey}
@@ -2994,7 +3001,8 @@ export function App() {
                         key={t}
                         className={barType === t ? "on" : ""}
                         onClick={() => {
-                          if (floorPlan) return setPlanKey(PLAN_PREFIX[floorPlan.section][t]);
+                          // Piso e teto começam na Documentação; a geral, no Trabalho.
+                          if (floorPlan) return setPlanKey(PLAN_PREFIX[floorPlan.type === t ? floorPlan.section : t === "geral" ? "trabalho" : "documentacao"][t]);
                           if (activeViewDef) updateView({ ...activeViewDef, planType: t, range: rangeOf(activeViewDef.planType === t ? activeViewDef : null, t) });
                         }}
                         title={t === "teto" ? "Vigas do pavimento de cima" : t === "geral" ? "Do piso até o teto, com o forro hachurado" : "Vigas da laje de baixo"}
@@ -3068,8 +3076,11 @@ export function App() {
                     {/* Texto com rascunho: aceita vírgula e só grava ao sair do campo (ou Enter). */}
                     <DraftInput
                       inputMode="decimal"
-                      value={String(rangeOf(activeViewDef, barType)[k]).replace(".", ",")}
+                      value={String(shownRange?.[k] ?? rangeOf(activeViewDef, barType)[k]).replace(".", ",")}
+                      title={k === "below" && barType !== "geral" ? (shownRange?.autoBelow ? "Automático: " : "") + (barType === "piso" ? "padrão na face inferior da laje de piso (apague o valor para voltar ao automático)" : "padrão 20 cm acima do piso (apague o valor para voltar ao automático)") : undefined}
                       onCommit={(t) => {
+                        if (!t.trim() && k === "below" && barType !== "geral")
+                          return updateView({ ...activeViewDef, planType: barType, range: { ...rangeOf(activeViewDef, barType), below: RANGE_AUTO } });
                         const n = Number(t.trim().replace(",", "."));
                         if (!Number.isFinite(n)) return;
                         updateView({ ...activeViewDef, planType: barType, range: { ...rangeOf(activeViewDef, barType), [k]: Math.max(0, n) } });

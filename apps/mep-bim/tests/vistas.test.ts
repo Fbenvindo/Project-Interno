@@ -261,7 +261,7 @@ describe("planta: vigas, pilares e layout", () => {
 
 describe("plantas de piso e de teto de cada pavimento", () => {
   it("ids por seção, tipo, pavimento e nível de laje; faixa padrão", async () => {
-    const { docPlanOf, floorPlanOf, floorPlanOfId, isDocPlanId, isFloorPlanId, parseFloorPlanId, rangeOf } = await import("../src/core/views");
+    const { docPlanOf, floorPlanOf, floorPlanOfId, isDocPlanId, isFloorPlanId, parseFloorPlanId, RANGE_AUTO, rangeOf } = await import("../src/core/views");
     const { floorKey, parseFloorKey } = await import("../src/renderer/src/shell/VistasBrowser");
     const piso = docPlanOf([], "Térreo");
     const teto = docPlanOf([], "Térreo", "teto");
@@ -275,8 +275,10 @@ describe("plantas de piso e de teto de cada pavimento", () => {
     expect(isFloorPlanId(trab.id) && !isDocPlanId(trab.id)).toBe(true);
     expect(parseFloorPlanId(trab.id)).toEqual({ section: "trabalho", type: "teto", storey: "Pavimento #12", sub: 1 });
     expect(floorPlanOfId([], "doc-teto:1º Pavimento")?.planType).toBe("teto");
-    expect(rangeOf(piso, "piso")).toEqual({ below: 1, above: 1.5 });
-    expect(rangeOf(teto, "teto")).toEqual({ below: 1.5, above: 0.2 });
+    // Piso: da face inferior da laje de piso (automático) a 2,3 m; teto: de 20 cm acima do piso (automático) até a laje.
+    expect(rangeOf(piso, "piso")).toEqual({ below: RANGE_AUTO, above: 2.3 });
+    expect(rangeOf(teto, "teto")).toEqual({ below: RANGE_AUTO, above: 0 });
+    expect(rangeOf(floorPlanOf([], "trabalho", "geral", "Térreo"), "geral")).toEqual({ below: 0, above: 0 });
     expect(parseFloorKey(floorKey("TÉRREO", 2))).toEqual({ storey: "TÉRREO", sub: 2 });
   });
 });

@@ -1,6 +1,6 @@
 // Navegador de vistas (como o do Revit): Vistas 3D (geral e uma por pavimento), Plantas,
 // Ampliações, Cortes, Vistas específicas (fluxogramas) e Folhas. Cada pavimento (e cada nível de
-// laje do pavimento) abre a planta de piso de Trabalho; piso/teto, trabalho/documentação e a faixa
+// laje do pavimento) abre a planta geral de Trabalho; piso/teto (na Documentação), trabalho/documentação e a faixa
 // de visualização (base, corte inferior e superior) ficam na barra de vistas.
 import { useState } from "react";
 import { DISCIPLINES } from "../../../core/disciplines";
@@ -146,7 +146,7 @@ export function VistasBrowser({ floors, views, sheets, active, disciplines, avai
   const viewItem = (v: ViewDef) => item(`view:${v.id}`, v.name, { id: v.id, deletable: true, tag: tagOf(v), hint: v.section === "documentacao" ? "Documentação (vai para as folhas)" : "Trabalho" });
   const floorItems = floors.flatMap((f, i) => [
     item(floorKey(f.storey, f.sub), f.levelLabel ? `${f.name} (${f.levelLabel})` : f.name, {
-      hint: "Abre a planta de piso de trabalho; Piso/Teto e Trabalho/Documentação na barra de vistas",
+      hint: "Abre a planta geral de trabalho; Piso/Teto (na Documentação) e Trabalho/Documentação na barra de vistas",
       deletable: f.sub > 0,
     }),
     ...(floors[i + 1]?.storey === f.storey ? [] : planViews.filter((v) => v.storey === f.storey).map(viewItem)),
@@ -310,6 +310,8 @@ export const PLAN_PREFIX = {
   trabalho: { piso: "trab", teto: "trab-teto", geral: "trab-geral" },
   documentacao: { piso: "doc", teto: "doc-teto", geral: "doc-geral" },
 } as const;
+/** Planta aberta ao entrar num pavimento: a geral de Trabalho. */
+export const DEFAULT_PLAN_KEY = "trab-geral";
 /** Planta de pavimento pela chave do estado ("trab", "trab-teto", "doc", "doc-teto"). */
 export function parsePlanKey(key: string): { section: ViewSection; type: PlanType } | null {
   const p = key.includes(":") ? key.slice(0, key.indexOf(":")) : key;

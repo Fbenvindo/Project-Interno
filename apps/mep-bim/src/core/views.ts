@@ -111,13 +111,22 @@ export type PlanType = "piso" | "teto" | "geral";
 export const PLAN_TYPES: PlanType[] = ["piso", "teto", "geral"];
 export const PLAN_TYPE_LABEL: Record<PlanType, string> = { piso: "Planta de piso", teto: "Planta de teto", geral: "Planta geral" };
 
-/** Alturas padrão da faixa de visualização (m abaixo e acima do nível base). */
+/** Valor da faixa calculado pelo modelo (face inferior da laje de piso / 20 cm acima do piso). */
+export const RANGE_AUTO = -1;
+/** Faixa do teto: o corte inferior automático fica esta altura acima do piso. */
+export const CEILING_RANGE_ABOVE_FLOOR = 0.2;
+/**
+ * Alturas padrão da faixa de visualização (m abaixo e acima do nível base):
+ * - piso: da face inferior da laje de piso (automático) até 2,3 m acima do piso;
+ * - teto: de 20 cm acima do piso (automático) até a face inferior da laje de teto;
+ * - geral: do piso até a face inferior da laje de teto (sem folgas).
+ */
 export const DEFAULT_RANGE: Record<PlanType, { below: number; above: number }> = {
-  piso: { below: 1.0, above: 1.5 },
-  teto: { below: 1.5, above: 0.2 },
+  piso: { below: RANGE_AUTO, above: 2.3 },
+  teto: { below: RANGE_AUTO, above: 0 },
   // Geral: base no piso; abaixo, instalações; acima, instalações até a face inferior da laje de
   // teto mais esta altura. O corte da arquitetura fica a 1,5 m do piso, como na planta de piso.
-  geral: { below: 1.0, above: 0.2 },
+  geral: { below: 0, above: 0 },
 };
 /** Plano de corte da arquitetura na planta geral (m acima do piso). */
 export const GENERAL_CUT = 1.5;

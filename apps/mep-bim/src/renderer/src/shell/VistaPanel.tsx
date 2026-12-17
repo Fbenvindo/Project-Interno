@@ -17,6 +17,8 @@ import { detailDepthOf } from "../../../core/plan/levels";
 const SCALES = [10, 20, 25, 50, 75, 100, 125, 200];
 
 interface Props {
+  /** Faixa da planta de pavimento com o automático já calculado. */
+  shownRange?: { below: number; above: number } | null;
   /** null = planta de trabalho do pavimento. */
   view: ViewDef | null;
   storey: string;
@@ -87,8 +89,8 @@ function rangeHint(type: PlanType, k: "below" | "above"): string {
     return k === "below"
       ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura."
       : "Do piso até a face inferior da laje de teto (mais esta folga): instalações; arquitetura cortada a 1,5 m; forro em hachura cinza.";
-  if (type === "piso") return k === "below" ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura." : "Acima do piso: todos os elementos, até esta altura (plano de corte).";
-  return k === "below" ? "Base na face inferior da laje de teto. Abaixo dela: todos os elementos e as instalações, até esta altura (plano de corte)." : "Acima da face inferior da laje: só as instalações, até esta altura.";
+  if (type === "piso") return k === "below" ? "Base no piso da arquitetura. Abaixo dela: só as instalações, até esta altura (padrão: face inferior da laje de piso)." : "Acima do piso: todos os elementos, até esta altura (plano de corte; padrão 2,3 m).";
+  return k === "below" ? "Base na face inferior da laje de teto. Abaixo dela: todos os elementos e as instalações, até esta altura (plano de corte; padrão: 20 cm acima do piso)." : "Acima da face inferior da laje: só as instalações, até esta altura (padrão 0: colado na laje).";
 }
 
 /**
@@ -126,7 +128,7 @@ const isRect = (q: P2[]) => q.every((p, i) => {
   return Math.abs(p[0] - n[0]) < 1e-9 || Math.abs(p[1] - n[1]) < 1e-9;
 });
 
-export function VistaPanel({ view, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay, underlayCount = 0, onUnderlays }: Props) {
+export function VistaPanel({ view, shownRange, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay, underlayCount = 0, onUnderlays }: Props) {
   if (!view)
     return (
       <div className="vista-panel">
@@ -243,7 +245,7 @@ export function VistaPanel({ view, storey, projectDisciplines, available, sheets
                     type="number"
                     step={0.05}
                     min={0}
-                    value={rangeOf(view, floor.type)[k]}
+                    value={shownRange?.[k] ?? rangeOf(view, floor.type)[k]}
                     onChange={(e) => set({ range: { ...rangeOf(view, floor.type), [k]: Math.max(0, Number(e.target.value) || 0) } })}
                   />
                 </td>
