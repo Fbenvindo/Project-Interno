@@ -108,7 +108,10 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
   };
   const exportSheetDwg = async () => {
     const r = await saveDwg({ defaultName: `${base}.dwg`, dxf: sheetSvgToDxf(rendered.svg, SHEETS[sheet.format].h) });
-    if (r && typeof r === "object") setMessage(r.error);
+    if (r && typeof r === "object") {
+      setMessage(r.error);
+      window.alert(r.error); // a mensagem de status fica abaixo dos botões e passava despercebida
+    }
     else if (r) setMessage(`DWG da folha: ${r}`);
   };
   const [dxfCoords, setDxfCoords] = useState<"projeto" | "mapa">("projeto");

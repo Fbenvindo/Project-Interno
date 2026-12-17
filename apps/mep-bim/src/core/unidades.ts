@@ -194,8 +194,10 @@ export function wallLevels(
     const near = storeyLevels
       .filter((s) => Math.abs(s.level - l.y) < 0.6)
       .sort((a, b) => Math.abs(a.level - l.y) - Math.abs(b.level - l.y));
+    // Cota: a do pavimento escolhido (o piso acabado onde as instalações se apoiam).
+    const own = name ? storeyLevels.find((s) => s.name === name) : undefined;
     return {
-      y: near[0]?.level ?? l.y,
+      y: own?.level ?? near[0]?.level ?? l.y,
       name: name ?? near[0]?.name ?? `Nível ${l.y.toFixed(2)}`,
     };
   });
@@ -1116,16 +1118,22 @@ export function syncCopies(
   state: UnitsState,
   instances: Pick<GroupInstance, "id" | "typeId" | "origin">[],
 ): UnitsState {
-  const ids = new Set(instances.map((i) => i.id));
+  const byId = new Map(instances.map((i) => [i.id, i]));
   let changed = false;
   const units = state.units.map((u) => {
-    if (u.copy && ids.has(u.copy)) return u;
     const group = state.types.find((t) => t.id === u.type)?.group;
-    const inst = instances.find(
-      (i) =>
-        (!group || i.typeId === group || u.status === "diferente") &&
-        unitOfCopy({ ...state, units: [u] }, i) === u,
-    );
+    // Cópia ligada continua valendo se existe e é do grupo do tipo (diferente: grupo próprio).
+    const linked = u.copy ? byId.get(u.copy) : undefined;
+    if (linked && (u.status === "diferente" || linked.typeId === group))
+      return u;
+    // Só cópias do grupo modelo do tipo (outros grupos na unidade, como um banheiro copiado à
+    // mão, não contam: a unidade continua recebendo a cópia do tipo).
+    const inst = group
+      ? instances.find(
+          (i) =>
+            i.typeId === group && unitOfCopy({ ...state, units: [u] }, i) === u,
+        )
+      : undefined;
     if (inst?.id === u.copy) return u;
     changed = true;
     const { copy: _c, ...rest } = u;

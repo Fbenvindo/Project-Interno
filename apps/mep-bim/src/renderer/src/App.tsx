@@ -102,6 +102,7 @@ import { UnidadesSection } from "./shell/UnidadesSection";
 import { deserializeProject, serializeProject } from "../../core/project";
 import { DISCIPLINE_TABS, TOP_TABS, WORKSPACES, tabsFor, type ActionId, type DisciplineTab, type Tool, type ToolSpec, type TopTab, type Workspace } from "./shell/ribbonConfig";
 import { WorkspacePicker, workspaceColor } from "./shell/WorkspacePicker";
+import { DraftInput } from "./components/DraftInput";
 
 type View = "planta" | "3d" | "prancha" | "fluxograma" | "vazio";
 type TabView = Exclude<View, "vazio">;
@@ -2170,7 +2171,11 @@ export function App() {
     const final = part;
     store.mutate((c) => ({ ...c, points: final.points, runs: final.runs, groups: final.groups }));
     store.setProfile((p) => (p ? { ...p, unidades: state } : p), null);
-    files.setMessage(`${copies.size} cópia(s) de "${gtype.name}" inserida(s) nas unidades do ${state.types.find((t) => t.id === typeId)?.name ?? "tipo"}.`);
+    const perLevel = new Map<string, number>();
+    for (const p of plan) if (copies.has(p.unit.id)) perLevel.set(p.unit.level, (perLevel.get(p.unit.level) ?? 0) + 1);
+    files.setMessage(
+      `${copies.size} cópia(s) de "${gtype.name}" inserida(s) nas unidades do ${state.types.find((t) => t.id === typeId)?.name ?? "tipo"}: ${[...perLevel].map(([l, n]) => `${l} ${n}`).join(", ") || "nenhuma"}.`,
+    );
   };
 
   const disc = toolDisc ? DISCIPLINE_TABS[toolDisc] : null;
@@ -3060,14 +3065,14 @@ export function App() {
                     }
                   >
                     {k === "below" ? "inferior" : "superior"}
-                    <input
-                      type="number"
-                      step={0.05}
-                      min={0}
-                      value={rangeOf(activeViewDef, barType)[k]}
-                      onChange={(e) => {
-                        const v = Math.max(0, Number(e.target.value) || 0);
-                        updateView({ ...activeViewDef, planType: barType, range: { ...rangeOf(activeViewDef, barType), [k]: v } });
+                    {/* Texto com rascunho: aceita vírgula e só grava ao sair do campo (ou Enter). */}
+                    <DraftInput
+                      inputMode="decimal"
+                      value={String(rangeOf(activeViewDef, barType)[k]).replace(".", ",")}
+                      onCommit={(t) => {
+                        const n = Number(t.trim().replace(",", "."));
+                        if (!Number.isFinite(n)) return;
+                        updateView({ ...activeViewDef, planType: barType, range: { ...rangeOf(activeViewDef, barType), [k]: Math.max(0, n) } });
                       }}
                     />
                     m
@@ -3078,13 +3083,13 @@ export function App() {
             {model && view === "planta" && !floorPlan && !activeViewDef?.range && activeViewDef?.kind !== "corte" && activeViewDef?.kind !== "isometrico" && (
               <label className="cut-input" title="Altura do plano de corte acima do piso">
                 corte
-                <input
-                  type="number"
-                  step={0.1}
-                  min={0.2}
-                  value={activeViewDef?.cutHeight ?? editorCut}
-                  onChange={(e) => {
-                    const h = Math.max(0.2, Number(e.target.value));
+                <DraftInput
+                  inputMode="decimal"
+                  value={String(activeViewDef?.cutHeight ?? editorCut).replace(".", ",")}
+                  onCommit={(t) => {
+                    const n = Number(t.trim().replace(",", "."));
+                    if (!Number.isFinite(n)) return;
+                    const h = Math.max(0.2, n);
                     if (activeViewDef) updateView({ ...activeViewDef, cutHeight: h });
                     else setEditorCut(h);
                   }}

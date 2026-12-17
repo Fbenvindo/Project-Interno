@@ -270,6 +270,21 @@ describe("Unidades (apartamentos) a partir do IFC", () => {
     expect(state.units.filter((u) => u.level === "PAV. 2")).toHaveLength(N);
     expect(state.levels.find((l) => l.name === "PAV. 2")?.units).toBe(N);
     const u = state.units.find((x) => x.level === "PAV. 2")!;
+    // Cópia de outro grupo na unidade (ex.: banheiro copiado à mão) não conta.
+    const other = syncCopies(state, [
+      { id: "copia-0", typeId: "outro", origin: [u.center[0], 3, u.center[1]] },
+    ]);
+    expect(other.units.find((x) => x.id === u.id)?.copy).toBeUndefined();
+    state = { ...state, types: state.types.map((t) => ({ ...t, group: "g" })) };
+    expect(
+      syncCopies(state, [
+        {
+          id: "copia-0",
+          typeId: "outro",
+          origin: [u.center[0], 3, u.center[1]],
+        },
+      ]).units.find((x) => x.id === u.id)?.copy,
+    ).toBeUndefined();
     const synced = syncCopies(state, [
       { id: "copia-1", typeId: "g", origin: [u.center[0], 3, u.center[1]] },
     ]);

@@ -223,18 +223,23 @@ ipcMain.handle("net:http", async (_e, req: HttpRequest): Promise<HttpResponse> =
  * ODA File Converter (gratuito, Open Design Alliance): grava o DWG a partir do DXF da folha. O app não
  * traz um gravador de DWG; procura o conversor instalado (ou o caminho em ODA_FILE_CONVERTER).
  */
+const odaConfig = () => join(app.getPath("userData"), "oda-converter.txt");
+
 async function findOdaConverter(): Promise<string | null> {
   const exists = async (p: string) => !!(await stat(p).catch(() => null))?.isFile();
   const env = process.env.ODA_FILE_CONVERTER;
   if (env && (await exists(env))) return env;
+  const saved = (await readFile(odaConfig(), "utf8").catch(() => "")).trim();
+  if (saved && (await exists(saved))) return saved;
   if (process.platform === "win32") {
-    for (const root of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter((r): r is string => !!r)) {
+    const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramW6432, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs"), "C:\\Program Files", "C:\\Program Files (x86)"];
+    for (const root of [...new Set(roots.filter((r): r is string => !!r))]) {
+      // Instalações conhecidas: <root>\ODA\ODAFileConverter 26.x\, <root>\ODA\ODA File Converter\, <root>\ODAFileConverter\.
+      const candidates: string[] = [join(root, "ODAFileConverter", "ODAFileConverter.exe")];
       const odaDir = join(root, "ODA");
-      const dirs = (await readdir(odaDir).catch(() => [] as string[])).filter((d) => /^ODAFileConverter/i.test(d)).sort().reverse();
-      for (const d of dirs) {
-        const exe = join(odaDir, d, "ODAFileConverter.exe");
-        if (await exists(exe)) return exe;
-      }
+      const dirs = (await readdir(odaDir).catch(() => [] as string[])).sort().reverse();
+      for (const d of dirs) candidates.push(join(odaDir, d, "ODAFileConverter.exe"));
+      for (const exe of candidates) if (await exists(exe)) return exe;
     }
     return null;
   }
@@ -242,12 +247,36 @@ async function findOdaConverter(): Promise<string | null> {
   return null;
 }
 
+/** Não encontrou o conversor: pergunta onde ele está (e lembra o caminho). */
+async function locateOdaConverter(): Promise<string | null> {
+  const ask = await dialog.showMessageBox(mainWindow!, {
+    type: "question",
+    title: "ODA File Converter",
+    message: "Para gravar DWG o app usa o ODA File Converter (gratuito), que não foi encontrado.",
+    detail: "Se ele já está instalado, indique o ODAFileConverter.exe (normalmente em C:\\Program Files\\ODA\\ODAFileConverter <versão>). Se não, baixe em opendesign.com › Guestfiles › ODA File Converter.",
+    buttons: ["Localizar ODAFileConverter.exe…", "Baixar o conversor", "Cancelar"],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  if (ask.response === 1) void shell.openExternal("https://www.opendesign.com/guestfiles/oda_file_converter");
+  if (ask.response !== 0) return null;
+  const res = await dialog.showOpenDialog(mainWindow!, {
+    title: "Localizar ODAFileConverter",
+    filters: process.platform === "win32" ? [{ name: "ODAFileConverter.exe", extensions: ["exe"] }] : [],
+    properties: ["openFile"],
+  });
+  const exe = res.canceled ? null : res.filePaths[0];
+  if (!exe) return null;
+  await writeFile(odaConfig(), exe, "utf8").catch(() => undefined);
+  return exe;
+}
+
 ipcMain.handle("file:saveDwg", async (_e, req: { defaultName: string; dxf: string }): Promise<string | null | { error: string }> => {
-  const exe = await findOdaConverter();
+  const exe = (await findOdaConverter()) ?? (await locateOdaConverter());
   if (!exe)
     return {
       error:
-        "Para gravar DWG, instale o ODA File Converter (gratuito, opendesign.com › Guestfiles › ODA File Converter) e tente de novo. Enquanto isso, use Exportar DXF: o AutoCAD abre e salva como DWG.",
+        "DWG não gravado: o ODA File Converter não foi encontrado. Instale-o (gratuito, opendesign.com › Guestfiles › ODA File Converter) ou indique o ODAFileConverter.exe. Enquanto isso, use Exportar DXF: o AutoCAD abre e salva como DWG.",
     };
   const res = await dialog.showSaveDialog(mainWindow!, { title: "Salvar folha em DWG", defaultPath: req.defaultName, filters: [{ name: "DWG", extensions: ["dwg"] }] });
   if (res.canceled || !res.filePath) return null;
@@ -260,12 +289,17 @@ ipcMain.handle("file:saveDwg", async (_e, req: { defaultName: string; dxf: strin
     await mkdir(outDir, { recursive: true });
     await writeFile(join(inDir, "folha.dxf"), req.dxf, "utf8");
     // Argumentos: pasta de entrada, de saída, versão, formato, recursivo, auditar, filtro.
-    await new Promise<void>((ok, fail) =>
-      execFile(exe, [inDir, outDir, "ACAD2018", "DWG", "0", "1", "*.DXF"], { timeout: 120000, windowsHide: true }, (err) => (err ? fail(err) : ok())),
+    // Algumas versões do conversor saem com código diferente de 0 mesmo gravando o arquivo: vale o DWG gerado.
+    const runErr = await new Promise<Error | null>((ok) =>
+      execFile(exe, [inDir, outDir, "ACAD2018", "DWG", "0", "1", "*.dxf"], { timeout: 120000, windowsHide: true }, (err) => ok(err)),
     );
-    const out = join(outDir, "folha.dwg");
-    if (!(await stat(out).catch(() => null))) return { error: "O ODA File Converter não gerou o DWG. Use Exportar DXF e salve como DWG no AutoCAD." };
-    await copyFile(out, res.filePath);
+    const out = (await readdir(outDir).catch(() => [] as string[])).find((f) => /\.dwg$/i.test(f));
+    if (!out) {
+      const log = (await readdir(outDir).catch(() => [] as string[])).find((f) => /\.err$/i.test(f));
+      const detail = log ? (await readFile(join(outDir, log), "utf8").catch(() => "")).trim().slice(0, 300) : runErr?.message;
+      return { error: `O ODA File Converter (${exe}) não gerou o DWG${detail ? `: ${detail}` : ""}. Use Exportar DXF e salve como DWG no AutoCAD.` };
+    }
+    await copyFile(join(outDir, out), res.filePath);
     return res.filePath;
   } catch (e) {
     return { error: `Falha ao converter para DWG: ${e instanceof Error ? e.message : e}` };
