@@ -96,7 +96,8 @@ import { FundosPanel } from "./fundos/FundosPanel";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
-import { addToGroup, finishEdit, groupBlocks, instanceOfGuid, placeCopy } from "../../core/groups";
+import { addToGroup, finishEdit, groupBlocks, instanceOfGuid, isVirtualCopy, placeCopy, renameCopy } from "../../core/groups";
+import { setUnitLevels } from "../../core/unidadeVirtual";
 import { gridTags } from "../../core/grids";
 import { classifyUnits, detectLevel, fixtureKind, plannedCopies, syncCopies, unitOfCopy, unitsState, wallLevels } from "../../core/unidades";
 import { EMPTY_PROFILE } from "../../core/building";
@@ -326,6 +327,8 @@ export function App() {
     [store.links, linkData],
   );
   const model = useMemo(() => (hostModel ? federate(hostModel, fedLinks) : null), [hostModel, fedLinks]);
+  // Pavimento dos pontos das cópias de unidade tipo.
+  if (model) setUnitLevels(model.storeyLevels);
   /** Coordenadas efetivas do projeto: as do IFC principal ou as informadas no projeto. */
   const georef = useMemo(() => (hostModel ? effectiveGeoref(hostModel.georef, store.georef) : EMPTY_GEOREF), [hostModel, store.georef]);
   // ---- Vistas: Trabalho / Documentação, vistas 3D e folhas ----------------------------------
@@ -1256,7 +1259,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.points, runs: store.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2167,6 +2170,7 @@ export function App() {
       const c = placeCopy(part.groups, groupId, p.at, part.points, part.runs, model.storeyLevels);
       if (!c) continue;
       let groups = c.groups;
+      if (gtype.unit && p.unit.status !== "diferente") groups = renameCopy(groups, c.instance.id, `${p.unit.level} · ${p.unit.id}`);
       if (p.unit.status === "diferente") {
         // Diferente: a cópia vira um grupo próprio (ajustes só nela).
         const id = `grupo-${Date.now().toString(36)}-u${k++}`;
@@ -3160,7 +3164,8 @@ export function App() {
                     const inst = store.groups.instances.find((i) => i.id === groupEdit.instanceId);
                     const added = [...store.points.map((p) => p.guid), ...store.runs.map((r) => r.guid)].filter((g) => !groupEdit.start.has(g));
                     const others = inst ? store.groups.instances.filter((i) => i.typeId === inst.typeId && i.id !== inst.id).length : 0;
-                    store.mutate((cur) => ({ ...cur, ...finishEdit(cur, groupEdit.instanceId, added, model.storeyLevels) }));
+                    // Cópia de unidade tipo: as alterações já foram para a referência; o que foi criado entra nela.
+                    store.mutate((cur) => ({ ...cur, ...(inst && isVirtualCopy(cur.groups, inst) ? addToGroup(cur, groupEdit.instanceId, added, model.storeyLevels) : finishEdit(cur, groupEdit.instanceId, added, model.storeyLevels)) }));
                     startGroupEdit(null);
                     setSelection([]);
                     files.setMessage(`Grupo atualizado: ${others} outra(s) cópia(s) acompanharam a edição.`);

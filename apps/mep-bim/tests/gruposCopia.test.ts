@@ -58,7 +58,7 @@ describe("copiar e espelhar um grupo mantém o grupo", () => {
 
   /** A nova cópia é do mesmo grupo e leva cada membro ao lugar da cópia correspondente. */
   const check = (state: EditState, guids: Map<string, string>) => {
-    const g = cloneGroupCopies(made.groups, [guids], state.points, state.runs);
+    const g = cloneGroupCopies({ groups: made.groups, points: state.points, runs: state.runs }, [guids]).groups;
     expect(g.instances).toHaveLength(2);
     const copy = g.instances[1];
     expect(copy.typeId).toBe(made.instance.typeId);
@@ -112,11 +112,9 @@ describe("copiar e espelhar um grupo mantém o grupo", () => {
     );
     expect(
       cloneGroupCopies(
-        made.groups,
+        { groups: made.groups, points: res.state.points, runs: res.state.runs },
         [res.guids],
-        res.state.points,
-        res.state.runs,
-      ),
+      ).groups,
     ).toBe(made.groups);
   });
 });

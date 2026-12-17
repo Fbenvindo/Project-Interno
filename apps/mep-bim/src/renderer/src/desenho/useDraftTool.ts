@@ -430,8 +430,9 @@ export function useDraftTool(a: Args) {
     (next: EditState, copies: Map<string, string>[] = []) =>
       store.mutate((cur) => {
         const merged = { ...cur, ...next };
-        const groups = copies.length ? cloneGroupCopies(cur.groups, copies, merged.points, merged.runs) : cur.groups;
-        return groups === cur.groups ? merged : { ...merged, groups };
+        if (!copies.length) return merged;
+        const part = cloneGroupCopies({ points: merged.points, runs: merged.runs, groups: cur.groups }, copies);
+        return part.groups === cur.groups ? merged : { ...merged, ...part };
       }),
     [store],
   );
