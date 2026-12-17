@@ -24,6 +24,10 @@
       "preload.js",
       "console.html",
       "server/**/*",
+      "limpeza-dwg/limpeza_dwg.py",
+      "limpeza-dwg/regras.json",
+      "limpeza-dwg/requirements.txt",
+      "limpeza-dwg/README.md",
       "web-dist/**/*",
       "package.json"
     ],

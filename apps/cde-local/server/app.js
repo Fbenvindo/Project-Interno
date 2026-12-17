@@ -12,6 +12,7 @@ const { createStorage } = require('./storage');
 const { createClash } = require('./clash');
 const { createGestao } = require('./gestao');
 const { createClashV2 } = require('./clash/v2');
+const { createLimpeza } = require('./limpeza');
 
 const DOC_FIELDS = ['volume', 'nivel', 'tipo', 'disciplina', 'numero'];
 const VERSION = require('../package.json').version;
@@ -20,7 +21,7 @@ const isLoopback = (req) => /^(::1|127\.\d+\.\d+\.\d+|::ffff:127\.\d+\.\d+\.\d+)
 
 /**
  * Cria o servidor. `dataDir`: pasta do banco e dos arquivos. `webDir`: interface web compilada.
- * Devolve { app, db, storage, clash, gestao }.
+ * Devolve { app, db, storage, clash, gestao, clashV2, limpeza }.
  */
 const esc = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -402,6 +403,7 @@ async function createApp({ dataDir, webDir = path.join(__dirname, '..', 'web-dis
   const gestao = createGestao({ app, db, dataDir });
   gestaoRef = gestao;
   const clashV2 = createClashV2({ app, db, dataDir, gestao });
+  const limpeza = createLimpeza({ app, db, gestao });
 
   // ---- Interferências (clash) -------------------------------------------------------------------
   const clash = createClash({ app, db, storage, dataDir, rules, login, wrap, fail, isApprover, config, empOf });
@@ -414,7 +416,7 @@ async function createApp({ dataDir, webDir = path.join(__dirname, '..', 'web-dis
     app.get('*', (req, res) => res.sendFile(path.join(webDir, 'index.html')));
   }
 
-  return { app, db, storage, clash, gestao, clashV2 };
+  return { app, db, storage, clash, gestao, clashV2, limpeza };
 }
 
 module.exports = { createApp, VERSION };

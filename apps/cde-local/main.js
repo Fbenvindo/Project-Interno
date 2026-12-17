@@ -52,6 +52,7 @@ function state() {
     port: cfg.port,
     autostart: app.getLoginItemSettings().openAtLogin,
     gestao: server ? (({ url, impressao, ligadoEm }) => ({ url, impressao, ligadoEm }))(server.gestao.state()) : null,
+    limpeza: server ? server.limpeza.situacao() : null,
     version: app.getVersion(),
   };
 }
@@ -163,6 +164,11 @@ ipcMain.handle('cde:linkGestao', async (_e, url) => {
 });
 ipcMain.handle('cde:unlinkGestao', async () => {
   if (server) server.gestao.unlink();
+  return state();
+});
+ipcMain.handle('cde:setLimpeza', (_e, ajustes) => {
+  if (!server) throw new Error('O servidor do CDE não está no ar.');
+  server.limpeza.ajustar(ajustes);
   return state();
 });
 ipcMain.handle('cde:restart', async () => {

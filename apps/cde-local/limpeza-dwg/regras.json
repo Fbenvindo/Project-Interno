@@ -1,0 +1,73 @@
+{
+  "_sobre": "Regras da limpeza de DWG de arquitetura. Os padrões são expressões regulares comparadas com o nome do layer ou do bloco em minúsculas, sem acentos e com '_' trocado por espaço. A primeira regra que casar decide a categoria.",
+
+  "camadas": {
+    "alvenaria": { "layer": "a-alvenaria", "cor": 7 },
+    "layout": { "layer": "a-layout", "cor": 8 },
+    "hidraulica": { "layer": "a-hidraulica", "cor": 1 },
+    "textos": { "layer": "a-textos", "cor": 1 }
+  },
+
+  "texto": {
+    "fonte": "Arial",
+    "arquivo_fonte": "arial.ttf",
+    "estilo": "A-ARIAL",
+    "altura_impressa_mm": 1.8,
+    "altura_titulo_impressa_mm": 5.0,
+    "_altura": "Altura impressa (régua 18 = 1,8 mm; título 5 mm), igual em qualquer escala. No desenho (mm): altura impressa x escala. Ex.: 1:50 -> 90 mm; 1:125 -> 225 mm; 1:1000 -> 1800 mm."
+  },
+
+  "folha": {
+    "formato": "A0",
+    "largura_util_mm": 974,
+    "altura_util_mm": 801,
+    "_util": "A0 (1189 x 841) menos margens (25 à esquerda, 10 nas demais) e uma faixa de 180 mm para o carimbo à direita.",
+    "escalas": [25, 50, 75, 100, 125, 200, 250, 500, 1000]
+  },
+
+  "eixos": "manter",
+  "_eixos": "Eixos (grid) do Revit: 'manter' (com os textos de identificação) ou 'remover'.",
+
+  "classificacao": [
+    {
+      "categoria": "cota_nivel",
+      "layers": ["elevac(ao|oes) de ponto", "spot elev", "cota de nivel", "^nivel$", "^g-anno-dims$"],
+      "blocos": ["elevac(ao|oes) de ponto", "spot elevation", "cota de nivel", "cota de elevacao"]
+    },
+    {
+      "categoria": "ambiente",
+      "layers": ["identificador(es)? de ambiente", "^ambientes?$", "^a-area-iden", "^a-room", "nome.*ambiente", "area.*ambiente"],
+      "blocos": []
+    },
+    {
+      "categoria": "eixos",
+      "layers": ["^eixos?$", "^s-grid", "^a-grid"],
+      "blocos": ["^eixo ", "head grid"]
+    },
+    {
+      "categoria": "remover",
+      "layers": ["corte", "^vistas?$", "^a-sect", "^a-elev", "^g-anno-symb", "chamada", "callout", "secao", "marca de elev", "^a-anno-dims$", "^cotas?$", "^a-cota"],
+      "blocos": ["^corte", " corte ", "section", "^vista", "callout", "chamada", "^elevation", "marca de elev", "view reference", "referencia de vista"]
+    },
+    {
+      "categoria": "hidraulica",
+      "layers": ["hidrossanit", "^p-sanr", "^p-fixt", "loucas", "metais sanit"],
+      "blocos": ["bacia", "vaso sanit", "lavat", "cuba", "\\bpia\\b", "tanque", "mictor", "chuveiro", "ducha", "banheira", "bide", "torneira", "valvula de descarga", "\\bralo", "assento", "papeleira", "sanitar", "toilet", "sink", "lavabo", "\\bwc\\b"]
+    },
+    {
+      "categoria": "alvenaria",
+      "layers": ["^paredes?$", "parede", "^muros?$", "alvenaria", "^a-wall$", "^a-wall-(full|part|low|mvbl|head|prht|abov|core|ext|int)", "moldura de parede"],
+      "blocos": ["^muros? ", "^parede"]
+    },
+    {
+      "categoria": "layout",
+      "layers": ["mobiliario", "equipamento", "gabinete", "modelos genericos", "luminaria", "marcenaria", "^i-furn", "^i-eqpm", "^q-", "^a-genm", "^a-furn", "^a-eqpm", "^e-.*eqpm", "^l-plnt", "^plantas?$", "vegetac"],
+      "blocos": []
+    }
+  ],
+
+  "manter_textos_que_casam": {
+    "area": "^\\s*[\\d.,]+\\s*m(²|2)\\s*$",
+    "nivel": "^\\s*[+-]\\s*\\d+[.,]\\d{2,3}\\s*$"
+  }
+}
