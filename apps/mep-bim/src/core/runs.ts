@@ -4,7 +4,7 @@
 import { getCategory } from "./disciplines";
 import type { OBB } from "./obb";
 import { COMPONENT_BY_ID } from "./library";
-import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
+import { endInPoint, pointOBB, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
 import { trayFittingLabel, type TrayFittingShape } from "./bandejamento";
@@ -473,6 +473,104 @@ export interface RunHit {
   distance: number;
 }
 
+// ---- Índice espacial dos trechos ----------------------------------------------------------
+// Prédios com muitos apartamentos copiados têm milhares de trechos: as buscas de vizinhança
+// (tês, emendas, terminais, pares ligados) olham só os trechos das células próximas, numa grade
+// de 1 m, em vez de todos contra todos. Os resultados são os mesmos da busca completa.
+
+const CELL = 1;
+const cellKey = (i: number, j: number, k: number) => `${i},${j},${k}`;
+
+export interface RunLocator {
+  /** Igual a `nearestRun(p, runs, tol, exclude)`. */
+  nearest(p: Vec3, tol: number, excludeRunId?: number): RunHit | null;
+  /** Trechos com algum segmento a até `tol` de `p` (cada trecho uma vez, na ordem de `runs`). */
+  within(p: Vec3, tol: number): Run[];
+  /** Trechos com o primeiro ou o último vértice a menos de `tol` de `p`. */
+  endsAt(p: Vec3, tol: number): Run[];
+}
+
+const locators = new WeakMap<Run[], RunLocator>();
+
+export function runLocator(runs: Run[]): RunLocator {
+  const hit = locators.get(runs);
+  if (hit) return hit;
+  const segs: { ri: number; s: Segment }[] = [];
+  const grid = new Map<string, number[]>();
+  const big: number[] = [];
+  const ends = new Map<string, number[]>();
+  const cell = (v: number) => Math.floor(v / CELL);
+  runs.forEach((r, ri) => {
+    for (const s of runSegments(r)) {
+      const si = segs.push({ ri, s }) - 1;
+      const lo = [0, 1, 2].map((a) => cell(Math.min(s.start[a], s.end[a])));
+      const hi = [0, 1, 2].map((a) => cell(Math.max(s.start[a], s.end[a])));
+      const n = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+      if (n > 4000) {
+        big.push(si);
+        continue;
+      }
+      for (let i = lo[0]; i <= hi[0]; i++)
+        for (let j = lo[1]; j <= hi[1]; j++)
+          for (let k = lo[2]; k <= hi[2]; k++) {
+            const key = cellKey(i, j, k);
+            const list = grid.get(key);
+            if (list) list.push(si);
+            else grid.set(key, [si]);
+          }
+    }
+    const vs = r.vertices;
+    if (vs.length)
+      for (const v of vs.length > 1 ? [vs[0], vs[vs.length - 1]] : [vs[0]]) {
+        const key = cellKey(cell(v[0]), cell(v[1]), cell(v[2]));
+        const list = ends.get(key);
+        if (list) list.push(ri);
+        else ends.set(key, [ri]);
+      }
+  });
+  const around = <T>(m: Map<string, T[]>, p: Vec3, tol: number, out: Set<T>) => {
+    for (let i = cell(p[0] - tol); i <= cell(p[0] + tol); i++)
+      for (let j = cell(p[1] - tol); j <= cell(p[1] + tol); j++)
+        for (let k = cell(p[2] - tol); k <= cell(p[2] + tol); k++) for (const x of m.get(cellKey(i, j, k)) ?? []) out.add(x);
+    return out;
+  };
+  /** Segmentos candidatos na ordem da busca completa (trecho, depois segmento). */
+  const candidates = (p: Vec3, tol: number) => [...around(grid, p, tol, new Set<number>(big))].sort((a, b) => a - b);
+  const loc: RunLocator = {
+    nearest(p, tol, excludeRunId) {
+      let best: RunHit | null = null;
+      for (const si of candidates(p, tol)) {
+        const { ri, s } = segs[si];
+        const r = runs[ri];
+        if (r.id === excludeRunId) continue;
+        const { point } = closestOnSegment(p, s.start, s.end);
+        const d = distance(p, point);
+        if (d <= tol && (!best || d < best.distance)) best = { runId: r.id, segmentIndex: s.index, point, distance: d };
+      }
+      return best;
+    },
+    within(p, tol) {
+      const found = new Set<number>();
+      for (const si of candidates(p, tol)) {
+        const { ri, s } = segs[si];
+        if (found.has(ri)) continue;
+        if (distance(p, closestOnSegment(p, s.start, s.end).point) <= tol) found.add(ri);
+      }
+      return [...found].sort((a, b) => a - b).map((ri) => runs[ri]);
+    },
+    endsAt(p, tol) {
+      const out: Run[] = [];
+      for (const ri of [...around(ends, p, tol, new Set<number>())].sort((a, b) => a - b)) {
+        const vs = runs[ri].vertices;
+        if (distance(vs[0], p) < tol || distance(vs[vs.length - 1], p) < tol) out.push(runs[ri]);
+      }
+      return out;
+    },
+  };
+  locators.set(runs, loc);
+  return loc;
+}
+
 /** Trecho mais próximo de `p` (dentro da tolerância, em metros). */
 export function nearestRun(p: Vec3, runs: Run[], tolerance: number, excludeRunId?: number): RunHit | null {
   let best: RunHit | null = null;
@@ -524,9 +622,14 @@ export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">):
  * Curvas em cada vértice interno com mudança de direção e tês onde a
  * extremidade de um trecho chega ao meio de outro do mesmo tipo de rede.
  */
+const fittingCache = new WeakMap<Run[], Fitting[]>();
+
 export function runFittings(runs: Run[]): Fitting[] {
+  const cached = fittingCache.get(runs);
+  if (cached) return cached;
   const out: Fitting[] = [];
   const byId = new Map(runs.map((r) => [r.id, r]));
+  const loc = runLocator(runs);
   for (const r of runs) {
     let j = 0;
     for (let i = 1; i < r.vertices.length - 1; i++) {
@@ -563,10 +666,10 @@ export function runFittings(runs: Run[]): Fitting[] {
     const nv = r.vertices.length;
     for (const [ei, end] of [[0, r.vertices[0]], [nv - 1, r.vertices[nv - 1]]] as [number, Vec3][]) {
       if (!end) continue;
-      const hit = nearestRun(end, runs, 0.005, r.id);
+      const hit = loc.nearest(end, 0.005, r.id);
       if (!hit) {
         // Bandeja com a ponta livre: terminal de fechamento (a não ser que um ramal chegue nela).
-        if (trayRun && nv >= 2 && !runs.some((o) => o.id !== r.id && (distance(o.vertices[0], end) < 0.005 || distance(o.vertices[o.vertices.length - 1], end) < 0.005))) {
+        if (trayRun && nv >= 2 && !loc.endsAt(end, 0.005).some((o) => o.id !== r.id)) {
           const tray: TrayFittingShape = { kind: "terminal" };
           out.push({ runId: r.id, index: j++, kind: "terminal", position: end, angle: 0, size: r.size, typeId: r.typeId, system: r.system, label: trayFittingLabel(r, tray), tray });
         }
@@ -596,7 +699,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         const away = norm(sub(next, end));
         const tee = Math.abs(e[1]) > 0.5 ? "derivacao" : away[1] > 0.5 ? "subida" : away[1] < -0.5 ? "descida" : "horizontal";
         // Cruzeta: outro ramal sai do mesmo ponto da principal, para o lado oposto.
-        const twin = tee === "horizontal" && runs.find((o) => {
+        const twin = tee === "horizontal" && loc.endsAt(end, 0.005).find((o) => {
           if (o.id === r.id || o.id === host.id || !isTrayType(o.typeId)) return false;
           const k = distance(o.vertices[0], end) < 0.005 ? 0 : distance(o.vertices[o.vertices.length - 1], end) < 0.005 ? o.vertices.length - 1 : -1;
           if (k < 0 || o.vertices.length < 2) return false;
@@ -624,6 +727,7 @@ export function runFittings(runs: Run[]): Fitting[] {
       });
     }
   }
+  fittingCache.set(runs, out);
   return out;
 }
 
@@ -641,6 +745,7 @@ export function nextRunTag(runs: Run[], prefix: string): string {
 /** Elementos (segmentos e conexões) para filtros, quantitativos e interferências. */
 export function runElements(runs: Run[], levels: StoreyLevel[]): ElementInfo[] {
   const out: ElementInfo[] = [];
+  const byIdEl = new Map(runs.map((r) => [r.id, r]));
   for (const r of runs) {
     const t = RUN_TYPE_BY_ID[r.typeId];
     for (const s of runSegments(r)) {
@@ -669,7 +774,7 @@ export function runElements(runs: Run[], levels: StoreyLevel[]): ElementInfo[] {
     // Eletrodutos não têm tê: a derivação é feita numa caixa de passagem (ver conduits.ts).
     if (f.kind === "te" && t.segmentPredefined === "CONDUITSEGMENT") continue;
     if (f.secondary) continue;
-    const r = runs.find((x) => x.id === f.runId)!;
+    const r = byIdEl.get(f.runId)!;
     const half = (Math.max(f.size.width, f.size.height) * 0.6) / 1000;
     out.push({
       expressID: fittingElementId(f.runId, f.index),
@@ -805,20 +910,44 @@ export function runElementIds(run: Run, fittings: Fitting[]): number[] {
  */
 export function connectedPairs(runs: Run[], points: PlacedPoint[]): (a: number, b: number) => boolean {
   const fittings = runFittings(runs);
-  const groups = new Map<number, number[]>(runs.map((r) => [r.id, runElementIds(r, fittings)]));
+  const fitByRun = new Map<number, Fitting[]>();
+  for (const f of fittings) fitByRun.set(f.runId, [...(fitByRun.get(f.runId) ?? []), f]);
+  const groups = new Map<number, number[]>(runs.map((r) => [r.id, runElementIds(r, fitByRun.get(r.id) ?? [])]));
   const pairs = new Set<string>();
   const key = (a: number, b: number) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   const link = (as: number[], bs: number[]) => {
     for (const a of as) for (const b of bs) pairs.add(key(a, b));
   };
   const inside = (p: Vec3, pt: PlacedPoint) => endInPoint(p, pt, COMPONENT_BY_ID[pt.componentId]);
+  // Pontos numa grade de 1 m, cada um nas células que o seu alcance (peça e caixa embutida) cobre.
+  const pgrid = new Map<string, PlacedPoint[]>();
+  const pc = (v: number) => Math.floor(v / CELL);
+  for (const pt of points) {
+    const def = COMPONENT_BY_ID[pt.componentId];
+    let reach = 0.05;
+    if (def) {
+      const o = pointOBB(pt, def);
+      reach = distance(o.center, pt.position) + Math.hypot(...o.half) + 0.6;
+    }
+    const P = pt.position;
+    for (let i = pc(P[0] - reach); i <= pc(P[0] + reach); i++)
+      for (let j = pc(P[1] - reach); j <= pc(P[1] + reach); j++)
+        for (let k = pc(P[2] - reach); k <= pc(P[2] + reach); k++) {
+          const kk = cellKey(i, j, k);
+          const l = pgrid.get(kk);
+          if (l) l.push(pt);
+          else pgrid.set(kk, [pt]);
+        }
+  }
+  const loc = runLocator(runs);
   for (const r of runs) {
     const ends = [r.vertices[0], r.vertices[r.vertices.length - 1]].filter(Boolean);
-    for (const pt of points) if (ends.some((e) => inside(e, pt))) link(groups.get(r.id)!, [pt.id]);
-    for (const other of runs) {
-      if (other.id === r.id) continue;
-      if (ends.some((e) => nearestRun(e, [other], 0.005))) link(groups.get(r.id)!, groups.get(other.id)!);
-    }
+    const near = new Set<PlacedPoint>();
+    for (const e of ends) for (const pt of pgrid.get(cellKey(pc(e[0]), pc(e[1]), pc(e[2]))) ?? []) near.add(pt);
+    for (const pt of near) if (ends.some((e) => inside(e, pt))) link(groups.get(r.id)!, [pt.id]);
+    const others = new Set<Run>();
+    for (const e of ends) for (const o of loc.within(e, 0.005)) if (o.id !== r.id) others.add(o);
+    for (const other of others) link(groups.get(r.id)!, groups.get(other.id)!);
   }
   return (a, b) => pairs.has(key(a, b));
 }

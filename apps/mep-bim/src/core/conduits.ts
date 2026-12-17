@@ -935,6 +935,19 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
   const shifts = new Map<number, { start?: Vec3; end?: Vec3 }>();
   const conduits = runs.filter((r) => isConduitRun(r) && r.vertices.length >= 2);
   if (conduits.length < 2) return runs;
+  // Pontas dos eletrodutos numa grade de 1 m (em planta): cada ponto só olha as pontas vizinhas.
+  const endGrid = new Map<string, number[]>();
+  const gc = (v: number) => Math.floor(v);
+  conduits.forEach((run, ci) => {
+    const v = run.vertices;
+    [v[0], v[v.length - 1]].forEach((e, k) => {
+      const key = `${gc(e[0])},${gc(e[2])}`;
+      const code = ci * 2 + k;
+      const l = endGrid.get(key);
+      if (l) l.push(code);
+      else endGrid.set(key, [code]);
+    });
+  });
   for (const p of points) {
     const def = COMPONENT_BY_ID[p.componentId];
     if (!def || def.mounting !== "parede" || isJunctionBox(p)) continue;
@@ -944,9 +957,16 @@ export function spreadRunsAtPoints(runs: Run[], points: PlacedPoint[], minGap = 
     const rh = Math.max(0.06, w / 2000);
     const at = (v: Vec3) => anchors.some((a) => Math.hypot(v[0] - a[0], v[2] - a[2]) <= rh && Math.abs(v[1] - a[1]) <= h / 2000 + 0.1);
     const entries: { run: Run; end: "start" | "end"; side: string; lateral: number; at: number }[] = [];
-    for (const run of conduits) {
+    const near = new Set<number>();
+    for (const a of anchors)
+      for (let i = gc(a[0] - rh); i <= gc(a[0] + rh); i++) for (let k = gc(a[2] - rh); k <= gc(a[2] + rh); k++) for (const c of endGrid.get(`${i},${k}`) ?? []) near.add(c);
+    if (!near.size) continue;
+    // Mesma ordem da varredura completa: eletroduto, depois início/fim.
+    for (const code of [...near].sort((x, y) => x - y)) {
+      const run = conduits[code >> 1];
       const v = run.vertices;
-      for (const end of ["start", "end"] as const) {
+      {
+        const end = code & 1 ? ("end" as const) : ("start" as const);
         const e = end === "start" ? v[0] : v[v.length - 1];
         if (!at(e)) continue;
         const seq = end === "start" ? v : [...v].reverse();
