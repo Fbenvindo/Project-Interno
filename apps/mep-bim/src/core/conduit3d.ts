@@ -21,6 +21,7 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   "frigorifica-cobre": "#3c3f44",
   "dreno-condensado": "#e6e8ea",
   perfilado: "#c6cbcf",
+  leito: "#b9bec2",
   "barramento-cobre": "#c9cdc8",
   "barramento-aluminio": "#c9cdc8",
   // Tubulações (cor do tubo do fabricante).

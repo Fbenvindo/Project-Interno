@@ -21,6 +21,7 @@ import { changeRunsHeight, networkAtLevel, runLevel } from "../../../core/runHei
 import { storeyScheme } from "../../../core/plan/levels";
 import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
+import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
 import { ARCH_LABEL, archDiscipline, archIdOf, archProperties, type ArchElement } from "../../../core/arch";
 
 interface Props {
@@ -613,6 +614,37 @@ function PointRows({
 
 // ---- Trechos ------------------------------------------------------------------------------------
 
+/** Modelo da eletrocalha, perfilado ou leito (linha, fundo, acabamento, série, barra), como no catálogo. */
+function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v: string) => void }) {
+  const kind: TrayKind = trayKindOf(runs[0].typeId)!;
+  const models = runs.map(trayModelOf);
+  const opts = <T extends string>(labels: Record<T, string>) => (Object.keys(labels) as T[]).map((k): [string, string] => [k, labels[k]]);
+  const cell = <K extends keyof TrayModel>(key: K & keyof typeof TRAY_PARAM, options: [string, string][]) => {
+    const c = common(models, (m) => String(m[key]));
+    return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(TRAY_PARAM[key], v)} />;
+  };
+  const gauge = common(runs, (r) => trayGauge(trayModelOf(r), r.size.width));
+  const desc = common(runs, (r) => trayDescription(r));
+  return (
+    <Group title="Bandejamento">
+      {kind === "eletrocalha" && <Row label="Linha">{cell("line", opts(TRAY_LINE_LABEL))}</Row>}
+      {kind !== "leito" && <Row label="Fundo">{cell("floor", opts(TRAY_FLOOR_LABEL))}</Row>}
+      {kind === "leito" && <Row label="Aba">{cell("flange", opts(LADDER_FLANGE_LABEL))}</Row>}
+      <Row label="Acabamento">{cell("finish", opts(TRAY_FINISH_LABEL))}</Row>
+      <Row label="Série">{cell("weight", opts(TRAY_WEIGHT_LABEL))}</Row>
+      <Row label="Barra (m)">
+        {TRAY_BARS[kind].length > 1 ? cell("bar", TRAY_BARS[kind].map((b): [string, string] => [String(b), `${b} m`])) : <RO>{TRAY_BARS[kind][0]} m</RO>}
+      </Row>
+      <Row label="Chapa">
+        <RO>{gauge.varies ? VARIES : gauge.value}</RO>
+      </Row>
+      <Row label="Descrição">
+        <RO>{desc.varies ? VARIES : desc.value}</RO>
+      </Row>
+    </Group>
+  );
+}
+
 function RunRows({
   runs,
   store,
@@ -788,6 +820,8 @@ function RunRows({
           </Row>
         )}
       </Group>
+
+      {sameType && trayKindOf(t0.id) && <TrayRows runs={runs} setParam={setParam} />}
 
       {types.every((t) => t.circuit) && (
         <Group title="Elétrica">

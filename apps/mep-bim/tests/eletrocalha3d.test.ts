@@ -50,9 +50,9 @@ describe("eletrocalha e perfilado no 3D", () => {
     const hp = m.pieces.get(host.id)![0];
     const wall = pts(hp.mesh, hp.position).filter((p) => p[2] > 0.09 && p[0] > 2.86 && p[0] < 3.14);
     expect(wall).toHaveLength(0);
-    // O ramal começa depois da parede + raio (0,1 + 0,1 m).
+    // O ramal começa depois da parede + raio do catálogo para 100 mm (0,1 + 0,135 m).
     const bp = m.pieces.get(br.id)!.find((p) => p.kind === "reta")!;
-    expect(bp.position[2]).toBeCloseTo(0.2, 3);
+    expect(bp.position[2]).toBeCloseTo(0.235, 3);
   });
 
   it("eletroduto chegando de lado termina na parede da eletrocalha, com saída", () => {

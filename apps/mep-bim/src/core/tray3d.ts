@@ -18,6 +18,7 @@ import {
   sub,
 } from "./conduit3d";
 import { RUN_TYPE_BY_ID, runFittings, type Run } from "./runs";
+import { LADDER_RUNG, TRAY_FINISH_COLOR, trayBendRadius, trayModelOf, type TrayModel } from "./bandejamento";
 import type { Vec3 } from "./types";
 
 type RGB = [number, number, number];
@@ -27,6 +28,10 @@ export const isTrayRun = (r: Pick<Run, "typeId">) =>
   RUN_TYPE_BY_ID[r.typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
 
 interface TraySpec {
+  /** Leito: duas longarinas em C com travessas (sem fundo). */
+  ladder?: { flange: number };
+  /** Fundo furado (eletrocalha/perfilado perfurado). */
+  holes: boolean;
   /** Aba virada para dentro no topo das paredes (mm). */
   lip: number;
   /** Retorno da aba para baixo (perfilado em C). */
@@ -42,6 +47,7 @@ interface TraySpec {
 }
 
 const ELETROCALHA: TraySpec = {
+  holes: true,
   lip: 12,
   ret: 0,
   radius: 100,
@@ -51,6 +57,7 @@ const ELETROCALHA: TraySpec = {
   colPitch: 35,
 };
 const PERFILADO: TraySpec = {
+  holes: true,
   lip: 9,
   ret: 6,
   radius: null,
@@ -61,6 +68,21 @@ const PERFILADO: TraySpec = {
 };
 export const traySpec = (typeId: string) =>
   typeId === "perfilado" ? PERFILADO : ELETROCALHA;
+
+/**
+ * Especificação 3D pelo modelo escolhido no trecho (linha, fundo, barra, aba do leito):
+ * tipo U sem aba, tipo C com aba de 7 mm, estrutural com a virola no topo (aba e retorno de 6 mm),
+ * perfilado em C com retorno; leito com longarinas de aba de 19 mm.
+ */
+export function traySpecOf(r: Pick<Run, "typeId" | "params">): TraySpec {
+  const m: TrayModel = trayModelOf(r);
+  if (m.kind === "perfilado") return { ...PERFILADO, holes: m.floor === "perfurada", bar: m.bar };
+  if (m.kind === "leito")
+    return { ...ELETROCALHA, holes: false, lip: 0, ret: 0, radius: trayBendRadius(r.typeId, 0), bar: m.bar, ladder: { flange: m.flange === "interna" ? -19 : 19 } };
+  const lip = m.line === "u" ? 0 : m.line === "c" ? 7 : 6;
+  const ret = m.line === "estrutural" ? 6 : 0;
+  return { ...ELETROCALHA, holes: m.floor === "perfurada", lip, ret, bar: m.bar };
+}
 /** Junção do perfilado: trecho de cada lado do vértice que forma a peça (mm). */
 const JOINT = 60;
 const HOLE = hexRgb("#4b5056");
@@ -132,20 +154,43 @@ interface Profile {
   side: number[];
 }
 
+/**
+ * Perfis da seção, centrados no eixo (x lateral, y normal ao fundo): uma polilinha em U/C
+ * (eletrocalha, perfilado) ou as duas longarinas em C do leito.
+ */
+function profilesOf(w: number, h: number, s: TraySpec): Profile[] {
+  const a = w / 2;
+  const b = h / 2;
+  if (s.ladder) {
+    const f = s.ladder.flange;
+    const rail = (sd: number): Profile => ({
+      pts: [
+        [sd * (a + f), b],
+        [sd * a, b],
+        [sd * a, -b],
+        [sd * (a + f), -b],
+      ],
+      side: [sd, sd, sd],
+    });
+    return [rail(-1), rail(1)];
+  }
+  return [profileOf(w, h, s)];
+}
+
 /** Perfil em U (eletrocalha) ou C (perfilado), centrado no eixo: x lateral, y normal ao fundo. */
 function profileOf(w: number, h: number, s: TraySpec): Profile {
   const a = w / 2;
   const b = h / 2;
   const L = Math.min(s.lip, a * 0.45);
   const pts: [number, number][] = [
-    ...(s.ret ? ([[-a + L, b - s.ret]] as [number, number][]) : []),
-    [-a + L, b],
+    ...(s.ret && L ? ([[-a + L, b - s.ret]] as [number, number][]) : []),
+    ...(L ? ([[-a + L, b]] as [number, number][]) : []),
     [-a, b],
     [-a, -b],
     [a, -b],
     [a, b],
-    [a - L, b],
-    ...(s.ret ? ([[a - L, b - s.ret]] as [number, number][]) : []),
+    ...(L ? ([[a - L, b]] as [number, number][]) : []),
+    ...(s.ret && L ? ([[a - L, b - s.ret]] as [number, number][]) : []),
   ];
   const side = pts.slice(1).map((p, i) => {
     const q = pts[i];
@@ -224,7 +269,7 @@ function straight(
   m: MeshBuilder,
   o: Vec3,
   c: SegCtx,
-  pr: Profile,
+  prs: Profile[],
   w: number,
   h: number,
   s: TraySpec,
@@ -239,29 +284,43 @@ function straight(
   const ss = [...new Set(cuts.map((x) => Math.round(x * 100) / 100))].sort(
     (x, y) => x - y,
   );
-  const rings = ss.map((t) => ringAt(at(t), c.u, c.n, pr));
-  if (c.miterStart)
-    rings[0] = miter(rings[0], sub(c.miterStart[0], o), c.d, c.miterStart[1]);
-  if (c.miterEnd)
-    rings[rings.length - 1] = miter(
-      rings[rings.length - 1],
-      sub(c.miterEnd[0], o),
-      c.d,
-      c.miterEnd[1],
-    );
-  sweep(m, rings, pr, color, (i, side) => {
-    if (!side) return false;
-    const mid = (ss[i] + ss[i + 1]) / 2;
-    return c.openings.some(
-      (op) => op.side === side && mid > op.s0 && mid < op.s1,
-    );
-  });
-  // Furos oblongos do fundo (os dois lados da chapa).
+  for (const pr of prs) {
+    const rings = ss.map((t) => ringAt(at(t), c.u, c.n, pr));
+    if (c.miterStart)
+      rings[0] = miter(rings[0], sub(c.miterStart[0], o), c.d, c.miterStart[1]);
+    if (c.miterEnd)
+      rings[rings.length - 1] = miter(
+        rings[rings.length - 1],
+        sub(c.miterEnd[0], o),
+        c.d,
+        c.miterEnd[1],
+      );
+    sweep(m, rings, pr, color, (i, side) => {
+      if (!side) return false;
+      const mid = (ss[i] + ss[i + 1]) / 2;
+      return c.openings.some(
+        (op) => op.side === side && mid > op.s0 && mid < op.s1,
+      );
+    });
+  }
   const a = w / 2;
   const b = h / 2;
+  // Leito: travessas em C (38 x 19) apoiadas na aba de baixo das longarinas.
+  if (s.ladder) {
+    const rw = LADDER_RUNG.width / 2;
+    const rh = LADDER_RUNG.height;
+    const dark: RGB = color.map((k) => Math.round(k * 0.9)) as RGB;
+    for (let t = LADDER_RUNG.pitch / 2; t <= L - rw; t += LADDER_RUNG.pitch) {
+      if (c.openings.some((op) => t > op.s0 - rw && t < op.s1 + rw)) continue;
+      const base = add(at(t), mul(c.n, -b));
+      rect(m, add(base, mul(c.n, rh)), c.d, rw, c.u, a, dark);
+      for (const sd of [-1, 1]) rect(m, add(base, add(mul(c.n, rh / 2), mul(c.d, sd * rw))), c.u, a, c.n, rh / 2, dark);
+    }
+  }
+  // Furos oblongos do fundo (os dois lados da chapa).
   const cols = Math.max(1, Math.floor((w - 30) / s.colPitch));
   const margin = 30;
-  for (let t = margin; t <= L - margin; t += s.pitch) {
+  for (let t = margin; s.holes && t <= L - margin; t += s.pitch) {
     if (c.openings.some((op) => t > op.s0 - 20 && t < op.s1 + 20)) continue;
     for (let j = 0; j < cols; j++) {
       const x = (j - (cols - 1) / 2) * s.colPitch;
@@ -298,16 +357,17 @@ function straight(
         continue;
       const p = add(at(t), add(mul(c.u, sd * (a + 1.2)), mul(c.n, -2)));
       rect(m, p, c.d, 50, c.n, b - 8, dark);
-      // Parafusos da tala.
-      for (const dx of [-30, 30])
-        for (const dy of [-(b - 18), b - 18])
+      // Rasgos 25 x 7 da emenda: a 18,75 e 37,5 mm de cada ponta de barra, em duas linhas.
+      const rows = b > 30 ? [-(b - 18), b - 18] : [0];
+      for (const dx of [-37.5, -18.75, 18.75, 37.5])
+        for (const dy of rows)
           rect(
             m,
             add(add(p, mul(c.u, sd * 0.8)), add(mul(c.d, dx), mul(c.n, dy))),
             c.d,
-            4,
+            3.5,
             c.n,
-            4,
+            12.5,
             HOLE,
           );
     }
@@ -323,7 +383,7 @@ function bend(
   n1: Vec3,
   n2: Vec3,
   R: number,
-  pr: Profile,
+  prs: Profile[],
   color: RGB,
 ) {
   const theta = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
@@ -333,15 +393,17 @@ function bend(
   const ntEnd = rotate(n1, ax, theta);
   const phi = Math.atan2(dot(cross(ntEnd, n2), d2), dot(ntEnd, n2));
   const steps = Math.max(4, Math.ceil(theta / (Math.PI / 24)));
-  const rings: Vec3[][] = [];
-  for (let i = 0; i <= steps; i++) {
-    const f = (theta * i) / steps;
-    const p = add(c, mul(add(mul(nIn, -Math.cos(f)), mul(d1, Math.sin(f))), R));
-    const d = rotate(d1, ax, f);
-    const n = rotate(rotate(n1, ax, f), d, (phi * f) / theta);
-    rings.push(ringAt(p, lateral(d, n), n, pr));
+  for (const pr of prs) {
+    const rings: Vec3[][] = [];
+    for (let i = 0; i <= steps; i++) {
+      const f = (theta * i) / steps;
+      const p = add(c, mul(add(mul(nIn, -Math.cos(f)), mul(d1, Math.sin(f))), R));
+      const d = rotate(d1, ax, f);
+      const n = rotate(rotate(n1, ax, f), d, (phi * f) / theta);
+      rings.push(ringAt(p, lateral(d, n), n, pr));
+    }
+    sweep(m, rings, pr, color);
   }
-  sweep(m, rings, pr, color);
 }
 
 // ---- Montagem -----------------------------------------------------------------------------
@@ -405,7 +467,7 @@ export function trayModels(runs: Run[]): TrayModels {
   const cuts = new Map<number, [EndCut, EndCut]>();
   const openings = new Map<number, Map<number, Opening[]>>();
   const extra: { runId: number; piece: TrayPiece }[] = [];
-  const color = (r: Run) => hexRgb(RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0");
+  const color = (r: Run) => (isTrayRun(r) ? hexRgb(TRAY_FINISH_COLOR[trayModelOf(r).finish]) : hexRgb(RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0"));
 
   for (const fit of runFittings(runs)) {
     if (fit.kind !== "te") continue;
@@ -431,7 +493,7 @@ export function trayModels(runs: Run[]): TrayModels {
     const firstLen = atStart
       ? len(sub(bv[1], bv[0]))
       : len(sub(bv[bv.length - 2], bv[bv.length - 1]));
-    const spec = traySpec(host.typeId);
+    const spec = traySpecOf(host);
     const key = `${branch.id}:${fit.index}`;
     const hc = color(host);
 
@@ -441,7 +503,7 @@ export function trayModels(runs: Run[]): TrayModels {
         continue;
       const wb = branch.size.width;
       const hb = branch.size.height;
-      const R = spec.radius ?? 0;
+      const R = spec.radius === null ? 0 : (trayBendRadius(host.typeId, Math.min(W, wb)) ?? 0);
       const trim = W / 2 + R;
       if (firstLen < trim + 20) continue;
       const side = Math.sign(dot(away, u)) || 1;
@@ -554,10 +616,10 @@ export function trayModels(runs: Run[]): TrayModels {
 
   for (const r of trays) {
     const f = frames.get(r.id)!;
-    const spec = traySpec(r.typeId);
+    const spec = traySpecOf(r);
     const w = r.size.width;
     const h = r.size.height;
-    const pr = profileOf(w, h, spec);
+    const pr = profilesOf(w, h, spec);
     const col = color(r);
     const n = f.v.length;
     const trim = new Array(n).fill(0);
@@ -581,7 +643,9 @@ export function trayModels(runs: Run[]): TrayModels {
       const ext =
         Math.abs(dot(nIn, u1)) * (w / 2) +
         Math.abs(dot(nIn, f.ns[i - 1])) * (h / 2);
-      let R = ext + spec.radius;
+      // Raio da peça pela largura e pela direção (curva vertical × horizontal), como no catálogo.
+      const vertical = Math.abs(nIn[1]) > 0.5 || Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5;
+      let R = ext + (trayBendRadius(r.typeId, w, vertical) ?? spec.radius);
       let tr = R * Math.tan(theta / 2);
       if (tr > cap) {
         tr = cap;
