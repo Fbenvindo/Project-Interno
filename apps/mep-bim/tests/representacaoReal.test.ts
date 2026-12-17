@@ -54,6 +54,13 @@ describe("planta em representação real", () => {
     expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(0.6, 2);
   });
 
+  it("legenda da planta real traz o símbolo convencional, igual ao da simbólica", () => {
+    const real = input("real").legend.find((l) => l.key.startsWith("lum-embutir-6060"))!;
+    const simb = input("simbolica").legend.find((l) => l.key.startsWith("lum-embutir-6060"))!;
+    expect(real.prims).toEqual(simb.prims);
+    expect(real.prims.length).toBeGreaterThan(1);
+  });
+
   it("simbólica continua como antes (linha sem preenchimento)", () => {
     const d = input();
     expect(d.prims.some((p) => p.layer.endsWith("-EIXOS"))).toBe(false);

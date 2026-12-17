@@ -298,7 +298,8 @@ export function modulesPhrase(modules: ModuleKind[]): string {
  */
 export function assemblyText(a: DeviceAssembly, heightMm: number): string {
   const boxes = [{ box: a.box, modules: a.modules, height: heightMm }, ...(a.extra ?? [])].sort((x, y) => x.height - y.height);
-  const text = boxes.map((b) => `Cj. ${boxShort(a.install, b.box)} com ${modulesPhrase(b.modules)}, h = ${heightWord(b.height)}`).join("; ");
+  // Caixa sem módulos: tampa cega.
+  const text = boxes.map((b) => `Cj. ${boxShort(a.install, b.box)} com ${modulesPhrase(b.modules) || "tampa cega"}, h = ${heightWord(b.height)}`).join("; ");
   return `${text}${a.weatherproof ? `, à prova de tempo ${WEATHERPROOF_IP}` : ""}.`;
 }
 

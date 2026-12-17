@@ -601,9 +601,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
 
     const infraGroup = def.ifcType === "IFCJUNCTIONBOX" ? ({ group: "infra" } as const) : {};
     const legendKey = p.assembly ? `${def.id}|${assemblyKey(p.assembly)}|${sym.description}` : ceil ? `${def.id}|${ceil}` : soPontos ? `${def.id}|${sym.description}` : def.id;
-    if (real && !own && !symToo) {
-      if (!legend.has(legendKey)) legend.set(legendKey, { ...infraGroup, key: legendKey, label: sym.description, color, prims: [shape === "cilindro" ? { t: "circle", c: [0, 0], r: 2.5 } : { t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }] });
-    } else if (!legend.has(legendKey) && own) {
+    // Na planta real a legenda também traz o símbolo convencional (o contorno da peça é igual para todos).
+    if (!legend.has(legendKey) && own) {
       legend.set(legendKey, { ...infraGroup, key: legendKey, label: def.label, color, prims: fitLegendLines(own) });
     } else if (!legend.has(legendKey)) {
       const lp: SymbolPrim[] = sym.footprint ? [{ t: "poly", pts: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true }, ...sym.prims] : sym.prims.map((s) => shiftSymbol(s, wall ? -1.5 : 0));

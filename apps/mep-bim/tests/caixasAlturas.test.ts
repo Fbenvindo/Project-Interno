@@ -172,3 +172,12 @@ describe("caixas do mesmo ponto em alturas diferentes", () => {
     ).toBe(false);
   });
 });
+
+describe("legenda de caixa sem módulos", () => {
+  it("sai como tampa cega, sem 'com ,'", async () => {
+    const { assemblyText } = await import("../src/core/devices");
+    const t = assemblyText({ install: "embutida", box: "4x2", modules: [] }, 2200);
+    expect(t).toContain("com tampa cega");
+    expect(t).not.toContain("com ,");
+  });
+});
