@@ -20,6 +20,8 @@ import {
   draftSnapPoints,
   extendLine,
   mirrorDraft,
+  rotateDraft,
+  rotatePoint,
   newDraftId,
   reflectPoint,
   rectFrom,
@@ -35,6 +37,8 @@ import {
   itemPlanPoints,
   mirrorItems,
   moveItems,
+  moveToStorey,
+  rotateItems,
   pickedCount,
   splitSelection,
   toClipboard,
@@ -95,7 +99,8 @@ export type DraftCmd =
   | "alinhar"
   | "offset"
   | "matriz"
-  | "espelhar";
+  | "espelhar"
+  | "rotacionar";
 
 export const CMD_LABEL: Record<DraftCmd, string> = {
   linha: "Linha",
@@ -136,10 +141,11 @@ export const CMD_LABEL: Record<DraftCmd, string> = {
   offset: "Offset",
   matriz: "Matriz",
   espelhar: "Espelhar",
+  rotacionar: "Rotacionar",
 };
 
 /** Comandos que começam por uma seleção. */
-export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao", "matriz", "espelhar"]);
+export const NEEDS_SELECTION = new Set<DraftCmd>(["copiar", "mover", "recortar", "apagar", "estender", "conectar", "corte-selecao", "matriz", "espelhar", "rotacionar"]);
 export const isCropCmd = (c: DraftCmd) => c === "recorte-retangulo" || c === "recorte-poligonal";
 export const isMeasureCmd = (c: DraftCmd) => c === "medir-distancia" || c === "medir-area" || c === "medir-angulo";
 export const isCreateCmd = (c: DraftCmd) => !NEEDS_SELECTION.has(c) && c !== "colar" && c !== "corte-linha" && c !== "vista-3d" && c !== "ampliacao" && !isCropCmd(c) && c !== "isometrico" && c !== "desvio" && c !== "alinhar" && c !== "offset" && !isMeasureCmd(c);
@@ -214,6 +220,9 @@ export interface DraftOptions {
   /** Espelhar: manter os originais (espelha cópias) e como definir o eixo. */
   mirrorCopy: boolean;
   mirrorAxis: "desenhar" | "escolher";
+  /** Rotacionar: ângulo digitado (graus, anti-horário) e manter os originais. */
+  rotAngle: number;
+  rotCopy: boolean;
 }
 
 const PREVIEW = "#0ea5e9";
@@ -238,7 +247,7 @@ export function useDraftTool(a: Args) {
   const [seq, setSeq] = useState<{ last: P2; at: P2; mode: "horizontal" | "vertical"; ref: DimRef | null } | null>(null);
   const [phase, setPhase] = useState<Phase>("selecionar");
   const [message, setMessage] = useState<string | null>(null);
-  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1, mirrorCopy: true, mirrorAxis: "desenhar" });
+  const [opts, setOpts] = useState<DraftOptions>({ text: "Texto", textSize: 2.5, textRot: 0, closed: false, eyeHeight: 1.6, repeat: true, desvioAltura: 300, desvioSobe: true, desvioAngulo: 90, offsetDist: 0.1, arrNx: 3, arrNy: 1, arrDx: 1, arrDy: 1, mirrorCopy: true, mirrorAxis: "desenhar", rotAngle: 90, rotCopy: false });
   const [clipVersion, setClipVersion] = useState(0);
   /** Vista aguardando a escolha da seção (Trabalho ou Documentação). */
   const [pending, setPending] = useState<ViewDef | null>(null);
@@ -524,6 +533,45 @@ export function useDraftTool(a: Args) {
     }
   };
 
+  /**
+   * Copiar ou mover para outros pavimentos, na mesma posição em planta (o pavimento de origem é o
+   * da planta aberta). Mover leva para um pavimento só (o primeiro da lista).
+   */
+  const toStoreys = (targets: string[]) => {
+    const levels = a.storeyLevels ?? [];
+    const dest = targets.map((n) => levels.find((l) => l.name === n)).filter((l): l is StoreyLevel => !!l && l.name !== storey);
+    if (!dest.length) return setMessage("Escolha ao menos um pavimento de destino diferente do atual.");
+    const st = state();
+    if (cmd === "mover") {
+      const to = dest[0];
+      commitEdit(moveToStorey(st, picked, to.level - level, to.name));
+      return done(`${pickedCount(picked)} elemento(s) movido(s) para ${to.name}, na mesma posição.`);
+    }
+    const src = toClipboard(st, picked, [0, 0], storey, level);
+    let cur = st;
+    const copies: Map<string, string>[] = [];
+    let n = 0;
+    for (const to of dest) {
+      const r = insertCopies(cur, src, { d: [0, 0], storey: to.name, dy: to.level - level, view: a.draftView }, planDelta);
+      cur = r.state;
+      copies.push(r.guids);
+      n += r.ids.length;
+    }
+    commitEdit(cur, copies);
+    return done(`${n} elemento(s) copiado(s) para ${dest.map((l) => l.name).join(", ")}, na mesma posição.`);
+  };
+
+  /** Rotacionar: gira a seleção em torno do centro escolhido (`deg`: graus, anti-horário). */
+  const runRotate = (deg: number) => {
+    if (!pts.length) return setMessage("Rotacionar: clique primeiro o centro de rotação.");
+    if (Math.abs(deg % 360) < 1e-9) return setMessage("Ângulo nulo: nada a girar.");
+    const st = state();
+    const r = rotateItems(st, picked, pts[0], (deg * Math.PI) / 180, toPlan, planToWorld, { copy: opts.rotCopy, storey, view: a.draftView });
+    commitEdit(r.state, [r.guids]);
+    a.setSelection(r.ids);
+    return done(`${r.ids.length} elemento(s) girado(s) ${fmtDeg(deg)}${opts.rotCopy ? " (originais mantidos)" : ""}.`);
+  };
+
   /** Matriz: cria as cópias com as quantidades e espaçamentos do painel. */
   const runArray = () => {
     const st = state();
@@ -721,6 +769,11 @@ export function useDraftTool(a: Args) {
       commitEdit(r.state, [r.guids]);
       a.setSelection(r.ids);
       return done(`${r.ids.length} elemento(s) espelhado(s)${opts.mirrorCopy ? " (originais mantidos)" : ""}.`);
+    }
+    if (cmd === "rotacionar") {
+      if (!pts.length) return setPts([p]);
+      if (dist(pts[0], p) < 1e-3) return setMessage("Clique um ponto afastado do centro para indicar o ângulo (ou digite o ângulo no painel).");
+      return runRotate(mouseAngle(pts[0], p));
     }
     if (cmd === "alinhar") {
       if (!alignRef) {
@@ -944,6 +997,25 @@ export function useDraftTool(a: Args) {
         }
         return out;
       }
+      if (cmd === "rotacionar" && phase === "executar" && pts.length && cursor && dist(pts[0], cursor) > 1e-3) {
+        const c = pts[0];
+        const deg = mouseAngle(c, cursor);
+        const ang = (deg * Math.PI) / 180;
+        const t = (q: P2) => rotatePoint(c, ang, q);
+        const L = dist(c, cursor);
+        out.push({ t: "line", a: c, b: [c[0] + L, c[1]], weight: 0.25, color: PREVIEW, layer: "PREVIEW", dashed: true });
+        out.push({ t: "line", a: c, b: t([c[0] + L, c[1]]), weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        out.push({ t: "text", p: [c[0] + L * 0.5, c[1] + 0.15], text: fmtDeg(deg), height: 0.13, anchor: "middle", color: PREVIEW, layer: "PREVIEW" });
+        const st = state();
+        for (const e of st.drafts) if (picked.drafts.includes(e.id)) out.push(...recolor(draftPrims(rotateDraft(e, c, ang), SCALE)));
+        for (const q of st.points) if (picked.points.includes(q.id)) out.push({ t: "circle", c: t(toPlan(q.position)), r: 0.12, weight: 0.25, color: PREVIEW, layer: "PREVIEW" });
+        for (const r of st.runs) if (picked.runs.includes(r.id)) out.push({ t: "poly", pts: r.vertices.map(toPlan).map(t), closed: false, weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        for (const e of st.arch ?? []) if (picked.arch?.includes(e.id)) {
+          const ps = archPlanPoints(e, st.arch!).map(t);
+          if (ps.length > 1) out.push({ t: "poly", pts: ps, closed: e.kind === "laje", weight: 0.35, color: PREVIEW, layer: "PREVIEW" });
+        }
+        return out;
+      }
       if (cmd === "matriz" && phase === "executar") {
         const src = toClipboard(state(), picked, [0, 0], storey, level);
         for (const d of arrayOffsets(opts.arrNx, opts.arrNy, opts.arrDx, opts.arrDy)) {
@@ -1090,6 +1162,7 @@ export function useDraftTool(a: Args) {
         return setPts([]);
       }
       if (cmd === "matriz" && phase === "executar") return runArray();
+      if (cmd === "rotacionar" && phase === "executar" && pts.length) return runRotate(opts.rotAngle);
       if (NEEDS_SELECTION.has(cmd)) {
         if (phase === "selecionar") return finishSelection();
         if (phase === "remover") return execute();
@@ -1124,6 +1197,11 @@ export function useDraftTool(a: Args) {
     finishSelection,
     execute,
     runArray,
+    runRotate,
+    toStoreys,
+    /** Outros pavimentos (destino de copiar/mover na mesma posição). */
+    otherStoreys: (a.storeyLevels ?? []).filter((l) => l.name !== storey).map((l) => l.name),
+    rotCenter: cmd === "rotacionar" && pts.length ? pts[0] : null,
     clipboard: clipVersion >= 0 ? clipboard : null,
     angleDeg,
     measures,
@@ -1186,7 +1264,7 @@ function editState(store: PointsStore): EditState {
 
 function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): string {
   if (NEEDS_SELECTION.has(cmd) && phase !== "executar") {
-    const what = cmd === "espelhar" ? "os elementos a espelhar" : cmd === "matriz" ? "os elementos a repetir em matriz" : cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
+    const what = cmd === "rotacionar" ? "os elementos a girar" : cmd === "espelhar" ? "os elementos a espelhar" : cmd === "matriz" ? "os elementos a repetir em matriz" : cmd === "corte-selecao" ? "os elementos que definem o corte" : cmd === "estender" ? "as linhas a estender" : cmd === "conectar" ? "as linhas/poligonais a conectar" : "os elementos";
     if (phase === "selecionar") return `${CMD_LABEL[cmd]}: selecione ${what} (clique ou janela; Shift/Ctrl+clique tira) · ${count} selecionado(s) · Enter conclui a seleção`;
     if (phase === "confirmar") return `${CMD_LABEL[cmd]}: deseja remover algum elemento da seleção?`;
     return `${CMD_LABEL[cmd]}: clique nos elementos (ou janela) a remover da seleção · ${count} restante(s) · Enter conclui`;
@@ -1224,6 +1302,7 @@ function promptFor(cmd: DraftCmd, phase: Phase, k: number, count: number): strin
     desvio: ["clique no início do desvio, sobre o trecho", "clique no fim do desvio (no mesmo trecho)"],
     alinhar: ["clique na face de referência (linha, parede, face de caixa ou rede)", "clique na face do elemento a alinhar (ele se desloca até a referência)"],
     matriz: ["confira X/Y no painel e tecle Enter (ou Criar matriz)"],
+    rotacionar: ["centro de rotação", "clique a nova direção (ângulo a partir do eixo horizontal) ou digite o ângulo no painel e Enter"],
     espelhar: ["primeiro ponto do eixo de espelhamento (ou, no painel, escolha uma linha existente)", "segundo ponto do eixo"],
     offset: ["clique na linha, arco, círculo ou poligonal (distância no painel)", "clique do lado onde criar a cópia"],
   };
@@ -1260,3 +1339,9 @@ function nearestSeg(segs: [P2, P2][], p: P2): [P2, P2] {
   }
   return best;
 }
+
+/** Ângulo (graus, anti-horário, a partir do eixo horizontal) de c → p, arredondado ao grau. */
+function mouseAngle(c: P2, p: P2): number {
+  return Math.round((Math.atan2(p[1] - c[1], p[0] - c[0]) * 180) / Math.PI);
+}
+const fmtDeg = (d: number) => `${String(Math.round(d * 10) / 10).replace(".", ",")}°`;

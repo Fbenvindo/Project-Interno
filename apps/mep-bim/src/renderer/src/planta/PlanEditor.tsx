@@ -16,7 +16,7 @@ import { applyGhost, type Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
 import { underlayHidesModel, underlayPrims } from "../../../core/dxf/underlay";
-import { closestOnSegment, distance, runIdOfElement, runSegments } from "../../../core/runs";
+import { closestOnSegment, distance, freeEnds, runIdOfElement, runSegments, stretchRunEnd, type RunEnd } from "../../../core/runs";
 import { spaceAt } from "../../../core/spaces";
 import type { ElementInfo, Vec3 } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
@@ -77,6 +77,8 @@ interface Props {
   beams?: BeamOptions;
   /** Arrastar com o botão direito sobre um elemento: mover a seleção (deslocamento em planta, m). */
   onMoveBy?: (d: P2) => void;
+  /** Botão direito na alça da ponta livre de um trecho: continuar o traçado a partir dela. */
+  onContinueRun?: (runId: number, which: RunEnd) => void;
 }
 
 type ViewBox = { x: number; y: number; w: number; h: number };
@@ -186,7 +188,7 @@ function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () =
   }, deps);
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy, onContext }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy, onContinueRun, onContext }: Props) {
   const rightDown = useRef<{ x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
@@ -887,6 +889,44 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     return { ...d, [key]: p, refs: refs[0] || refs[1] ? refs : undefined };
   };
 
+  // ---- Pontas livres do trecho selecionado: arrastar estica/encurta; botão direito continua ----
+  const gripRun = useMemo(() => {
+    if (!selection.length || gripDraft || isSection) return null;
+    const ids = selection.map(runIdOfElement);
+    if (ids.some((x) => x == null) || new Set(ids).size !== 1) return null;
+    return store.runs.find((r) => r.id === ids[0]) ?? null;
+  }, [selection, gripDraft, isSection, store.runs]);
+  const runGrips = useMemo((): { which: RunEnd; p: P2; prev: P2 }[] => {
+    if (!gripRun) return [];
+    const vs = gripRun.vertices;
+    return freeEnds(gripRun, store.runs, store.points)
+      .map((which) => {
+        const e = which === "start" ? vs[0] : vs[vs.length - 1];
+        const prev = which === "start" ? vs[1] : vs[vs.length - 2];
+        return { which, p: toPlan(e), prev: toPlan(prev) };
+      })
+      // Ponta de segmento vertical não tem como esticar em planta.
+      .filter((g) => Math.hypot(g.p[0] - g.prev[0], g.p[1] - g.prev[1]) > 1e-3);
+  }, [gripRun, store.runs, store.points, toPlan]);
+  const runGripRef = useRef<{ which: RunEnd } | null>(null);
+  const [runGripDrag, setRunGripDrag] = useState<{ which: RunEnd; frac: number } | null>(null);
+  const runGripAt = (clientX: number, clientY: number): RunEnd | null => {
+    const q = toDisplay(clientX, clientY);
+    const tol = 8 * metersPerPx();
+    for (const g of runGrips) {
+      const s = T.to(g.p);
+      if (Math.hypot(s[0] - q[0], s[1] - q[1]) <= tol) return g.which;
+    }
+    return null;
+  };
+  /** Fração do comprimento do último segmento até a projeção de `p` na direção dele. */
+  const gripFrac = (which: RunEnd, p: P2): number => {
+    const g = runGrips.find((x) => x.which === which)!;
+    const u: P2 = [g.p[0] - g.prev[0], g.p[1] - g.prev[1]];
+    return ((p[0] - g.prev[0]) * u[0] + (p[1] - g.prev[1]) * u[1]) / (u[0] * u[0] + u[1] * u[1]);
+  };
+  const skipContext = useRef(false);
+
   // ---- Recorte da vista: clicar na linha abre os vértices (arrastar muda a área) ---------------
   const [cropEdit, setCropEdit] = useState(false);
   useEffect(() => setCropEdit(false), [viewDef?.id]);
@@ -988,6 +1028,20 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       }
       if (cropEdit) setCropEdit(false);
     }
+    if (selectMode && runGrips.length && (e.button === 0 || e.button === 2)) {
+      const which = runGripAt(e.clientX, e.clientY);
+      if (which && gripRun) {
+        if (e.button === 2) {
+          skipContext.current = true;
+          onContinueRun?.(gripRun.id, which);
+          return;
+        }
+        runGripRef.current = { which };
+        setRunGripDrag({ which, frac: 1 });
+        host.current?.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     if (e.button === 0 && selectMode && grips.length) {
       const key = gripAt(e.clientX, e.clientY);
       if (key) {
@@ -1087,6 +1141,13 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       onFrame(() => cropRef.current === ref && setCropDrag(movedCrop(ref, ref.kind === "v" ? resolvePointSelect(clientX, clientY, undefined, shiftKey) : toModel(clientX, clientY), ctrlKey || metaKey)));
       return;
     }
+    if (runGripRef.current) {
+      const ref = runGripRef.current;
+      const g = runGrips.find((x) => x.which === ref.which);
+      const { clientX, clientY, shiftKey } = e;
+      onFrame(() => runGripRef.current === ref && setRunGripDrag({ which: ref.which, frac: gripFrac(ref.which, resolvePointSelect(clientX, clientY, g?.prev, shiftKey)) }));
+      return;
+    }
     if (gripRef.current && gripDraft) {
       const ref = gripRef.current;
       const g = grips.find((x) => x.key === ref.key);
@@ -1139,7 +1200,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const onPointerUp = (e: PointerEvent) => {
     const rd = rightDown.current;
     rightDown.current = null;
-    const isContext = !!onContext && e.button === 2 && !!rd && !planTool && Math.hypot(e.clientX - rd.x, e.clientY - rd.y) < 4;
+    const isContext = !!onContext && e.button === 2 && !!rd && !planTool && !skipContext.current && Math.hypot(e.clientX - rd.x, e.clientY - rd.y) < 4;
+    if (e.button === 2) skipContext.current = false;
     onPointerUpInner(e);
     if (isContext) onContext!(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.clientX, e.clientY);
   };
@@ -1173,6 +1235,14 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       td.el.setAttribute("transform", td.orig);
       if (!td.orig) td.el.removeAttribute("transform");
       if (e.button === 0) onPick(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.ctrlKey || e.metaKey || e.shiftKey);
+      return;
+    }
+    if (runGripRef.current) {
+      const ref = runGripRef.current;
+      runGripRef.current = null;
+      const cur = runGripDrag;
+      setRunGripDrag(null);
+      if (gripRun && cur && Math.abs(cur.frac - 1) > 1e-4) store.updateRuns([gripRun.id], (r) => ({ vertices: stretchRunEnd(r, ref.which, cur.frac).vertices }));
       return;
     }
     if (gripRef.current) {
@@ -1446,6 +1516,28 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         {gripDraft && gripDrag && (
           <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: primsToSvg(transformPrims(draftPrims(withGrip(gripDraft, gripDrag.key, gripDrag.p), SCALE).map((q) => ({ ...q, color: "#2563eb" })), T)) }} />
         )}
+        {runGrips.map((g) => {
+          const live = runGripDrag?.which === g.which ? runGripDrag : null;
+          const frac = live ? Math.max(live.frac, 0) : 1;
+          const at: P2 = [g.prev[0] + (g.p[0] - g.prev[0]) * frac, g.prev[1] + (g.p[1] - g.prev[1]) * frac];
+          const s0 = T.to(g.prev);
+          const s = T.to(at);
+          const r = 4.5 * metersPerPx();
+          const len = live && gripRun ? distance(gripRun.vertices[g.which === "start" ? 1 : gripRun.vertices.length - 2], stretchRunEnd(gripRun, g.which, live.frac).vertices[g.which === "start" ? 0 : gripRun.vertices.length - 1]) : 0;
+          return (
+            <g key={`rg-${g.which}`} pointerEvents="none">
+              {live && <line x1={s0[0]} y1={-s0[1]} x2={s[0]} y2={-s[1]} stroke="#2563eb" strokeWidth={3} strokeOpacity={0.6} vectorEffect="non-scaling-stroke" />}
+              <rect x={s[0] - r} y={-s[1] - r} width={2 * r} height={2 * r} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.5} vectorEffect="non-scaling-stroke">
+                <title>Ponta livre: arraste para esticar ou encurtar; botão direito continua o traçado daqui</title>
+              </rect>
+              {live && (
+                <text x={s[0] + 8 * metersPerPx()} y={-s[1] - 8 * metersPerPx()} fontSize={13 * metersPerPx()} fill="#1d4ed8" fontFamily="Arial">
+                  {`${len.toFixed(2).replace(".", ",")} m`}
+                </text>
+              )}
+            </g>
+          );
+        })}
         {grips.map((g) => {
           const s = T.to(gripDrag?.key === g.key ? gripDrag.p : g.p);
           const r = 4.5 * metersPerPx();

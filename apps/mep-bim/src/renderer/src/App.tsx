@@ -2532,7 +2532,7 @@ export function App() {
             systems={allSystems}
             typeIds={disc?.runs}
             elementById={elementById}
-            preset={{ typeId: tool.typeId, n: tool.n }}
+            preset={{ typeId: tool.typeId, n: tool.n, from: tool.from }}
             storey={storey}
             onConfigureInstalls={() => chooseTool({ kind: "instalacoes" }, toolDisc)}
           />
@@ -2580,6 +2580,13 @@ export function App() {
             trayRuns={visibleTrayRuns}
             installSettings={store.installSettings}
             ceilingAt={ceilingAt}
+            unitTypes={store.groups.types
+              .filter((t) => t.unit)
+              .map((t) => {
+                const src = store.groups.instances.find((i) => i.id === t.source);
+                const ids = src ? [...new Set(groupBlocks({ types: [t], instances: [src] }, store.points, store.runs, segmentElementId).keys())] : [];
+                return { name: t.name, units: store.groups.instances.filter((i) => i.typeId === t.id).length, ids };
+              })}
           />
         );
       case "interferencias":
@@ -3286,6 +3293,15 @@ export function App() {
                 ghost={planGhost}
                 doors={store.doors}
                 onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}
+                onContinueRun={(runId, which) => {
+                  const r = store.runs.find((x) => x.id === runId);
+                  if (!r) return;
+                  const start = which === "start" ? r.vertices[0] : r.vertices[r.vertices.length - 1];
+                  // Disciplina do tipo de trecho (a ativa, se ela tiver o tipo).
+                  const disc = toolDisc && DISCIPLINE_TABS[toolDisc].runs.includes(r.typeId) ? toolDisc : ((Object.keys(DISCIPLINE_TABS) as DisciplineTab[]).find((d) => DISCIPLINE_TABS[d].runs.includes(r.typeId)) ?? null);
+                  chooseTool({ kind: "tracado", typeId: r.typeId, from: { start: [start[0], start[1], start[2]], size: r.size.label, system: r.system, circuit: r.params.Circuito != null ? String(r.params.Circuito) : null } }, disc);
+                  files.setMessage(`Continuando ${r.tag} a partir da ponta ${which === "start" ? "inicial" : "final"}.`);
+                }}
               />
             )}
             {view === "3d" && model && viewer && <ViewCube viewer={viewer} />}

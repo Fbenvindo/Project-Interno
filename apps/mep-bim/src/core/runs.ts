@@ -987,3 +987,41 @@ export function arcThrough(a: Vec3, m: Vec3, b: Vec3, stepDeg = 7.5): Vec3[] {
   out.push([b[0], y, b[2]]);
   return out;
 }
+
+// ---- Pontas livres (alças na planta) --------------------------------------------------------
+
+export type RunEnd = "start" | "end";
+
+/** Pontas do trecho que não encostam em nada (outro trecho ou ponto locado). */
+export function freeEnds(run: Run, runs: Run[], points: PlacedPoint[]): RunEnd[] {
+  const vs = run.vertices;
+  if (vs.length < 2) return [];
+  const loc = runLocator(runs);
+  const out: RunEnd[] = [];
+  for (const which of ["start", "end"] as const) {
+    const e = which === "start" ? vs[0] : vs[vs.length - 1];
+    if (loc.within(e, 0.005).some((o) => o.id !== run.id)) continue;
+    if (points.some((p) => Math.abs(p.position[1] - e[1]) < 3 && endInPoint(e, p, COMPONENT_BY_ID[p.componentId]))) continue;
+    out.push(which);
+  }
+  return out;
+}
+
+/**
+ * Estica ou encurta o trecho pela ponta `which`, ao longo do último segmento: `frac` é o novo
+ * comprimento do segmento em frações do atual (mínimo 2 cm). Trecho igual se não der.
+ */
+export function stretchRunEnd(run: Run, which: RunEnd, frac: number): Run {
+  const vs = run.vertices;
+  if (vs.length < 2 || !Number.isFinite(frac)) return run;
+  const i = which === "start" ? 0 : vs.length - 1;
+  const j = which === "start" ? 1 : vs.length - 2;
+  const a = vs[j];
+  const b = vs[i];
+  const L = distance(a, b);
+  if (L < 1e-6) return run;
+  const k = Math.max(frac, 0.02 / L);
+  const nb: Vec3 = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const vertices = vs.map((v, n) => (n === i ? nb : v));
+  return { ...run, vertices };
+}

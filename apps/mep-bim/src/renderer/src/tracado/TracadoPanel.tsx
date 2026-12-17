@@ -103,7 +103,7 @@ interface Props {
   /** Tipos de trecho da disciplina ativa; todos se omitido. */
   typeIds?: string[];
   /** Tipo escolhido na faixa de ferramentas (n muda a cada clique): já inicia o desenho. */
-  preset?: { typeId: string; n: number } | null;
+  preset?: { typeId: string; n: number; from?: { start: Vec3; size: string; system: string; circuit?: string | null } } | null;
   elementById: Map<number, ElementInfo>;
   /** Abre o painel de medidas das instalações do empreendimento. */
   onConfigureInstalls?: () => void;
@@ -230,7 +230,15 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     if (!preset) return;
     chooseType(preset.typeId);
     setMode("desenhar");
-    setDraft([]);
+    const from = preset.from;
+    if (from) {
+      // Continuar um trecho pela ponta livre: mesma bitola, sistema e circuito.
+      setSizeLabel(from.size);
+      setSystem(from.system);
+      if (from.circuit) setCircuit(from.circuit);
+      setDraft([from.start]);
+      setStatus("Continuando o trecho a partir da ponta: clique os próximos vértices (Enter termina).");
+    } else setDraft([]);
     setDrawing(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset?.n]);

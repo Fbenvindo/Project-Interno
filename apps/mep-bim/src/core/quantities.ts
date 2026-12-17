@@ -182,3 +182,32 @@ export function buildQuantities(elements: ElementInfo[], opts: QuantityOptions =
 function stripRevitId(name: string): string {
   return name.replace(/:\d+$/, "");
 }
+
+// ---- Unidades tipo -------------------------------------------------------------------------
+
+export interface UnitTypeQuantity {
+  name: string;
+  /** Número de unidades (cópias, com a referência). */
+  units: number;
+  /** Linhas da unidade de referência; `total` = quantidade × unidades. */
+  rows: (QuantityRow & { total: number })[];
+}
+
+/**
+ * Quantitativo de cada unidade tipo: o da unidade de referência (por unidade) e o total
+ * multiplicado pelo número de unidades. `ids`: elementos da referência.
+ */
+export function unitTypeQuantities(
+  types: { name: string; units: number; ids: number[] }[],
+  elements: ElementInfo[],
+  opts: QuantityOptions = {},
+): UnitTypeQuantity[] {
+  const byId = new Map(elements.map((e) => [e.expressID, e]));
+  return types
+    .map((t) => {
+      const els = t.ids.map((id) => byId.get(id)).filter((e): e is ElementInfo => !!e);
+      const rows = buildQuantities(els, { ...opts, groupByStorey: false }).map((r) => ({ ...r, total: r.quantity * t.units }));
+      return { name: t.name, units: t.units, rows };
+    })
+    .filter((t) => t.rows.length);
+}

@@ -426,3 +426,20 @@ describe("cópias de unidade tipo na sessão", () => {
     expect(back.points[2]).toBe(extra);
   });
 });
+
+describe("quantitativo das unidades tipo", () => {
+  it("por unidade × número de unidades", async () => {
+    const { unitTypeQuantities } = await import("../src/core/quantities");
+    const { pointToElement } = await import("../src/core/points");
+    const pts = [tomada(0, 0, "c1"), tomada(1, 0, "c1"), tomada(2, 0, "c2")];
+    const els = pts.map(pointToElement);
+    const q = unitTypeQuantities(
+      [{ name: "Apto tipo", units: 12, ids: pts.map((p) => p.id) }],
+      els,
+    );
+    expect(q).toHaveLength(1);
+    expect(q[0].rows).toHaveLength(1);
+    expect(q[0].rows[0].quantity).toBe(3);
+    expect(q[0].rows[0].total).toBe(36);
+  });
+});

@@ -66,7 +66,12 @@ export function tabsFor(ws: Workspace): TopTab[] {
 export type ToolSpec =
   | { kind: "propriedades" }
   | { kind: "locacao"; componentId: string }
-  | { kind: "tracado"; typeId: string }
+  | {
+      kind: "tracado";
+      typeId: string;
+      /** Continuar a partir da ponta de um trecho: começa nela, com a bitola e o sistema dele. */
+      from?: { start: [number, number, number]; size: string; system: string; circuit?: string | null };
+    }
   | { kind: "circuitos" }
   | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" | "frigo" }
   | { kind: "quantitativos" }
@@ -293,7 +298,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
     {
       label: "Modificar",
-      buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz"), draw("espelhar", "Espelhar", "mEspelhar")],
+      buttons: [draw("mover", "Mover", "mMover"), draw("apagar", "Apagar", "mApagar"), draw("estender", "Estender", "mEstender"), draw("conectar", "Conectar", "mConectar"), draw("desvio", "Desvio", "mDesvio"), draw("alinhar", "Alinhar", "mAlinhar"), draw("offset", "Offset", "mOffset"), draw("matriz", "Matriz", "mMatriz"), draw("espelhar", "Espelhar", "mEspelhar"), draw("rotacionar", "Rotacionar", "mRotacionar")],
     },
     {
       label: "Passo",

@@ -87,3 +87,44 @@ describe("operações de modificação", () => {
     expect(r.runs).toHaveLength(1);
   });
 });
+
+describe("rotacionar", () => {
+  it("gira pontos, trechos e desenhos em torno do centro; pontos giram junto", async () => {
+    const { rotateItems } = await import("../src/core/editOps");
+    const st = sample();
+    const sel = splitSelection([-1000, segmentElementId(7, 0), st.drafts[0].id], st);
+    const toPlan = (v: Vec3): [number, number] => [v[0], -v[2]];
+    const planToWorld = (p: [number, number], y: number): Vec3 => [p[0], y, -p[1]];
+    const r = rotateItems(st, sel, [0, 0], Math.PI / 2, toPlan, planToWorld, { copy: false, storey: "Térreo" });
+    // Ponto em planta (1, 1) → (−1, 1); cena (−1, y, −1).
+    const p = r.state.points[0].position;
+    expect(p[0]).toBeCloseTo(-1);
+    expect(p[1]).toBeCloseTo(0.3);
+    expect(p[2]).toBeCloseTo(-1);
+    // Frente (0 rad = +Z na cena = −Y em planta) gira 90° anti-horário em planta → +X em planta.
+    expect(Math.sin(r.state.points[0].rotation)).toBeCloseTo(1);
+    // Trecho de (0,0)→(3,0) em planta vira (0,0)→(0,3).
+    const v = r.state.runs[0].vertices[1];
+    expect(v[0]).toBeCloseTo(0);
+    expect(v[2]).toBeCloseTo(-3);
+    const d = r.state.drafts[0] as { a: [number, number]; b: [number, number] };
+    expect(d.b[0]).toBeCloseTo(0);
+    expect(d.b[1]).toBeCloseTo(1);
+    // Com cópia: os originais ficam.
+    const c = rotateItems(st, sel, [0, 0], Math.PI, toPlan, planToWorld, { copy: true, storey: "Térreo" });
+    expect(c.state.points).toHaveLength(2);
+    expect(c.state.points[0].position).toEqual([1, 0.3, -1]);
+  });
+});
+
+describe("mover para outro pavimento", () => {
+  it("mesma posição em planta, altura do outro pavimento; ids mantidos", async () => {
+    const { moveToStorey } = await import("../src/core/editOps");
+    const st = sample();
+    const sel = splitSelection([-1000, segmentElementId(7, 0), st.drafts[0].id], st);
+    const r = moveToStorey(st, sel, 3, "1º Pavimento");
+    expect(r.points[0]).toMatchObject({ id: -1000, position: [1, 3.3, -1], refLevel: 3, storey: "1º Pavimento" });
+    expect(r.runs[0].vertices[0]).toEqual([0, 5.8, 0]);
+    expect(r.drafts[0]).toMatchObject({ storey: "1º Pavimento", a: [0, 0], b: [1, 0] });
+  });
+});
