@@ -132,3 +132,44 @@ O bucket precisa de **CORS** liberando o sistema web, para o envio direto do nav
 O bucket deve ficar **privado**: o acesso é só pelas URLs assinadas.
 
 Testes das regras: `npm test`.
+
+## Análise de projetos por IA
+
+Na aba **Check-List** do empreendimento, os checklists de **Elétrica** e **SPDA** têm o painel
+**Análise por IA**. O perito escolhe documentos do CDE (PDF), a IA (Claude, da Anthropic) sugere um
+parecer por item e o perito aceita, edita ou rejeita cada sugestão.
+
+- **Situações:** as do Relatório de Análise Crítica: `OK` atendido, `PD` pendente, `HOLD` aguardando
+  definição ou fase posterior, `NA` não se aplica. Cada parecer traz confiança (alta, média, baixa),
+  evidências (documento, página e trecho) e normas citadas.
+- **Fluxo:** a análise roda em segundo plano no servidor, uma chamada por seção do checklist (até 30
+  itens por chamada). Os documentos e as instruções ficam em cache de prompt entre as seções, o que
+  reduz o custo. Se o servidor reiniciar no meio, a análise fica marcada como interrompida.
+- **Histórico:** `ia_analises` guarda cada análise (documentos, modelo, uso de tokens) e
+  `ia_pareceres` guarda a sugestão da IA e a decisão do perito. É a base para medir a qualidade e,
+  no futuro, ajustar a análise.
+- **Limites desta versão:** só PDF e texto (DWG, IFC e RVT ainda não); até 22 MB de arquivos por
+  análise; a revisão não altera os itens do checklist.
+
+### Onde ajustar a "inteligência"
+
+`services/analiseIA/criteriosEletrica.js` concentra o conhecimento do escritório: normas de
+referência, critérios internos (ex.: reserva de 25%, partida indireta a partir de 7,5 CV), o que
+verificar em cada seção e critérios por item (reconhecidos por palavras da descrição). Ajustar a
+análise é editar esse arquivo; não é preciso mexer no restante do código. As instruções gerais e o
+estilo do comentário estão em `services/analiseIA/prompt.js`.
+
+Outras disciplinas entram criando um arquivo de critérios equivalente e registrando-o em `BASES`
+(`services/analiseIA/analisador.js`).
+
+### Configuração
+
+| Variável | Uso |
+|---|---|
+| `ANTHROPIC_API_KEY` | Chave da API da Anthropic (obrigatória; só no servidor) |
+| `IA_MODELO` | Modelo do Claude (padrão `claude-opus-5-5`) |
+| `IA_ESFORCO` | Profundidade da análise: `low`, `medium`, `high` (padrão), `xhigh`, `max` |
+| `IA_PROVEDOR` | `claude` (padrão) ou `simulado`, que não chama a API (desenvolvimento e testes) |
+
+O provedor de modelo fica isolado em `services/analiseIA/provedores.js`: trocar o Claude por outro
+modelo, inclusive um modelo rodando localmente, é escrever outro provedor com a mesma interface.

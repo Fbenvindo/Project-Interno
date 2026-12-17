@@ -119,6 +119,16 @@ async function stat(key) {
   }
 }
 
+/** Conteúdo do arquivo (Buffer), para o servidor processar (ex.: análise por IA). */
+async function readFile(key) {
+  if (s3Configured()) {
+    const { GetObjectCommand } = require('@aws-sdk/client-s3');
+    const r = await s3Client().send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }));
+    return Buffer.from(await r.Body.transformToByteArray());
+  }
+  return fs.promises.readFile(localPath(key));
+}
+
 /** Rotas do modo local: PUT grava o corpo no disco (em fluxo), GET devolve o arquivo. */
 function registerLocalRoutes(app) {
   app.put('/api/cde/arquivos/:token', (req, res) => {
@@ -157,4 +167,4 @@ function registerLocalRoutes(app) {
   });
 }
 
-module.exports = { s3Configured, uploadUrl, downloadUrl, stat, registerLocalRoutes, readLocalToken, localToken };
+module.exports = { s3Configured, uploadUrl, downloadUrl, stat, readFile, registerLocalRoutes, readLocalToken, localToken };

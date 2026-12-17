@@ -13,6 +13,8 @@ const { runMigrations } = require('./db/init');
 const { pool } = require('./db/pool');
 const { createSessionToken, hashPassword, normalizeProfile, toPublicUser, verifyPassword, verifySessionToken } = require('./auth');
 const { registerCde } = require('./routes/cde');
+const { registerAnaliseIA } = require('./routes/analiseIA');
+const cdeStorage = require('./services/cdeStorage');
 
 // Models
 const usersModel = require('./models/users');
@@ -243,21 +245,24 @@ function getBearerToken(req) {
   return req.headers['x-session-token'] || null;
 }
 
+/** Usuário da sessão ({ id, name, email, perfil }) ou null. */
+async function resolveSessionUser(req) {
+  const payload = verifySessionToken(getBearerToken(req));
+  if (!payload?.sub) return null;
+  const fixedAdmin = getFixedAdminConfig();
+  if (String(payload.sub) === 'fixed-admin' && String(payload.email || '').toLowerCase() === fixedAdmin.email) {
+    return { id: 'fixed-admin', name: fixedAdmin.user.name, email: fixedAdmin.email, perfil: normalizeProfile(fixedAdmin.user.perfil) };
+  }
+  const user = await usersModel.getUserById(payload.sub);
+  if (!user || String(user.status || '').toLowerCase() === 'inativo') return null;
+  return { id: user.id, name: user.name, email: user.email, perfil: normalizeProfile(user.role || user.perfil) };
+}
+
 // CDE (Ambiente Comum de Dados, ISO 19650): todas as rotas exigem login.
-registerCde(app, {
-  pool,
-  resolveUser: async (req) => {
-    const payload = verifySessionToken(getBearerToken(req));
-    if (!payload?.sub) return null;
-    const fixedAdmin = getFixedAdminConfig();
-    if (String(payload.sub) === 'fixed-admin' && String(payload.email || '').toLowerCase() === fixedAdmin.email) {
-      return { id: 'fixed-admin', name: fixedAdmin.user.name, email: fixedAdmin.email, perfil: normalizeProfile(fixedAdmin.user.perfil) };
-    }
-    const user = await usersModel.getUserById(payload.sub);
-    if (!user || String(user.status || '').toLowerCase() === 'inativo') return null;
-    return { id: user.id, name: user.name, email: user.email, perfil: normalizeProfile(user.role || user.perfil) };
-  },
-});
+registerCde(app, { pool, resolveUser: resolveSessionUser });
+
+// Análise de projetos por IA (lê documentos do CDE e sugere parecer por item do checklist).
+registerAnaliseIA(app, { pool, resolveUser: resolveSessionUser, storage: cdeStorage });
 
 app.get('/health', async (req, res) => {
   try {

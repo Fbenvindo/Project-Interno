@@ -27,6 +27,9 @@ services:
         sync: false
       - key: S3_SECRET_ACCESS_KEY
         sync: false
+      # Análise de projetos por IA (Claude). Ver server/README.md.
+      - key: ANTHROPIC_API_KEY
+        sync: false
 
   - type: static
     name: project-oficial-web

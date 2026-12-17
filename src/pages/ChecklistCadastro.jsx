@@ -9,6 +9,7 @@ import ChecklistHeader from '@/components/checklist/ChecklistHeader';
 import ChecklistTable from '@/components/checklist/ChecklistTable';
 import NovoChecklistModal from '@/components/checklist/NovoChecklistModal';
 import NovaSecaoModal from '@/components/checklist/NovaSecaoModal';
+import AnaliseIAPanel from '@/components/checklist/AnaliseIAPanel';
 
 export default function ChecklistTab({ empreendimento }) {
   const [selectedChecklist, setSelectedChecklist] = useState(null);
@@ -163,6 +164,8 @@ export default function ChecklistTab({ empreendimento }) {
                   Nova Seção
                 </Button>
               </div>
+
+              <AnaliseIAPanel checklist={selectedChecklist} empreendimentoId={empreendimento?.id} />
 
               {Object.keys(itemsPorSecao).length > 0 ? (
                 Object.entries(itemsPorSecao).map(([secao, secaoItems]) => (

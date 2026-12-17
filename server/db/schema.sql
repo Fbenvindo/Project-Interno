@@ -656,3 +656,53 @@ CREATE TABLE IF NOT EXISTS cde_emissoes (
   created_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE (empreendimento_id, numero)
 );
+
+-- ============================================================================
+-- Análise de projetos por IA: cada análise lê documentos do CDE e sugere um parecer por item
+-- do checklist. O perito revisa cada parecer; a sugestão original e a decisão do perito ficam
+-- guardadas (histórico para medir e melhorar a análise).
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS ia_analises (
+  id SERIAL PRIMARY KEY,
+  checklist_id INTEGER NOT NULL REFERENCES checklists(id) ON DELETE CASCADE,
+  empreendimento_id INTEGER REFERENCES empreendimentos(id) ON DELETE CASCADE,
+  disciplina VARCHAR(50) NOT NULL,
+  fase VARCHAR(5),
+  status VARCHAR(20) NOT NULL DEFAULT 'na_fila',
+  progresso JSONB NOT NULL DEFAULT '{}'::jsonb,
+  documentos JSONB NOT NULL DEFAULT '[]'::jsonb,
+  avisos JSONB NOT NULL DEFAULT '[]'::jsonb,
+  provedor VARCHAR(30),
+  modelo VARCHAR(80),
+  uso JSONB NOT NULL DEFAULT '{}'::jsonb,
+  erro TEXT,
+  criado_por TEXT,
+  criado_por_nome TEXT,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_ia_analises_checklist ON ia_analises (checklist_id, id);
+
+CREATE TABLE IF NOT EXISTS ia_pareceres (
+  id SERIAL PRIMARY KEY,
+  analise_id INTEGER NOT NULL REFERENCES ia_analises(id) ON DELETE CASCADE,
+  checklist_item_id INTEGER REFERENCES checklist_items(id) ON DELETE CASCADE,
+  secao VARCHAR(255),
+  numero_item VARCHAR(100),
+  descricao TEXT,
+  situacao VARCHAR(10),
+  confianca VARCHAR(10),
+  comentario TEXT,
+  evidencias JSONB NOT NULL DEFAULT '[]'::jsonb,
+  normas JSONB NOT NULL DEFAULT '[]'::jsonb,
+  erro TEXT,
+  revisao VARCHAR(20) NOT NULL DEFAULT 'pendente',
+  situacao_final VARCHAR(10),
+  comentario_final TEXT,
+  revisado_por TEXT,
+  revisado_por_nome TEXT,
+  revisado_em TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ia_pareceres_analise ON ia_pareceres (analise_id, id);
