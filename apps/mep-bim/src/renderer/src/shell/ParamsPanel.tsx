@@ -22,6 +22,7 @@ import { storeyScheme } from "../../../core/plan/levels";
 import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
 import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
+import { SUPPORT_PARAM, supportSpacing, TRAY_FIXING_LABEL, trayFixingOf, traySupports } from "../../../core/traySupports";
 import { ARCH_LABEL, archDiscipline, archIdOf, archProperties, type ArchElement } from "../../../core/arch";
 
 interface Props {
@@ -637,6 +638,9 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
     },
     { bars: 0, joints: 0 },
   );
+  const fixing = common(runs, (r) => trayFixingOf(r));
+  const spacing = common(runs, (r) => supportSpacing(r));
+  const nSupports = useMemo(() => traySupports(runs).length, [runs]);
   return (
     <Group title="Bandejamento">
       {kind === "eletrocalha" && <Row label="Linha">{cell("line", opts(TRAY_LINE_LABEL))}</Row>}
@@ -651,6 +655,17 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
         <RO>
           {bars.bars} / {bars.joints}
         </RO>
+      </Row>
+      <Row label="Fixação">
+        <SelectCell value={fixing.value ?? ""} varies={fixing.varies} options={opts(TRAY_FIXING_LABEL)} onChange={(v) => setParam(SUPPORT_PARAM.fixing, v)} />
+      </Row>
+      {fixing.value !== "nenhuma" && (
+        <Row label="Vão dos suportes (m)">
+          <NumberCell value={spacing.value} varies={spacing.varies} step={0.25} onCommit={(v) => setParam(SUPPORT_PARAM.spacing, String(Math.min(6, Math.max(0.3, v))))} />
+        </Row>
+      )}
+      <Row label="Suportes">
+        <RO>{nSupports}</RO>
       </Row>
       <Row label="Chapa">
         <RO>{gauge.varies ? VARIES : gauge.value}</RO>

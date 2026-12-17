@@ -4,7 +4,30 @@ import { MEP_DISCIPLINES } from "../../../core/disciplines";
 import { formatNumber, toCsv } from "../../../core/format";
 import { buildQuantities } from "../../../core/quantities";
 import type { ElementInfo } from "../../../core/types";
-import { saveFile } from "../platform";
+import { openTextFile, saveFile } from "../platform";
+import { BOM_GROUPS, parseCodeTable, trayBom, withCodes, type CodeTable } from "../../../core/trayBom";
+import type { InstallSettings } from "../../../core/conduits";
+import type { Run } from "../../../core/runs";
+
+/** Tabela de códigos do bandejamento: fica no computador (vale para todos os projetos do escritório). */
+const CODES_KEY = "smarteasy.bandejamento.codigos.v1";
+const loadCodes = (): { table: CodeTable; name: string } => {
+  try {
+    const v = JSON.parse(localStorage.getItem(CODES_KEY) ?? "null");
+    if (v && typeof v.table === "object") return v;
+  } catch {
+    /* sem tabela */
+  }
+  return { table: {}, name: "" };
+};
+const saveCodes = (v: { table: CodeTable; name: string } | null) => {
+  try {
+    if (v) localStorage.setItem(CODES_KEY, JSON.stringify(v));
+    else localStorage.removeItem(CODES_KEY);
+  } catch {
+    /* armazenamento indisponível */
+  }
+};
 
 interface Props {
   elements: ElementInfo[];
@@ -12,9 +35,45 @@ interface Props {
   assemblies?: DeviceAssembly[];
   fileName: string | null;
   onSelect: (ids: number[]) => void;
+  /** Trechos de bandeja visíveis (lista de materiais do bandejamento). */
+  trayRuns?: Run[];
+  installSettings?: InstallSettings;
+  /** Face de baixo da laje acima de um ponto (m), para o comprimento dos tirantes. */
+  ceilingAt?: (x: number, z: number, y: number) => number | null;
 }
 
-export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect }: Props) {
+export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect, trayRuns = [], installSettings, ceilingAt }: Props) {
+  const [codes, setCodes] = useState(loadCodes);
+  const bom = useMemo(() => withCodes(trayBom(trayRuns, { settings: installSettings, ceilingAt }), codes.table), [trayRuns, installSettings, ceilingAt, codes]);
+  const missing = bom.filter((l) => !l.code).length;
+  const hasPrice = bom.some((l) => l.price != null);
+  const total = bom.reduce((s, l) => s + (l.price ?? 0) * l.qty, 0);
+  const importCodes = async () => {
+    const f = await openTextFile([{ name: "Tabela CSV (Descrição; Código; Preço)", extensions: ["csv", "txt"] }]);
+    if (!f) return;
+    const res = parseCodeTable(f.content);
+    if (res.error) {
+      setStatus(res.error);
+      return;
+    }
+    const v = { table: res.table, name: f.name };
+    saveCodes(v);
+    setCodes(v);
+    setStatus(`Tabela "${f.name}" importada: ${res.count} códigos.`);
+  };
+  const clearCodes = () => {
+    saveCodes(null);
+    setCodes({ table: {}, name: "" });
+  };
+  const exportBom = async () => {
+    const csv = toCsv(
+      ["Grupo", "Descrição", "Unidade", "Quantidade", "Metros", "Código", "Preço unitário", "Total"],
+      bom.map((l) => [l.group, l.description, l.unit, l.qty, l.meters ?? null, l.code ?? "", l.price ?? null, l.price != null ? l.price * l.qty : null]),
+    );
+    const base = (fileName ?? "modelo").replace(/\.ifc$/i, "");
+    const saved = await saveFile({ defaultName: `${base}-bandejamento.csv`, content: csv, filters: [{ name: "CSV (Excel)", extensions: ["csv"] }] });
+    setStatus(saved ? `Exportado: ${saved}` : null);
+  };
   const materials = useMemo(() => deviceMaterials(assemblies), [assemblies]);
   const [onlyMep, setOnlyMep] = useState(true);
   const [byStorey, setByStorey] = useState(true);
@@ -108,6 +167,65 @@ export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect 
         </tbody>
       </table>
       {!rows.length && <p className="muted">Nenhum elemento para quantificar com os filtros atuais.</p>}
+      {bom.length > 0 && (
+        <>
+          <div className="section-title" style={{ marginTop: 16 }}>
+            Bandejamento — lista de materiais
+          </div>
+          <div className="btn-row wrap tight">
+            <button className="btn small primary" onClick={exportBom}>
+              Exportar lista (CSV)
+            </button>
+            <button className="btn small" onClick={importCodes} title="CSV com as colunas Descrição e Código (Preço opcional). Exporte a lista, preencha os códigos e importe de volta.">
+              Importar tabela de códigos
+            </button>
+            {codes.name && (
+              <button className="btn small" onClick={clearCodes}>
+                Remover tabela
+              </button>
+            )}
+          </div>
+          <p className="muted small">
+            {codes.name ? `Tabela: ${codes.name}. ` : "Sem tabela de códigos. "}
+            {missing ? `${missing} ${missing === 1 ? "item" : "itens"} sem código.` : "Todos os itens com código."} Suportes a cada 1,5 m (leito 2 m) e a até 0,3 m das conexões; tirantes até a laje.
+          </p>
+          <table className="grid-table">
+            <thead>
+              <tr>
+                <th>Descrição</th>
+                <th>Código</th>
+                <th className="num">Qtd.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {BOM_GROUPS.map((g) => {
+                const ls = bom.filter((l) => l.group === g);
+                if (!ls.length) return null;
+                return [
+                  <tr key={g} className="group-row">
+                    <td colSpan={3}>{g}</td>
+                  </tr>,
+                  ...ls.map((l) => (
+                    <tr key={g + l.description + l.unit}>
+                      <td>
+                        {l.description}
+                        {l.meters != null && l.unit === "barra" && <div className="muted small">{formatNumber(l.meters, 2)} m</div>}
+                      </td>
+                      <td className="small">{l.code ?? "—"}</td>
+                      <td className="num" title={l.estimated ? "Parte dos tirantes estimada (laje não encontrada acima)" : undefined}>
+                        {l.unit === "m" ? `${formatNumber(l.qty, 2)} m (${Math.ceil(l.qty / 3 - 1e-9)} br)` : `${l.qty} ${l.unit === "barra" ? (l.qty === 1 ? "barra" : "barras") : "pç"}`}
+                        {l.estimated ? " *" : ""}
+                      </td>
+                    </tr>
+                  )),
+                ];
+              })}
+            </tbody>
+          </table>
+          {hasPrice && <p className="small">Total pelos preços da tabela: {formatNumber(total, 2)}</p>}
+          {bom.some((l) => l.estimated) && <p className="muted small">* Tirantes estimados em 0,3 m onde a laje acima não foi encontrada.</p>}
+        </>
+      )}
       {materials.length > 0 && (
         <>
           <div className="section-title" style={{ marginTop: 16 }}>

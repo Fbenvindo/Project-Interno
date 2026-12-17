@@ -18,6 +18,8 @@ import {
   sub,
 } from "./conduit3d";
 import { RUN_TYPE_BY_ID, runFittings, type Run } from "./runs";
+import { traySupports, type TraySupport } from "./traySupports";
+import type { InstallSettings } from "./conduits";
 import { LADDER_RUNG, TRAY_FINISH_COLOR, trayBendRadius, trayModelOf, type TrayModel } from "./bandejamento";
 import type { Vec3 } from "./types";
 
@@ -442,16 +444,59 @@ function onRun(f: Frame, p: Vec3): { k: number; s: number; dist: number } {
   return best;
 }
 
-const cache = new WeakMap<Run[], TrayModels>();
+const cache = new WeakMap<Run[], { S?: InstallSettings; out: TrayModels }>();
+
+const ZINC = hexRgb("#9aa0a6");
+
+/** Caixa orientada (centro c, eixos unitários ortogonais, meias-medidas h). */
+function box(m: MeshBuilder, c: Vec3, ax: [Vec3, Vec3, Vec3], h: [number, number, number], color: RGB) {
+  const P = (i: number, j: number, k: number) => add(c, add(mul(ax[0], i * h[0]), add(mul(ax[1], j * h[1]), mul(ax[2], k * h[2]))));
+  for (const s of [-1, 1]) {
+    m.quad(P(s, -1, -1), P(s, 1, -1), P(s, 1, 1), P(s, -1, 1), color);
+    m.quad(P(-1, s, -1), P(1, s, -1), P(1, s, 1), P(-1, s, 1), color);
+    m.quad(P(-1, -1, s), P(1, -1, s), P(1, 1, s), P(-1, 1, s), color);
+  }
+}
+
+/** Suporte no ponto `p` (mm, relativo à origem da peça) de uma bandeja w × h com eixos d, u, n. */
+function drawSupport(m: MeshBuilder, sp: TraySupport, p: Vec3, d: Vec3, u: Vec3, n: Vec3, w: number, h: number) {
+  const bottom = add(p, mul(n, -h / 2));
+  if (sp.kind === "vertical") {
+    // Cantoneira atrás do fundo, presa na parede.
+    box(m, add(p, mul(n, -h / 2 - 12)), [u, d, n], [w / 2 + 35, 20, 10], ZINC);
+    return;
+  }
+  if (sp.kind === "mao-francesa") {
+    const wall = -(w / 2 + 60);
+    box(m, add(bottom, add(mul(n, -10), mul(u, (wall + w / 2 + 10) / 2))), [u, d, n], [(w / 2 + 10 - wall) / 2, 19, 10], ZINC);
+    box(m, add(bottom, add(mul(n, -135), mul(u, wall - 5))), [u, d, n], [5, 19, 135], ZINC);
+    // Braço inclinado da mão-francesa.
+    const a = add(bottom, add(mul(n, -250), mul(u, wall)));
+    const b = add(bottom, add(mul(n, -20), mul(u, w / 4)));
+    const ax = norm(sub(b, a));
+    box(m, mul(add(a, b), 0.5), [ax, d, norm(cross(ax, d))], [len(sub(b, a)) / 2, 12, 5], ZINC);
+    return;
+  }
+  // Suspenso: travessa sob o fundo e tirantes até a laje.
+  box(m, add(bottom, mul(n, -10)), [u, d, n], [w / 2 + 40, 19, 10], ZINC);
+  const rodLen = sp.rod * 1000;
+  const r = sp.rodSize === '3/8"' ? 5 : 3.5;
+  const xs = sp.rods === 1 ? [0] : [-(w / 2 + 25), w / 2 + 25];
+  for (const x of xs) {
+    const from = add(bottom, add(mul(n, -20), mul(u, x)));
+    const toY = h + 20 + rodLen;
+    box(m, add(from, mul(n, toY / 2)), [u, d, n], [r, r, toY / 2], ZINC);
+  }
+}
 
 /**
  * Peças 3D das eletrocalhas e perfilados de `runs` (já na posição de exibição), com os tês entre
  * eles e as saídas dos eletrodutos que chegam numa eletrocalha. Índices das conexões iguais aos
  * de `runFittings(runs)`.
  */
-export function trayModels(runs: Run[]): TrayModels {
+export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
   const hit = cache.get(runs);
-  if (hit) return hit;
+  if (hit && hit.S === S) return hit.out;
   const out: TrayModels = {
     pieces: new Map(),
     conduits: new Map(),
@@ -459,7 +504,7 @@ export function trayModels(runs: Run[]): TrayModels {
   };
   const trays = runs.filter(isTrayRun);
   if (!trays.length) {
-    cache.set(runs, out);
+    cache.set(runs, { S, out });
     return out;
   }
   const byId = new Map(runs.map((r) => [r.id, r]));
@@ -668,6 +713,11 @@ export function trayModels(runs: Run[]): TrayModels {
     out.handled.add(key);
   }
 
+  const supports = new Map<string, TraySupport[]>();
+  for (const sp of traySupports(trays, { settings: S })) {
+    const k = `${sp.runId}:${sp.segment}`;
+    supports.set(k, [...(supports.get(k) ?? []), sp]);
+  }
   for (const r of trays) {
     const f = frames.get(r.id)!;
     const spec = traySpecOf(r);
@@ -749,6 +799,8 @@ export function trayModels(runs: Run[]): TrayModels {
         spec,
         col,
       );
+      for (const sp of supports.get(`${r.id}:${k}`) ?? [])
+        drawSupport(m, sp, sub(mul(sp.position, 1000), a), d, lateral(d, nn), nn, w, h);
       pieces.push({
         kind: "reta",
         index: k,
@@ -824,6 +876,6 @@ export function trayModels(runs: Run[]): TrayModels {
     list.push(piece);
     out.pieces.set(runId, list);
   }
-  cache.set(runs, out);
+  cache.set(runs, { S, out });
   return out;
 }

@@ -6,7 +6,7 @@ import type { Vec3 } from "../src/core/types";
 
 const run = (vertices: Vec3[], typeId: string, size?: string): Run => {
   const t = RUN_TYPE_BY_ID[typeId];
-  return { id: newRunId(), guid: newGuid(), typeId, tag: "X", size: t.sizes.find((s) => s.label === (size ?? t.defaultSize))!, system: "", slope: 0, vertices, params: {} };
+  return { id: newRunId(), guid: newGuid(), typeId, tag: "X", size: t.sizes.find((s) => s.label === (size ?? t.defaultSize))!, system: "", slope: 0, vertices, params: { "Fixação": "nenhuma" } }; // só a chapa (os suportes têm teste próprio)
 };
 const pts = (m: { positions: ArrayLike<number> }, at: Vec3) => {
   const out: Vec3[] = [];

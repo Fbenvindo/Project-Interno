@@ -503,6 +503,8 @@ export interface Fitting {
   label: string;
   /** Bandejas: forma da conexão (nome do catálogo). */
   tray?: TrayFittingShape;
+  /** Tê: trecho principal. */
+  hostId?: number;
   /** Segunda metade de uma cruzeta: a peça já foi contada no outro ramal. */
   secondary?: boolean;
 }
@@ -603,7 +605,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         });
         tray = { kind: "te", tee, cross: !!twin };
         if (twin && twin.id < r.id) {
-          out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: trayFittingLabel(host, tray), tray, secondary: true });
+          out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: trayFittingLabel(host, tray), tray, secondary: true, hostId: host.id });
           continue;
         }
       }
@@ -618,6 +620,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         system: host.system,
         label: tray ? trayFittingLabel(host, tray) : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
         tray,
+        hostId: host.id,
       });
     }
   }
