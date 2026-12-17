@@ -226,8 +226,10 @@ describe("arquivo e IFC", () => {
       const s4 = segs.find((e) => Math.abs(e.length! - 4) < 0.01)!;
       const c = out.coordinates.worldToIfc(s4.bbox!.min.map((v, i) => (v + s4.bbox!.max[i]) / 2) as Vec3);
       close(c, [3, 1, 2.8], 3);
-      const curvas = out.elements.filter((e) => e.ifcType === "IFCCABLECARRIERFITTING");
-      expect(curvas).toHaveLength(2);
+      const fits = out.elements.filter((e) => e.ifcType === "IFCCABLECARRIERFITTING");
+      // 2 curvas do eletroduto + 2 terminais de fechamento nas pontas livres da eletrocalha.
+      expect(fits).toHaveLength(4);
+      expect(fits.filter((e) => e.name.includes("Terminal de fechamento"))).toHaveLength(2);
       expect(out.elements.find((e) => e.ifcType === "IFCCABLECARRIERSEGMENT" && e.name.startsWith("ELD"))!.systems).toEqual(["Tomadas"]);
     } finally {
       out.close();

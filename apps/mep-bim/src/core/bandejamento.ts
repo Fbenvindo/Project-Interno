@@ -181,3 +181,69 @@ export const TRAY_FINISH_COLOR: Record<TrayFinish, string> = {
 
 /** Travessas do leito: passo (mm) e seção (mm). 10 travessas por barra de 3 m. */
 export const LADDER_RUNG = { pitch: 300, width: 38, height: 19 };
+
+// ---- Conexões (nomes do catálogo) -------------------------------------------------------
+
+/** Forma da conexão, tirada da geometria do traçado. */
+export type TrayFittingShape =
+  | { kind: "curva"; angle: number; vertical: boolean; inner: boolean }
+  | {
+      kind: "te";
+      tee: "horizontal" | "subida" | "descida" | "derivacao";
+      cross: boolean;
+    }
+  | { kind: "reducao" }
+  | { kind: "terminal" };
+
+/**
+ * Nome da conexão como no catálogo: curvas horizontais e verticais (interna: fundo do lado de
+ * dentro da curva, como na subida de um trecho horizontal; externa: na descida), tês horizontal
+ * e verticais de subida, descida e derivação, cruzeta, redução concêntrica e terminal de
+ * fechamento. Eletrocalha leva o fundo (perfurada/lisa); perfilado chama tê e cruzeta de junção.
+ */
+export function trayFittingLabel(
+  run: Pick<Run, "typeId" | "params">,
+  f: TrayFittingShape,
+): string {
+  const m = trayModelOf(run);
+  const fem = (s: string) =>
+    m.kind !== "eletrocalha"
+      ? s
+      : `${s} ${m.floor === "lisa" ? "lisa" : "perfurada"}`;
+  const masc = (s: string) =>
+    m.kind !== "eletrocalha"
+      ? s
+      : `${s} ${m.floor === "lisa" ? "liso" : "perfurado"}`;
+  switch (f.kind) {
+    case "curva": {
+      const a = `${f.angle}°`;
+      return fem(
+        f.vertical
+          ? `Curva vertical ${f.inner ? "interna" : "externa"} ${a}`
+          : `Curva horizontal ${a}`,
+      );
+    }
+    case "te":
+      if (m.kind === "perfilado")
+        return f.cross ? "Junção em X" : "Junção em T";
+      if (f.cross) return fem("Cruzeta horizontal 90°");
+      if (f.tee === "horizontal") return masc("Tê horizontal 90°");
+      return masc(
+        `Tê vertical de ${f.tee === "derivacao" ? "derivação" : f.tee}`,
+      );
+    case "reducao":
+      return fem("Redução concêntrica");
+    case "terminal":
+      return "Terminal de fechamento";
+  }
+}
+
+/** Barras e junções simples (emendas entre barras) de um trecho reto, pelo comprimento da barra. */
+export function trayBars(
+  run: Pick<Run, "typeId" | "params">,
+  length: number,
+): { bars: number; joints: number } {
+  const bar = trayModelOf(run).bar;
+  const bars = Math.max(1, Math.ceil(length / bar - 1e-6));
+  return { bars, joints: bars - 1 };
+}

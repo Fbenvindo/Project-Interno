@@ -7,7 +7,7 @@ import { COMPONENT_BY_ID } from "./library";
 import type { CoordinateSystem } from "./math";
 import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { Circuit } from "./circuits";
-import { derivedGuid, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
+import { derivedGuid, fittingPredefined, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
 import { boxSizeLabel, ceilingBoxKind, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
 import { assemblyCircuitLabels, boxLabel, hasModuleWiring, modulesText } from "./devices";
 import { degreesToCompound, type Georef } from "./georef";
@@ -314,6 +314,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   for (const f of runFittings(laid)) {
     const t = RUN_TYPE_BY_ID[f.typeId];
     if (f.kind === "te" && t.segmentPredefined === "CONDUITSEGMENT") continue; // derivação em caixa de passagem
+    if (f.secondary) continue; // segunda metade da cruzeta
     const r = runs.find((x) => x.id === f.runId)!;
     const d = Math.max(f.size.width, f.size.height) * 1.2;
     const center = toMm(f.position);
@@ -325,7 +326,7 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
       t.profile === "circular" ? d : f.size.height * 1.2,
     );
     const el = w.add(
-      `IFC${t.fittingType.replace(/^IFC/, "")}('${derivedGuid(r.guid, 500 + f.index)}',$,${str(`${r.tag} - ${f.label} ${f.size.label}`)},$,${str(f.label)},${ref(pl)},${ref(shape)},${str(r.tag)},.${f.kind === "curva" ? t.bendPredefined : t.teePredefined}.)`,
+      `IFC${t.fittingType.replace(/^IFC/, "")}('${derivedGuid(r.guid, 500 + f.index)}',$,${str(`${r.tag} - ${f.label} ${f.size.label}`)},$,${str(f.label)},${ref(pl)},${ref(shape)},${str(r.tag)},.${fittingPredefined(f)}.)`,
     );
     addToStoreyAndSystem(el, storeyProbeY(r, f.position[1]), f.system, t.systemType);
   }

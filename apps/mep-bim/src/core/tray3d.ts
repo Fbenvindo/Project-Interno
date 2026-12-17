@@ -469,7 +469,48 @@ export function trayModels(runs: Run[]): TrayModels {
   const extra: { runId: number; piece: TrayPiece }[] = [];
   const color = (r: Run) => (isTrayRun(r) ? hexRgb(TRAY_FINISH_COLOR[trayModelOf(r).finish]) : hexRgb(RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0"));
 
-  for (const fit of runFittings(runs)) {
+  const fittings = runFittings(runs);
+  // Redução (concêntrica) na ponta do trecho menor e terminal de fechamento na ponta livre.
+  for (const fit of fittings) {
+    if (fit.kind !== "reducao" && fit.kind !== "terminal") continue;
+    const r = byId.get(fit.runId);
+    if (!r || !isTrayRun(r)) continue;
+    const f = frames.get(r.id)!;
+    const p = mul(fit.position, 1000);
+    const last = f.v.length - 1;
+    const atStart = len(sub(f.v[0], p)) <= len(sub(f.v[last], p));
+    const d = atStart ? f.dirs[0] : mul(f.dirs[f.dirs.length - 1], -1);
+    const n = atStart ? f.ns[0] : f.ns[f.ns.length - 1];
+    const u = lateral(d, n);
+    const segLen = atStart ? f.lens[0] : f.lens[f.lens.length - 1];
+    const spec = traySpecOf(r);
+    const w = r.size.width;
+    const h = r.size.height;
+    const col = color(r);
+    const mb = new MeshBuilder();
+    if (fit.kind === "terminal") {
+      // Tampa na ponta, um pouco para fora para não brigar com a chapa.
+      rect(mb, mul(d, -1), u, w / 2, n, h / 2, col.map((k) => Math.round(k * 0.88)) as RGB);
+    } else {
+      const W = fit.size.width;
+      const H = fit.size.height;
+      const Lr = Math.min(Math.max(100, ((W - w) / 2) * 1.5 + 100), segLen * 0.8);
+      const big = profilesOf(W, H, spec);
+      const small = profilesOf(w, h, spec);
+      big.forEach((pb, i) => {
+        const ps = small[i];
+        if (!ps || ps.pts.length !== pb.pts.length) return;
+        sweep(mb, [ringAt([0, 0, 0], u, n, pb), ringAt(mul(d, Lr), u, n, ps)], ps, col);
+      });
+      const c = cuts.get(r.id) ?? [{ trim: 0 }, { trim: 0 }];
+      c[atStart ? 0 : 1] = { trim: Lr };
+      cuts.set(r.id, c);
+    }
+    extra.push({ runId: r.id, piece: { kind: "te", index: fit.index, position: fit.position, mesh: mb.build() } });
+    out.handled.add(`${r.id}:${fit.index}`);
+  }
+
+  for (const fit of fittings) {
     if (fit.kind !== "te") continue;
     const branch = byId.get(fit.runId)!;
     const p = mul(fit.position, 1000);
@@ -498,9 +539,19 @@ export function trayModels(runs: Run[]): TrayModels {
     const hc = color(host);
 
     if (isTrayRun(branch)) {
-      // Tê horizontal entre bandejas: abre a parede da principal; cantos com raio na eletrocalha.
-      if (Math.abs(dot(away, n)) > 0.3 || Math.abs(dot(away, e)) > 0.3)
+      if (Math.abs(dot(away, e)) > 0.3) continue;
+      // Tê vertical de subida/descida: o ramal nasce no topo (ou sob o fundo) da principal.
+      if (Math.abs(dot(away, n)) > 0.7) {
+        const depth = H / 2;
+        if (firstLen < depth + 20) continue;
+        const c = cuts.get(branch.id) ?? [{ trim: 0 }, { trim: 0 }];
+        c[atStart ? 0 : 1] = { trim: depth };
+        cuts.set(branch.id, c);
+        out.handled.add(key);
         continue;
+      }
+      // Tê horizontal entre bandejas: abre a parede da principal; cantos com raio na eletrocalha.
+      if (Math.abs(dot(away, n)) > 0.3) continue;
       const wb = branch.size.width;
       const hb = branch.size.height;
       const R = spec.radius === null ? 0 : (trayBendRadius(host.typeId, Math.min(W, wb)) ?? 0);
@@ -540,7 +591,7 @@ export function trayModels(runs: Run[]): TrayModels {
           for (let i = 0; i < steps; i++) {
             const p0 = P(i);
             const p1 = P(i + 1);
-            mb.tri(C, p0, p1, bc);
+            if (!spec.ladder) mb.tri(C, p0, p1, bc);
             const up = mul(n, hb);
             mb.quad(p0, p1, add(p1, up), add(p0, up), bc);
             const r0 = mul(norm(sub(p0, Q)), spec.lip);
@@ -554,8 +605,11 @@ export function trayModels(runs: Run[]): TrayModels {
             );
           }
         }
-        // Fundo entre a parede da principal e o início do ramal.
-        rect(mb, add(fl, mul(away, W / 2 + R / 2)), e, wb / 2, away, R / 2, bc);
+        // Fundo entre a parede da principal e o início do ramal (o leito não tem fundo: uma travessa).
+        if (spec.ladder) {
+          const rw = LADDER_RUNG.width / 2;
+          rect(mb, add(fl, add(mul(n, LADDER_RUNG.height), mul(away, W / 2 + R - rw))), e, wb / 2, away, rw, bc);
+        } else rect(mb, add(fl, mul(away, W / 2 + R / 2)), e, wb / 2, away, R / 2, bc);
       } else {
         // Perfilado: junção T sob o fundo.
         rect(

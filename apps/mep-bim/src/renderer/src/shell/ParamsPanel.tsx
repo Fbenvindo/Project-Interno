@@ -21,7 +21,7 @@ import { changeRunsHeight, networkAtLevel, runLevel } from "../../../core/runHei
 import { storeyScheme } from "../../../core/plan/levels";
 import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
-import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
+import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
 import { ARCH_LABEL, archDiscipline, archIdOf, archProperties, type ArchElement } from "../../../core/arch";
 
 interface Props {
@@ -625,6 +625,18 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
   };
   const gauge = common(runs, (r) => trayGauge(trayModelOf(r), r.size.width));
   const desc = common(runs, (r) => trayDescription(r));
+  // Barras e junções simples por trecho reto (as curvas, tês e reduções são peças à parte).
+  const bars = runs.reduce(
+    (acc, r) => {
+      for (const sg of runSegments(r)) {
+        const b = trayBars(r, sg.length);
+        acc.bars += b.bars;
+        acc.joints += b.joints;
+      }
+      return acc;
+    },
+    { bars: 0, joints: 0 },
+  );
   return (
     <Group title="Bandejamento">
       {kind === "eletrocalha" && <Row label="Linha">{cell("line", opts(TRAY_LINE_LABEL))}</Row>}
@@ -634,6 +646,11 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
       <Row label="Série">{cell("weight", opts(TRAY_WEIGHT_LABEL))}</Row>
       <Row label="Barra (m)">
         {TRAY_BARS[kind].length > 1 ? cell("bar", TRAY_BARS[kind].map((b): [string, string] => [String(b), `${b} m`])) : <RO>{TRAY_BARS[kind][0]} m</RO>}
+      </Row>
+      <Row label="Barras / junções">
+        <RO>
+          {bars.bars} / {bars.joints}
+        </RO>
       </Row>
       <Row label="Chapa">
         <RO>{gauge.varies ? VARIES : gauge.value}</RO>

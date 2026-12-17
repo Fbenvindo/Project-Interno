@@ -27,7 +27,7 @@ describe("eletrocalha e perfilado no 3D", () => {
     const r = run([[0, 3, 0], [4, 3, 0], [4, 3, 3]], "eletrocalha");
     const m = trayModels([r]);
     const ps = m.pieces.get(r.id)!;
-    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta"]);
+    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta", "te", "te"]); // + terminais nas pontas
     expect(runFittings([r])[0].index).toBe(0);
     expect(m.handled.has(`${r.id}:0`)).toBe(true);
     // Raio interno de 100 mm: o primeiro trecho para antes do vértice (w/2 + 100 = 200 mm).
@@ -68,7 +68,7 @@ describe("eletrocalha e perfilado no 3D", () => {
     const r = run([[0, 3, 0], [2, 3, 0], [2, 3, 2]], "perfilado");
     const m = trayModels([r]);
     const ps = m.pieces.get(r.id)!;
-    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta"]);
+    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta", "te", "te"]); // + terminais nas pontas
     // A junção chega ao canto externo (x = 2 + 0,019).
     const xs = pts(ps[1].mesh, ps[1].position).map((p) => p[0]);
     expect(Math.max(...xs)).toBeCloseTo(2.019, 2);
