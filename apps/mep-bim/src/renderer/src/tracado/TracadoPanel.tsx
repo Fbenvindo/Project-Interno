@@ -1002,7 +1002,7 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     }
     for (const f of fittings) {
       const g = groups.get(`${f.typeId}|${f.size.label}`);
-      if (g) g[f.kind === "curva" ? "curvas" : "tes"] += 1;
+      if (g && !f.secondary && (f.kind === "curva" || f.kind === "te")) g[f.kind === "curva" ? "curvas" : "tes"] += 1;
     }
     return [...groups.values()];
   }, [store.runs]);

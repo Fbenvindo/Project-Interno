@@ -59,6 +59,7 @@ import { pointVisuals, runVisuals } from "../../core/mepScene";
 import { isSebFile, sebLinkModel } from "../../ifc/sebLink";
 import { levelBelow, applyInstall, boxElements, boxIndexOf, boxProperties, DEFAULT_INSTALL, isConduitRun, pullBoxes, runFloorProbeY, type InstallMode } from "../../core/conduits";
 import { storeyAt } from "../../core/points";
+import { isTrayRun } from "../../core/tray3d";
 import { InstalacoesPanel } from "./tracado/InstalacoesPanel";
 import { defaultTitleBlockId, titleBlockById, useOfficeLogo, useTitleBlocks } from "./planta/titleBlocks";
 import { DEFAULT_TITLE_BLOCK, stampValues } from "../../core/plan/titleLayout";
@@ -2193,6 +2194,22 @@ export function App() {
   const rightWidth = view === "fluxograma" && tool.kind === "propriedades" ? 380 : tool.kind === "propriedades" ? 0 : tool.kind === "pranchas" ? 400 : tool.kind === "programa" ? 620 : tool.kind === "perfil" ? 640 : 460;
   const resolveCeiling = useMemo(() => (viewer && model ? makeCeilingResolver(viewer, elementById, model.storeyLevels) : null), [viewer, model, elementById]);
   const slabAt = useMemo(() => (viewer && model ? makeSlabProbe(viewer, elementById, model.storeyLevels) : null), [viewer, model, elementById]);
+  /** Laje acima de um ponto qualquer (m): procura a partir do pavimento abaixo dele (tirantes do bandejamento). */
+  const ceilingAt = useMemo(
+    () =>
+      slabAt && model
+        ? (x: number, z: number, y: number) => {
+            const below = model.storeyLevels.filter((s) => s.level <= y + 0.01).map((s) => s.level);
+            return slabAt(x, z, below.length ? Math.max(...below) : y);
+          }
+        : undefined,
+    [slabAt, model],
+  );
+  /** Bandejas com algum trecho visível (lista de materiais do bandejamento). */
+  const visibleTrayRuns = useMemo(() => {
+    const ids = new Set(visibleElements.map((e) => e.expressID));
+    return store.runs.filter((r) => isTrayRun(r) && r.vertices.slice(1).some((_, i) => ids.has(segmentElementId(r.id, i))));
+  }, [visibleElements, store.runs]);
   const projectName = (fileName ?? "").replace(/\.(ifc|sebmod)$/i, "");
 
   // ---- Fluxogramas -------------------------------------------------------------------------
@@ -2556,6 +2573,9 @@ export function App() {
             })()}
             fileName={fileName}
             onSelect={selectAndFrame}
+            trayRuns={visibleTrayRuns}
+            installSettings={store.installSettings}
+            ceilingAt={ceilingAt}
           />
         );
       case "interferencias":

@@ -6,7 +6,7 @@ import type { Vec3 } from "../src/core/types";
 
 const run = (vertices: Vec3[], typeId: string, size?: string): Run => {
   const t = RUN_TYPE_BY_ID[typeId];
-  return { id: newRunId(), guid: newGuid(), typeId, tag: "X", size: t.sizes.find((s) => s.label === (size ?? t.defaultSize))!, system: "", slope: 0, vertices, params: {} };
+  return { id: newRunId(), guid: newGuid(), typeId, tag: "X", size: t.sizes.find((s) => s.label === (size ?? t.defaultSize))!, system: "", slope: 0, vertices, params: { "Fixação": "nenhuma" } }; // só a chapa (os suportes têm teste próprio)
 };
 const pts = (m: { positions: ArrayLike<number> }, at: Vec3) => {
   const out: Vec3[] = [];
@@ -27,7 +27,7 @@ describe("eletrocalha e perfilado no 3D", () => {
     const r = run([[0, 3, 0], [4, 3, 0], [4, 3, 3]], "eletrocalha");
     const m = trayModels([r]);
     const ps = m.pieces.get(r.id)!;
-    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta"]);
+    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta", "te", "te"]); // + terminais nas pontas
     expect(runFittings([r])[0].index).toBe(0);
     expect(m.handled.has(`${r.id}:0`)).toBe(true);
     // Raio interno de 100 mm: o primeiro trecho para antes do vértice (w/2 + 100 = 200 mm).
@@ -50,9 +50,9 @@ describe("eletrocalha e perfilado no 3D", () => {
     const hp = m.pieces.get(host.id)![0];
     const wall = pts(hp.mesh, hp.position).filter((p) => p[2] > 0.09 && p[0] > 2.86 && p[0] < 3.14);
     expect(wall).toHaveLength(0);
-    // O ramal começa depois da parede + raio (0,1 + 0,1 m).
+    // O ramal começa depois da parede + raio do catálogo para 100 mm (0,1 + 0,135 m).
     const bp = m.pieces.get(br.id)!.find((p) => p.kind === "reta")!;
-    expect(bp.position[2]).toBeCloseTo(0.2, 3);
+    expect(bp.position[2]).toBeCloseTo(0.235, 3);
   });
 
   it("eletroduto chegando de lado termina na parede da eletrocalha, com saída", () => {
@@ -68,7 +68,7 @@ describe("eletrocalha e perfilado no 3D", () => {
     const r = run([[0, 3, 0], [2, 3, 0], [2, 3, 2]], "perfilado");
     const m = trayModels([r]);
     const ps = m.pieces.get(r.id)!;
-    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta"]);
+    expect(ps.map((p) => p.kind)).toEqual(["reta", "curva", "reta", "te", "te"]); // + terminais nas pontas
     // A junção chega ao canto externo (x = 2 + 0,019).
     const xs = pts(ps[1].mesh, ps[1].position).map((p) => p[0]);
     expect(Math.max(...xs)).toBeCloseTo(2.019, 2);

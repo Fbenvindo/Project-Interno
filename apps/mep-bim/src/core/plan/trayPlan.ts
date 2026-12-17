@@ -6,13 +6,12 @@
 // dela, com a saída lateral.
 
 import { RUN_TYPE_BY_ID, segmentElementId, type Run } from "../runs";
+import { trayBendRadius } from "../bandejamento";
 import type { Vec3 } from "../types";
 import { chainSegments, type P2 } from "./section";
 import { pointInPolygon } from "../spaces";
 import { PEN, type Prim } from "./drawing";
 
-/** Raio interno das curvas e tês da eletrocalha (m), como no 3D. */
-const TRAY_RADIUS = 0.1;
 const EPS = 1e-4;
 
 /** Opacidade do fundo da eletrocalha na planta (o perfilado não tem fundo). */
@@ -302,7 +301,8 @@ export function trayPlan(input: TrayPlanInput): {
   for (const r of input.trays) {
     const w = r.size.width / 1000;
     const hh = r.size.height / 2000;
-    const radius = r.typeId === "perfilado" ? 0 : TRAY_RADIUS;
+    // Raio interno da curva horizontal pela largura (catálogo); perfilado em meia-esquadria.
+    const radius = (trayBendRadius(r.typeId, r.size.width) ?? 0) / 1000;
     // Trechos horizontais contínuos; os verticais aparecem como a seção da bandeja.
     const runs: { pts: P2[]; y: number }[] = [];
     let cur: { pts: P2[]; ys: number[] } | null = null;
@@ -364,8 +364,11 @@ export function trayPlan(input: TrayPlanInput): {
   const edges = unionOutline(all);
   const prims: Prim[] = [];
   const byRun = new Map(input.trays.map((r) => [r.id, r]));
-  // Eletrocalha: fundo sólido na cor dela, a 50% (o perfilado fica só com o contorno).
-  const solid = all.filter((b) => byRun.get(b.runId)?.typeId !== "perfilado");
+  // Eletrocalha: fundo sólido na cor dela, a 50% (perfilado e leito, sem fundo, ficam só com o contorno).
+  const solid = all.filter((b) => {
+    const t = byRun.get(b.runId)?.typeId;
+    return t !== "perfilado" && t !== "leito";
+  });
   if (solid.length) {
     const own = new Map<number, [P2, P2][]>();
     for (const e of unionOutline(solid)) own.set(e.owner, [...(own.get(e.owner) ?? []), [e.a, e.b]]);

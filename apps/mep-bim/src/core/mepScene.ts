@@ -75,7 +75,7 @@ export function runVisuals(runs: Run[], points: PlacedPoint[], boxes: PullBox[],
   // Dois eletrodutos pelo mesmo lado da caixa: lado a lado (sem colidir).
   const shown = realRuns(runs, boxes, points);
   // Eletrocalhas e perfilados: chapa, furação, emendas, curvas e tês; eletrodutos terminam na parede delas.
-  const trays = trayModels(shown);
+  const trays = trayModels(shown, S);
   // Barramento blindado: invólucro, junções, janelas plug-in, suportes, cotovelos e tês.
   const busways = buswayModels(shown);
   // Linha frigorífica: par de cobre isolado, curvas e juntas refnet.

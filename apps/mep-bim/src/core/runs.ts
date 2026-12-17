@@ -7,6 +7,7 @@ import { COMPONENT_BY_ID } from "./library";
 import { endInPoint, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { BBox, Discipline, ElementInfo, PropertyGroup, Vec3 } from "./types";
 import { INSTALL_LABEL, type ConduitInstall } from "./conduits";
+import { trayFittingLabel, type TrayFittingShape } from "./bandejamento";
 import { FRIGO_PARAM, FRIGO_RUN_TYPE, FRIGO_SIZES, parSize } from "./frigoCatalog";
 import { atendeEnel, BUSWAY_LINES, buswayLineOfRunType, CONSTRUCTION_LABEL, ENEL_IP_MIN, findRating, ratingK, ratingLabel } from "./buswayCatalog";
 
@@ -103,6 +104,7 @@ export const RUN_TYPES: RunType[] = [
   { id: "eletroduto-aco", group: "Elétrica", label: "Eletroduto rígido de aço galvanizado a fogo (áreas externas)", discipline: "eletrica", profile: "circular", sizes: circ(STEEL_INCH), defaultSize: '1"', system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado a fogo", tagPrefix: "ELD", circuit: true, conduitMaterial: "aco", ...CONDUIT },
   { id: "eletrocalha", group: "Elétrica", label: "Eletrocalha perfurada", discipline: "eletrica", profile: "retangular", sizes: rect([[50, 50], [100, 50], [100, 100], [150, 50], [150, 100], [200, 50], [200, 100], [300, 100], [400, 100], [500, 100]]), defaultSize: "200x100", system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "ELC", ...TRAY },
   { id: "perfilado", group: "Elétrica", label: "Perfilado perfurado (aço galvanizado)", discipline: "eletrica", profile: "retangular", sizes: rect([[38, 38], [38, 19]]), defaultSize: "38x38", system: "Iluminação", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "PFL", ...TRAY },
+  { id: "leito", group: "Elétrica", label: "Leito para cabos (aço)", discipline: "eletrica", profile: "retangular", sizes: rect([[100, 100], [200, 100], [300, 100], [400, 100], [500, 100], [600, 100]]), defaultSize: "300x100", system: "Distribuição", systemType: "ELECTRICAL", material: "Aço galvanizado", tagPrefix: "LTO", ...TRAY },
   ...BUSWAY_TYPES,
   { id: "barramento-cobre", group: "Barramento blindado", label: "Barramento genérico — cobre (dimensões típicas)", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.cobre, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Cobre (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
   { id: "barramento-aluminio", group: "Barramento blindado", label: "Barramento genérico — alumínio (dimensões típicas)", discipline: "eletrica", profile: "retangular", sizes: BUSWAY_SIZES.aluminio, defaultSize: "800 A", system: "Distribuição", systemType: "ELECTRICAL", material: "Alumínio (barramento blindado)", tagPrefix: "BW", ...BUSWAY },
@@ -490,7 +492,8 @@ export interface Fitting {
   runId: number;
   /** Índice da conexão dentro do trecho. */
   index: number;
-  kind: "curva" | "te";
+  /** Redução e terminal só existem nas bandejas (eletrocalha, perfilado, leito). */
+  kind: "curva" | "te" | "reducao" | "terminal";
   position: Vec3;
   /** Ângulo da curva em graus (curvas). */
   angle: number;
@@ -498,6 +501,23 @@ export interface Fitting {
   typeId: string;
   system: string;
   label: string;
+  /** Bandejas: forma da conexão (nome do catálogo). */
+  tray?: TrayFittingShape;
+  /** Tê: trecho principal. */
+  hostId?: number;
+  /** Segunda metade de uma cruzeta: a peça já foi contada no outro ramal. */
+  secondary?: boolean;
+}
+
+const isTrayType = (typeId: string) => RUN_TYPE_BY_ID[typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
+
+/** Tipo IFC da conexão (curva, tê, cruzeta, redução, terminal). */
+export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">): string {
+  const t = RUN_TYPE_BY_ID[f.typeId];
+  if (f.kind === "curva") return t.bendPredefined;
+  if (f.kind === "reducao") return "REDUCER";
+  if (f.kind === "terminal") return "USERDEFINED";
+  return f.tray?.kind === "te" && f.tray.cross ? "CROSS" : t.teePredefined;
 }
 
 /**
@@ -517,6 +537,14 @@ export function runFittings(runs: Run[]): Fitting[] {
       // Eletroduto flexível: curvatura livre; só leva curva na passagem vertical ↔ horizontal.
       if (RUN_TYPE_BY_ID[r.typeId].flexible && Math.abs(d1[1]) < 0.7 && Math.abs(d2[1]) < 0.7) continue;
       const rounded = Math.round(angle);
+      let tray: TrayFittingShape | undefined;
+      if (isTrayType(r.typeId)) {
+        const nIn = norm(sub(d2, scale(d1, dot(d1, d2))));
+        const vertical = Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5 || Math.abs(nIn[1]) > 0.5;
+        // Fundo para cima nos horizontais: interna quando a curva sobe a partir deles (ou chega descendo).
+        const inner = Math.abs(d1[1]) <= 0.5 ? nIn[1] > 0 : d1[1] < 0;
+        tray = { kind: "curva", angle: rounded, vertical, inner };
+      }
       out.push({
         runId: r.id,
         index: j++,
@@ -526,20 +554,61 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: r.size,
         typeId: r.typeId,
         system: r.system,
-        label: `Curva ${rounded}°`,
+        label: tray ? trayFittingLabel(r, tray) : `Curva ${rounded}°`,
+        tray,
       });
     }
     const type = RUN_TYPE_BY_ID[r.typeId];
-    for (const end of [r.vertices[0], r.vertices[r.vertices.length - 1]]) {
+    const trayRun = isTrayType(r.typeId);
+    const nv = r.vertices.length;
+    for (const [ei, end] of [[0, r.vertices[0]], [nv - 1, r.vertices[nv - 1]]] as [number, Vec3][]) {
       if (!end) continue;
       const hit = nearestRun(end, runs, 0.005, r.id);
-      if (!hit) continue;
+      if (!hit) {
+        // Bandeja com a ponta livre: terminal de fechamento (a não ser que um ramal chegue nela).
+        if (trayRun && nv >= 2 && !runs.some((o) => o.id !== r.id && (distance(o.vertices[0], end) < 0.005 || distance(o.vertices[o.vertices.length - 1], end) < 0.005))) {
+          const tray: TrayFittingShape = { kind: "terminal" };
+          out.push({ runId: r.id, index: j++, kind: "terminal", position: end, angle: 0, size: r.size, typeId: r.typeId, system: r.system, label: trayFittingLabel(r, tray), tray });
+        }
+        continue;
+      }
       const host = byId.get(hit.runId)!;
       const hostType = RUN_TYPE_BY_ID[host.typeId];
       // Só une redes do mesmo grupo (ex.: eletroduto em eletroduto).
       if (hostType.segmentType !== type.segmentType) continue;
       const isHostEnd = distance(hit.point, host.vertices[0]) < 0.005 || distance(hit.point, host.vertices[host.vertices.length - 1]) < 0.005;
-      if (isHostEnd) continue; // ponta com ponta: emenda, não tê
+      if (isHostEnd) {
+        // Ponta com ponta: emenda; entre bandejas de larguras diferentes, redução (do lado da menor).
+        if (trayRun && isTrayType(host.typeId) && host.typeId === r.typeId) {
+          const big = host.size.width > r.size.width || (host.size.width === r.size.width && host.size.height > r.size.height);
+          if (big) {
+            const tray: TrayFittingShape = { kind: "reducao" };
+            out.push({ runId: r.id, index: j++, kind: "reducao", position: end, angle: 0, size: { ...host.size, label: `${host.size.label} → ${r.size.label}` }, typeId: r.typeId, system: r.system, label: trayFittingLabel(r, tray), tray });
+          }
+        }
+        continue;
+      }
+      let tray: TrayFittingShape | undefined;
+      if (trayRun && isTrayType(host.typeId)) {
+        const hs = runSegments(host)[hit.segmentIndex];
+        const e = norm(sub(hs.end, hs.start));
+        const next = r.vertices[ei === 0 ? 1 : nv - 2];
+        const away = norm(sub(next, end));
+        const tee = Math.abs(e[1]) > 0.5 ? "derivacao" : away[1] > 0.5 ? "subida" : away[1] < -0.5 ? "descida" : "horizontal";
+        // Cruzeta: outro ramal sai do mesmo ponto da principal, para o lado oposto.
+        const twin = tee === "horizontal" && runs.find((o) => {
+          if (o.id === r.id || o.id === host.id || !isTrayType(o.typeId)) return false;
+          const k = distance(o.vertices[0], end) < 0.005 ? 0 : distance(o.vertices[o.vertices.length - 1], end) < 0.005 ? o.vertices.length - 1 : -1;
+          if (k < 0 || o.vertices.length < 2) return false;
+          const aw = norm(sub(o.vertices[k === 0 ? 1 : k - 1], o.vertices[k]));
+          return dot(aw, away) < -0.9;
+        });
+        tray = { kind: "te", tee, cross: !!twin };
+        if (twin && twin.id < r.id) {
+          out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: trayFittingLabel(host, tray), tray, secondary: true, hostId: host.id });
+          continue;
+        }
+      }
       out.push({
         runId: r.id,
         index: j++,
@@ -549,7 +618,9 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: host.size,
         typeId: host.typeId,
         system: host.system,
-        label: type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
+        label: tray ? trayFittingLabel(host, tray) : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
+        tray,
+        hostId: host.id,
       });
     }
   }
@@ -597,6 +668,7 @@ export function runElements(runs: Run[], levels: StoreyLevel[]): ElementInfo[] {
     const t = RUN_TYPE_BY_ID[f.typeId];
     // Eletrodutos não têm tê: a derivação é feita numa caixa de passagem (ver conduits.ts).
     if (f.kind === "te" && t.segmentPredefined === "CONDUITSEGMENT") continue;
+    if (f.secondary) continue;
     const r = runs.find((x) => x.id === f.runId)!;
     const half = (Math.max(f.size.width, f.size.height) * 0.6) / 1000;
     out.push({
@@ -605,7 +677,7 @@ export function runElements(runs: Run[], levels: StoreyLevel[]): ElementInfo[] {
       ifcType: t.fittingType,
       name: `${r.tag} - ${f.label} ${f.size.label}`,
       objectType: f.label,
-      predefinedType: f.kind === "curva" ? t.bendPredefined : t.teePredefined,
+      predefinedType: fittingPredefined(f),
       storey: storeyAt(storeyProbeY(r, f.position[1]), levels),
       systems: f.system ? [f.system] : [],
       discipline: t.discipline,
