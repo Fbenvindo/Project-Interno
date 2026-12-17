@@ -632,6 +632,13 @@ const P: Record<string, ReactNode> = {
       <path d="M3 19 H21 M19 17.5 L21 19 L19 20.5" />
     </>
   ),
+  mRotacionar: (
+    <>
+      <path d="M5 13 A7 7 0 1 0 8 6.5" />
+      <path d="M8 2.5 V6.5 H4" />
+      <rect x="10" y="10" width="5" height="5" />
+    </>
+  ),
   mEspelhar: (
     <>
       <path d="M12 2 V22" strokeDasharray="2 1.5" />

@@ -2,7 +2,7 @@ import { deviceMaterials, type DeviceAssembly } from "../../../core/devices";
 import { useMemo, useState } from "react";
 import { MEP_DISCIPLINES } from "../../../core/disciplines";
 import { formatNumber, toCsv } from "../../../core/format";
-import { buildQuantities } from "../../../core/quantities";
+import { buildQuantities, unitTypeQuantities } from "../../../core/quantities";
 import type { ElementInfo } from "../../../core/types";
 import { openTextFile, saveFile } from "../platform";
 import { BOM_GROUPS, parseCodeTable, trayBom, withCodes, type CodeTable } from "../../../core/trayBom";
@@ -40,9 +40,11 @@ interface Props {
   installSettings?: InstallSettings;
   /** Face de baixo da laje acima de um ponto (m), para o comprimento dos tirantes. */
   ceilingAt?: (x: number, z: number, y: number) => number | null;
+  /** Unidades tipo: nome, número de unidades e elementos da referência. */
+  unitTypes?: { name: string; units: number; ids: number[] }[];
 }
 
-export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect, trayRuns = [], installSettings, ceilingAt }: Props) {
+export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect, trayRuns = [], installSettings, ceilingAt, unitTypes = [] }: Props) {
   const [codes, setCodes] = useState(loadCodes);
   const bom = useMemo(() => withCodes(trayBom(trayRuns, { settings: installSettings, ceilingAt }), codes.table), [trayRuns, installSettings, ceilingAt, codes]);
   const missing = bom.filter((l) => !l.code).length;
@@ -91,12 +93,19 @@ export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect,
     [elements, onlyMep, byStorey, bySystem, byName],
   );
 
+  const units = useMemo(() => unitTypeQuantities(unitTypes, elements, { groupBySystem: bySystem, groupByName: byName }), [unitTypes, elements, bySystem, byName]);
+  const fmtQ = (unit: "m" | "un", q: number) => (unit === "m" ? `${formatNumber(q, 2)} m` : `${q} un`);
+
   const exportCsv = async () => {
     const csv = toCsv(
       ["Disciplina", "Tipo", "Descrição", "Dimensão", "Sistema", "Pavimento", "Unidade", "Quantidade", "Nº de elementos"],
       [
         ...rows.map((r) => [r.disciplineLabel, r.typeLabel, r.description, r.size, r.system, r.storey, r.unit, r.quantity, r.count]),
         ...materials.map((m) => ["Elétrica", "Caixas e módulos", m.description, "", "", "", "un", m.quantity, m.quantity]),
+        ...units.flatMap((u) => [
+          [`Unidade tipo: ${u.name} (${u.units} unidades)`, "", "", "", "", "", "", "Por unidade", "Total"],
+          ...u.rows.map((r) => [r.disciplineLabel, r.typeLabel, r.description, r.size, r.system, "", r.unit, r.quantity, r.total]),
+        ]),
       ],
     );
     const base = (fileName ?? "modelo").replace(/\.ifc$/i, "");
@@ -167,6 +176,46 @@ export function QuantitiesPanel({ elements, assemblies = [], fileName, onSelect,
         </tbody>
       </table>
       {!rows.length && <p className="muted">Nenhum elemento para quantificar com os filtros atuais.</p>}
+      {units.length > 0 && (
+        <>
+          <div className="section-title" style={{ marginTop: 16 }}>
+            Unidades tipo
+          </div>
+          <p className="muted small">Quantitativo da unidade de referência × número de unidades (já somado na tabela acima).</p>
+          <table className="grid-table">
+            <thead>
+              <tr>
+                <th>Tipo / descrição</th>
+                <th>Dim.</th>
+                <th className="num">Por unidade</th>
+                <th className="num">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {units.map((u) => [
+                <tr key={u.name} className="group-row">
+                  <td colSpan={4}>
+                    {u.name} · {u.units} {u.units === 1 ? "unidade" : "unidades"}
+                  </td>
+                </tr>,
+                ...u.rows.map((r) => (
+                  <tr key={u.name + r.key} className="clickable" onClick={() => onSelect(r.expressIDs)} title="Selecionar na unidade de referência">
+                    <td>
+                      {r.typeLabel}
+                      {r.description && <div className="muted small">{r.description}</div>}
+                    </td>
+                    <td>{r.size || "—"}</td>
+                    <td className="num">{fmtQ(r.unit, r.quantity)}</td>
+                    <td className="num">
+                      <b>{fmtQ(r.unit, r.total)}</b>
+                    </td>
+                  </tr>
+                )),
+              ])}
+            </tbody>
+          </table>
+        </>
+      )}
       {bom.length > 0 && (
         <>
           <div className="section-title" style={{ marginTop: 16 }}>

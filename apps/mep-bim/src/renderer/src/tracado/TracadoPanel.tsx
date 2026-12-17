@@ -6,7 +6,7 @@ import type { SurfaceHit } from "../../../core/placement";
 import { newGuid, pointSize, storeyAt } from "../../../core/points";
 import { COMPONENT_BY_ID } from "../../../core/library";
 import { hvacPortWorld } from "../../../core/hvac";
-import { isFrigoRun } from "../../../core/frigoCatalog";
+import { FRIGO_PARAM, isFrigoRun, refnetTee, REFNET_ENTRADA_HORIZONTAL, REFNET_ENTRADA_LABEL, REFNET_ENTRADA_VERTICAL, type RefnetEntrada } from "../../../core/frigoCatalog";
 import {
   angleSnap,
   applySlope,
@@ -103,7 +103,7 @@ interface Props {
   /** Tipos de trecho da disciplina ativa; todos se omitido. */
   typeIds?: string[];
   /** Tipo escolhido na faixa de ferramentas (n muda a cada clique): já inicia o desenho. */
-  preset?: { typeId: string; n: number } | null;
+  preset?: { typeId: string; n: number; from?: { start: Vec3; size: string; system: string; circuit?: string | null } } | null;
   elementById: Map<number, ElementInfo>;
   /** Abre o painel de medidas das instalações do empreendimento. */
   onConfigureInstalls?: () => void;
@@ -187,6 +187,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [arc, setArc] = useState(false);
   const [arcMid, setArcMid] = useState<Vec3 | null>(null);
   const [status, setStatus] = useState("");
+  /** Ramal frigorífico recém-traçado que deriva de uma rede existente: falta a orientação do refnet. */
+  const [refnetAsk, setRefnetAsk] = useState<{ runId: number; tag: string; hostTag: string; vertical: boolean } | null>(null);
   const [routeMode, setRouteMode] = useState<AutoRouteMode>("cadeia");
   /** Caminho automático (chegada a pontos e "Ligar pontos") com curvas de 45° em vez de 90°. */
   const [at45, setAt45] = useState(false);
@@ -230,7 +232,15 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
     if (!preset) return;
     chooseType(preset.typeId);
     setMode("desenhar");
-    setDraft([]);
+    const from = preset.from;
+    if (from) {
+      // Continuar um trecho pela ponta livre: mesma bitola, sistema e circuito.
+      setSizeLabel(from.size);
+      setSystem(from.system);
+      if (from.circuit) setCircuit(from.circuit);
+      setDraft([from.start]);
+      setStatus("Continuando o trecho a partir da ponta: clique os próximos vértices (Enter termina).");
+    } else setDraft([]);
     setDrawing(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset?.n]);
@@ -640,6 +650,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       };
       store.addRuns([run]);
       setDraft([]);
+      // Ligado no meio de uma rede frigorífica existente: perguntar de onde vem a rede no refnet.
+      const tee = refnetTee(run, store.runs);
+      setRefnetAsk(tee ? { runId: run.id, tag: run.tag, hostTag: tee.hostTag, vertical: tee.vertical } : null);
     },
     [store, floorAt, insideAt, model.storeyLevels],
   );
@@ -1262,6 +1275,30 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       </section>
 
       {status && (drawing || mode === "ligar" || boxPick != null) && <div className="status place-status">{status}</div>}
+
+      {refnetAsk && (
+        <section>
+          <div className="section-title">Orientação do refnet</div>
+          <p className="muted small">
+            {refnetAsk.tag} deriva de {refnetAsk.hostTag}. De onde chega a rede principal na junta refnet?
+          </p>
+          <div className="btn-row wrap">
+            {(refnetAsk.vertical ? REFNET_ENTRADA_VERTICAL : REFNET_ENTRADA_HORIZONTAL).map((e: RefnetEntrada) => (
+              <button
+                key={e}
+                className="btn"
+                onClick={() => {
+                  store.updateRuns([refnetAsk.runId], (r) => ({ params: { ...r.params, [FRIGO_PARAM.entrada]: e } }));
+                  setStatus(`Refnet de ${refnetAsk.tag}: ${REFNET_ENTRADA_LABEL[e].toLowerCase()}.`);
+                  setRefnetAsk(null);
+                }}
+              >
+                {REFNET_ENTRADA_LABEL[e]}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {pendingBoxes.length > 0 && (
         <section>

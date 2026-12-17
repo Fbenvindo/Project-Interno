@@ -539,6 +539,53 @@ export function mirrorDraft(e: DraftEntity, axis: [P2, P2]): DraftEntity {
   }
 }
 
+/** Gira um ponto da planta em torno de `c` (ângulo em radianos, anti-horário). */
+export function rotatePoint(c: P2, ang: number, p: P2): P2 {
+  const cs = Math.cos(ang);
+  const sn = Math.sin(ang);
+  const x = p[0] - c[0];
+  const y = p[1] - c[1];
+  return [c[0] + x * cs - y * sn, c[1] + x * sn + y * cs];
+}
+
+/** Gira uma entidade 2D em torno de `c`. Textos continuam legíveis; cotas ortogonais giradas de 90° trocam de direção. */
+export function rotateDraft(e: DraftEntity, c: P2, ang: number): DraftEntity {
+  const t = (p: P2): P2 => rotatePoint(c, ang, p);
+  switch (e.kind) {
+    case "linha":
+      return { ...e, a: t(e.a), b: t(e.b) };
+    case "arco":
+      return { ...e, c: t(e.c), a0: e.a0 + ang, a1: e.a1 + ang };
+    case "circulo":
+      return { ...e, c: t(e.c) };
+    case "elipse":
+      return { ...e, c: t(e.c), rot: e.rot + ang };
+    case "poligono":
+      return { ...e, pts: e.pts.map(t) };
+    case "texto":
+      return { ...e, p: t(e.p), rot: readable(e.rot + ang) };
+    case "cota": {
+      const q = Math.round(ang / (Math.PI / 2));
+      const right = Math.abs(ang - q * (Math.PI / 2)) < 1e-6;
+      const mode = e.mode === "alinhada" || !right ? "alinhada" : q % 2 === 0 ? e.mode : e.mode === "horizontal" ? "vertical" : "horizontal";
+      const { refs: _refs, ...rest } = e;
+      return { ...rest, a: t(e.a), b: t(e.b), at: t(e.at), mode };
+    }
+    case "cota-angular":
+      return { ...e, c: t(e.c), p1: t(e.p1), p2: t(e.p2), at: t(e.at) };
+    case "coordenada":
+      return { ...e, p: t(e.p), at: t(e.at) };
+    case "tag": {
+      const { ref: _ref, ...rest } = e;
+      return { ...rest, p: t(e.p), at: t(e.at) };
+    }
+    case "tag-prumada": {
+      const { ref: _ref, ...rest } = e;
+      return { ...rest, p: t(e.p), at: t(e.at) };
+    }
+  }
+}
+
 /** Segmentos de uma entidade (para estender até ela e para conectar). */
 export function draftSegments(e: DraftEntity): [P2, P2][] {
   if (e.kind === "linha") return [[e.a, e.b]];

@@ -16,6 +16,12 @@ export interface GroupType {
   name: string;
   /** Cópia de referência (a última editada): a definição do grupo. */
   source: string;
+  /**
+   * Unidade tipo (apartamento inteiro, com quadro e circuitos iguais): só a cópia de referência
+   * tem pontos e trechos no projeto; as outras cópias são referências (origem, giro, espelho) e
+   * contam pela multiplicação. Grupo comum (sem a marca): todas as cópias existem de fato.
+   */
+  unit?: boolean;
 }
 
 export interface GroupInstance {
@@ -27,8 +33,10 @@ export interface GroupInstance {
   rotation: number;
   /** Espelhada (no eixo local X, antes do giro). */
   mirror: boolean;
-  /** GlobalIds dos membros (pontos e trechos), alinhados com os da cópia de referência. */
+  /** GlobalIds dos membros (pontos e trechos), alinhados com os da cópia de referência. Vazio nas cópias de unidade tipo. */
   members: string[];
+  /** Nome da unidade (ex.: "Apto 101"), nas cópias de unidade tipo. */
+  name?: string;
 }
 
 export interface GroupData {
@@ -200,6 +208,11 @@ export function placeCopy(
   const type = groups.types.find((t) => t.id === typeId);
   const source = type && groups.instances.find((i) => i.id === type.source);
   if (!type || !source) return null;
+  if (type.unit) {
+    // Unidade tipo: a cópia é só a referência à definição.
+    const instance: GroupInstance = { id: newGroupId("copia"), typeId, ...at, members: [] };
+    return { groups: { ...groups, instances: [...groups.instances, instance] }, points: [], runs: [], instance };
+  }
   const src = instanceMembers(source, points, runs);
   const built = buildMembers(source, src, at, [], points, runs, levels);
   const instance: GroupInstance = { id: newGroupId("copia"), typeId, ...at, members: built.members };
@@ -221,7 +234,7 @@ export interface ProjectPart {
  */
 export function finishEdit(part: ProjectPart, instanceId: string, added: string[], levels: StoreyLevel[]): ProjectPart {
   const inst = part.groups.instances.find((i) => i.id === instanceId);
-  if (!inst) return part;
+  if (!inst || isVirtualCopy(part.groups, inst)) return part;
   const exists = new Set([...part.points.map((p) => p.guid), ...part.runs.map((r) => r.guid)]);
   // Índices antigos que continuam (na ordem) e os novos membros no fim.
   const keptIdx = inst.members.map((g, i) => (exists.has(g) ? i : -1)).filter((i) => i >= 0);
@@ -237,7 +250,7 @@ export function finishEdit(part: ProjectPart, instanceId: string, added: string[
   for (const other of part.groups.instances) {
     // Membros novos saem do grupo em que estavam.
     const base = other.id === inst.id ? edited : extraSet.size ? { ...other, members: other.members.filter((g) => !extraSet.has(g)) } : other;
-    if (other.id === inst.id || other.typeId !== inst.typeId) {
+    if (other.id === inst.id || other.typeId !== inst.typeId || isVirtualCopy(part.groups, other)) {
       instances.push(base);
       continue;
     }
@@ -253,6 +266,109 @@ export function finishEdit(part: ProjectPart, instanceId: string, added: string[
   const types = part.groups.types.map((t) => (t.id === inst.typeId ? { ...t, source: inst.id } : t));
   return { points, runs, groups: { types, instances } };
 }
+
+// ---- Unidade tipo ---------------------------------------------------------------------------
+
+/** Cópia de unidade tipo sem elementos próprios (conta pela multiplicação). */
+export function isVirtualCopy(groups: GroupData, inst: GroupInstance): boolean {
+  const t = typeOf(groups, inst);
+  return !!t?.unit && t.source !== inst.id;
+}
+
+/**
+ * Cria de fato os pontos e trechos de uma cópia de unidade tipo (para ela virar a referência,
+ * sair do tipo ou ir para um arquivo que precisa de cada elemento). A cópia continua no tipo.
+ */
+export function materializeCopy(part: ProjectPart, instanceId: string, levels: StoreyLevel[]): ProjectPart {
+  const inst = part.groups.instances.find((i) => i.id === instanceId);
+  const type = inst && typeOf(part.groups, inst);
+  const source = type && part.groups.instances.find((i) => i.id === type.source);
+  if (!inst || !source || !isVirtualCopy(part.groups, inst)) return part;
+  const built = buildMembers(source, instanceMembers(source, part.points, part.runs), inst, [], part.points, part.runs, levels);
+  return {
+    points: [...part.points, ...built.points],
+    runs: [...part.runs, ...built.runs],
+    groups: { ...part.groups, instances: part.groups.instances.map((i) => (i.id === instanceId ? { ...i, members: built.members } : i)) },
+  };
+}
+
+/**
+ * Grupo → unidade tipo: a cópia de referência fica; os pontos e trechos das outras cópias saem
+ * do projeto (as cópias passam a ser referências). Grupos menores que estavam só dentro dessas
+ * cópias somem junto (continuam na referência).
+ */
+export function toUnitType(part: ProjectPart, typeId: string): ProjectPart {
+  const type = part.groups.types.find((t) => t.id === typeId);
+  if (!type || type.unit) return part;
+  const drop = new Set<string>();
+  for (const i of part.groups.instances) if (i.typeId === typeId && i.id !== type.source) i.members.forEach((g) => drop.add(g));
+  const instances = part.groups.instances
+    .map((i) => (i.typeId === typeId ? (i.id === type.source ? i : { ...i, members: [] }) : i.members.some((g) => drop.has(g)) ? { ...i, members: i.members.filter((g) => !drop.has(g)) } : i))
+    .filter((i) => i.typeId === typeId || i.members.length > 0);
+  const types = part.groups.types.map((t) => (t.id === typeId ? { ...t, unit: true } : t)).filter((t) => instances.some((i) => i.typeId === t.id));
+  // Referências de grupos menores que ficaram sem a cópia de referência.
+  const fixed = types.map((t) => (instances.some((i) => i.id === t.source) ? t : { ...t, source: instances.find((i) => i.typeId === t.id)!.id }));
+  return {
+    points: part.points.filter((p) => !drop.has(p.guid)),
+    runs: part.runs.filter((r) => !drop.has(r.guid)),
+    groups: { types: fixed, instances },
+  };
+}
+
+/** Unidade tipo → grupo comum: todas as cópias ganham os seus pontos e trechos. */
+export function toGroupType(part: ProjectPart, typeId: string, levels: StoreyLevel[]): ProjectPart {
+  const type = part.groups.types.find((t) => t.id === typeId);
+  if (!type?.unit) return part;
+  let out = part;
+  for (const i of part.groups.instances) if (i.typeId === typeId) out = materializeCopy(out, i.id, levels);
+  return { ...out, groups: { ...out.groups, types: out.groups.types.map((t) => (t.id === typeId ? { ...t, unit: undefined } : t)) } };
+}
+
+/**
+ * Tira uma cópia do grupo (os elementos ficam soltos) ou a exclui. Numa unidade tipo, a cópia
+ * virtual sai já com os seus elementos (desagrupar) ou some (excluir); se for a referência, a
+ * próxima cópia ganha os elementos e vira a referência.
+ */
+export function releaseCopy(part: ProjectPart, instanceId: string, mode: "desagrupar" | "excluir", levels: StoreyLevel[]): ProjectPart {
+  const inst = part.groups.instances.find((i) => i.id === instanceId);
+  const type = inst && typeOf(part.groups, inst);
+  if (!inst || !type) return part;
+  let cur = part;
+  if (type.unit) {
+    if (type.source === inst.id) {
+      const next = cur.groups.instances.find((i) => i.typeId === type.id && i.id !== inst.id);
+      if (next) {
+        cur = materializeCopy(cur, next.id, levels);
+        cur = { ...cur, groups: { ...cur.groups, types: cur.groups.types.map((t) => (t.id === type.id ? { ...t, source: next.id } : t)) } };
+      }
+    } else if (mode === "desagrupar") cur = materializeCopy(cur, inst.id, levels);
+  }
+  return mode === "excluir" ? deleteCopy(cur, instanceId) : { ...cur, groups: ungroup(cur.groups, instanceId) };
+}
+
+/** Quantas unidades conta cada elemento: membro da referência de unidade tipo → número de cópias; os demais, 1. */
+export function unitMultiplier(groups: GroupData): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of groups.types) {
+    if (!t.unit) continue;
+    const n = groups.instances.filter((i) => i.typeId === t.id).length;
+    const src = groups.instances.find((i) => i.id === t.source);
+    if (src) for (const g of src.members) out.set(g, n);
+  }
+  return out;
+}
+
+/** Nome da unidade: o dado na cópia, ou "Unidade n" pela ordem das cópias do tipo. */
+export function copyName(groups: GroupData, inst: GroupInstance): string {
+  if (inst.name) return inst.name;
+  const n = groups.instances.filter((i) => i.typeId === inst.typeId).findIndex((i) => i.id === inst.id) + 1;
+  return `Unidade ${n}`;
+}
+
+export const renameCopy = (groups: GroupData, instanceId: string, name: string): GroupData => ({
+  ...groups,
+  instances: groups.instances.map((i) => (i.id === instanceId ? { ...i, name: name || undefined } : i)),
+});
 
 /** Desagrupa uma cópia: os pontos e trechos ficam, soltos. Grupo sem cópias some. */
 export function ungroup(groups: GroupData, instanceId: string): GroupData {
@@ -301,25 +417,25 @@ export const renameGroup = (groups: GroupData, typeId: string, name: string): Gr
 // ---- Arquivo -------------------------------------------------------------------------------
 
 export interface StoredGroups {
-  tipos: { id: string; nome: string; referencia: string }[];
-  copias: { id: string; tipo: string; origem: Vec3; giro: number; espelhada: boolean; membros: string[] }[];
+  tipos: { id: string; nome: string; referencia: string; unidade?: boolean }[];
+  copias: { id: string; tipo: string; origem: Vec3; giro: number; espelhada: boolean; membros: string[]; nome?: string }[];
 }
 
 export function writeGroups(g: GroupData, toFile: (v: Vec3) => Vec3): StoredGroups | null {
   if (!g.types.length) return null;
   return {
-    tipos: g.types.map((t) => ({ id: t.id, nome: t.name, referencia: t.source })),
-    copias: g.instances.map((i) => ({ id: i.id, tipo: i.typeId, origem: toFile(i.origin), giro: i.rotation, espelhada: i.mirror, membros: i.members })),
+    tipos: g.types.map((t) => ({ id: t.id, nome: t.name, referencia: t.source, ...(t.unit ? { unidade: true } : {}) })),
+    copias: g.instances.map((i) => ({ id: i.id, tipo: i.typeId, origem: toFile(i.origin), giro: i.rotation, espelhada: i.mirror, membros: i.members, ...(i.name ? { nome: i.name } : {}) })),
   };
 }
 
 export function readGroups(raw: unknown, fromFile: (v: Vec3) => Vec3): GroupData {
   const s = raw as StoredGroups | undefined;
   if (!s || !Array.isArray(s.tipos) || !Array.isArray(s.copias)) return EMPTY_GROUPS;
-  const types = s.tipos.filter((t) => t && typeof t.id === "string").map((t) => ({ id: t.id, name: String(t.nome ?? ""), source: String(t.referencia ?? "") }));
+  const types = s.tipos.filter((t) => t && typeof t.id === "string").map((t) => ({ id: t.id, name: String(t.nome ?? ""), source: String(t.referencia ?? ""), ...(t.unidade ? { unit: true } : {}) }));
   const instances = s.copias
     .filter((i) => i && typeof i.id === "string" && Array.isArray(i.origem) && Array.isArray(i.membros) && types.some((t) => t.id === i.tipo))
-    .map((i) => ({ id: i.id, typeId: i.tipo, origin: fromFile(i.origem), rotation: Number(i.giro) || 0, mirror: !!i.espelhada, members: i.membros.map(String) }));
+    .map((i) => ({ id: i.id, typeId: i.tipo, origin: fromFile(i.origem), rotation: Number(i.giro) || 0, mirror: !!i.espelhada, members: i.membros.map(String), ...(i.nome ? { name: String(i.nome) } : {}) }));
   return { types: types.filter((t) => instances.some((i) => i.typeId === t.id)), instances };
 }
 
@@ -420,12 +536,15 @@ function fitTransform(inst: GroupInstance, pairs: Pair[]): Pick<GroupInstance, "
 /**
  * Cópias de membros de grupo (copiar, colar, matriz, espelhar com cópia): cada mapa liga o
  * GlobalId do original ao da cópia. Uma cópia de grupo copiada por inteiro vira nova cópia do
- * mesmo grupo, com a origem, o giro e o espelhamento do movimento.
+ * mesmo grupo, com a origem, o giro e o espelhamento do movimento. Numa unidade tipo, a cópia
+ * nova é só a referência: os pontos e trechos colados saem do projeto.
  */
-export function cloneGroupCopies(groups: GroupData, maps: Map<string, string>[], points: PlacedPoint[], runs: Run[]): GroupData {
-  if (!groups.instances.length || !maps.length) return groups;
+export function cloneGroupCopies(part: ProjectPart, maps: Map<string, string>[]): ProjectPart {
+  const { groups, points, runs } = part;
+  if (!groups.instances.length || !maps.length) return part;
   const pos = new Map<string, Vec3[]>([...points.map((p) => [p.guid, [p.position]] as [string, Vec3[]]), ...runs.map((r) => [r.guid, r.vertices] as [string, Vec3[]])]);
   const added: GroupInstance[] = [];
+  const drop = new Set<string>();
   for (const map of maps) {
     for (const inst of groups.instances) {
       if (!inst.members.length || !inst.members.every((g) => map.has(g))) continue;
@@ -442,10 +561,20 @@ export function cloneGroupCopies(groups: GroupData, maps: Map<string, string>[],
       }
       const fit = ok && pairs.length ? fitTransform(inst, pairs) : null;
       if (!fit) continue;
-      added.push({ ...inst, ...fit, id: newGroupId("copia"), members: inst.members.map((g) => map.get(g)!) });
+      const unit = !!typeOf(groups, inst)?.unit;
+      if (unit) inst.members.forEach((g) => drop.add(map.get(g)!));
+      added.push({ ...inst, ...fit, id: newGroupId("copia"), members: unit ? [] : inst.members.map((g) => map.get(g)!), name: undefined });
     }
   }
-  return added.length ? { ...groups, instances: [...groups.instances, ...added] } : groups;
+  if (!added.length) return part;
+  let instances = [...groups.instances, ...added];
+  // Grupos menores colados dentro da unidade saem junto com os elementos.
+  if (drop.size) instances = instances.filter((i) => !i.members.length || !i.members.every((g) => drop.has(g)));
+  return {
+    points: drop.size ? points.filter((p) => !drop.has(p.guid)) : points,
+    runs: drop.size ? runs.filter((r) => !drop.has(r.guid)) : runs,
+    groups: { ...groups, instances },
+  };
 }
 
 /** Ids (pontos e segmentos de trechos) de cada membro de grupo → todos os ids da sua cópia. */
@@ -470,6 +599,25 @@ export function groupBlocks(groups: GroupData, points: PlacedPoint[], runs: Run[
  */
 export function addToGroup(part: ProjectPart, instanceId: string, guids: string[], levels: StoreyLevel[]): ProjectPart {
   if (!guids.length) return part;
+  const inst = part.groups.instances.find((i) => i.id === instanceId);
+  if (inst && isVirtualCopy(part.groups, inst)) {
+    // Unidade tipo: o que foi desenhado junto a uma cópia vai para a referência, na posição
+    // equivalente (a cópia mostra a referência; os elementos não ficam nela).
+    const type = typeOf(part.groups, inst)!;
+    const src = part.groups.instances.find((i) => i.id === type.source);
+    if (!src) return part;
+    const set = new Set(guids);
+    const map = (v: Vec3) => toWorld(src, toLocal(inst, v));
+    const dy = src.origin[1] - inst.origin[1];
+    const moved: ProjectPart = {
+      ...part,
+      points: part.points.map((p) =>
+        set.has(p.guid) ? { ...p, position: map(p.position), rotation: angleToWorld(src, angleToLocal(inst, p.rotation)), refLevel: p.refLevel + dy, storey: storeyForMounting(COMPONENT_BY_ID[p.componentId]?.mounting ?? "piso", p.refLevel + dy, levels) ?? p.storey } : p,
+      ),
+      runs: part.runs.map((r) => (set.has(r.guid) ? { ...r, vertices: r.vertices.map(map) } : r)),
+    };
+    return finishEdit(moved, src.id, guids, levels);
+  }
   return finishEdit(part, instanceId, guids, levels);
 }
 

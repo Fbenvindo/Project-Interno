@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { COMPONENT_BY_ID } from "../../../core/library";
 import { pointSize, storeyAt, type StoreyLevel } from "../../../core/points";
 import { runIdOfElement, segmentElementId } from "../../../core/runs";
-import { addToGroup, angleToLocal, angleToWorld, createGroup, deleteCopy, instanceMembers, instanceOfGuid, nearestCopy, placeCopy, renameGroup, setInsertionPoint, toLocal, toWorld, ungroup, type GroupInstance } from "../../../core/groups";
+import { addToGroup, angleToLocal, angleToWorld, copyName, createGroup, instanceMembers, instanceOfGuid, nearestCopy, placeCopy, releaseCopy, renameCopy, renameGroup, setInsertionPoint, toGroupType, toLocal, toUnitType, toWorld, type GroupInstance, type GroupType } from "../../../core/groups";
 import type { Vec3 } from "../../../core/types";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { PreviewItem, Viewer } from "../viewer/Viewer";
@@ -221,6 +221,26 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
   };
 
   const editingType = editing && groups.instances.find((i) => i.id === editing.instanceId);
+  const [copiesOf, setCopiesOf] = useState<string | null>(null);
+
+  /** Grupo ↔ unidade tipo. */
+  const toggleUnit = (t: GroupType, n: number) => {
+    if (!t.unit) {
+      if (
+        !window.confirm(
+          `Transformar "${t.name}" em unidade tipo?\n\nA cópia de referência continua com os pontos, trechos, quadro e circuitos; as outras ${n - 1} cópia(s) passam a ser referências a ela (iguais em tudo) e deixam de ter elementos próprios. Quantitativos e quadros contam a unidade ${n} vez(es).`,
+        )
+      )
+        return;
+      store.mutateStored((cur) => ({ ...cur, ...toUnitType(cur, t.id) }));
+      onSelect([]);
+      onMessage(`"${t.name}" agora é unidade tipo: ${n} unidade(s), elementos só na referência.`);
+    } else {
+      if (!window.confirm(`Voltar "${t.name}" a grupo comum? As ${n - 1} cópia(s) ganham os seus próprios pontos e trechos.`)) return;
+      store.mutateStored((cur) => ({ ...cur, ...toGroupType(cur, t.id, storeyLevels) }));
+      onMessage(`"${t.name}" voltou a ser grupo comum.`);
+    }
+  };
 
   return (
     <div className="panel-body grupos-panel">
@@ -228,7 +248,7 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
         <h3>Grupos</h3>
       </div>
       <p className="muted small">
-        Conjuntos de pontos e trechos que se repetem (banheiro, apartamento tipo, pavimento tipo). Edite uma cópia e conclua: as demais são atualizadas. Etiquetas e circuitos são de cada cópia.
+        Conjuntos de pontos e trechos que se repetem (banheiro, apartamento tipo, pavimento tipo). Edite uma cópia e conclua: as demais são atualizadas. Etiquetas e circuitos são de cada cópia. Unidade tipo: apartamento inteiro igual (quadro e circuitos incluídos) — só a referência fica no arquivo e as unidades contam pela multiplicação; alterar qualquer unidade altera todas.
       </p>
 
       {editing && editingType && (
@@ -261,14 +281,14 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
             >
               {basePick === selInstance.id ? "Clique o ponto… (Esc)" : "Ponto de inserção"}
             </button>
-            <button className="btn small" onClick={() => store.mutate((cur) => ({ ...cur, groups: ungroup(cur.groups, selInstance.id) }))} title="Os pontos e trechos ficam, fora do grupo">
+            <button className="btn small" onClick={() => store.mutateStored((cur) => ({ ...cur, ...releaseCopy(cur, selInstance.id, "desagrupar", storeyLevels) }))} title="Os pontos e trechos ficam, fora do grupo">
               Desagrupar
             </button>
             <button
               className="btn small danger"
               onClick={() => {
                 if (!window.confirm("Excluir esta cópia com os seus pontos e trechos?")) return;
-                store.mutate((cur) => ({ ...cur, ...deleteCopy(cur, selInstance.id) }));
+                store.mutateStored((cur) => ({ ...cur, ...releaseCopy(cur, selInstance.id, "excluir", storeyLevels) }));
                 onSelect([]);
               }}
             >
@@ -306,9 +326,12 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
             <li key={t.id}>
               <div className="btn-row tight">
                 <input className="grow" value={t.name} onChange={(e) => store.mutate((cur) => ({ ...cur, groups: renameGroup(cur.groups, t.id, e.target.value) }))} />
-                <span className="muted small">{copies.length} cópia(s)</span>
+                <span className="muted small">{t.unit ? `${copies.length} unidade(s)` : `${copies.length} cópia(s)`}</span>
               </div>
-              <div className="muted small">{src ? `${src.members.length} membro(s)` : ""}</div>
+              <div className="muted small">
+                {t.unit && <b className="grupo-unit">Unidade tipo · </b>}
+                {src ? `${src.members.length} membro(s)${t.unit ? " na referência" : ""}` : ""}
+              </div>
               <div className="btn-row wrap tight">
                 <button
                   className={`btn small ${isPlacing ? "on" : ""}`}
@@ -332,7 +355,62 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
                 >
                   Acrescentar seleção{loose.length ? ` (${loose.length})` : ""}
                 </button>
+                <button
+                  className="btn small"
+                  disabled={!!editing}
+                  onClick={() => toggleUnit(t, copies.length)}
+                  title={
+                    t.unit
+                      ? "Volta a grupo comum: cada cópia ganha os seus elementos (circuitos e etiquetas próprios)"
+                      : "Apartamento inteiro igual (quadro, circuitos, eletrodutos): só a referência tem elementos; as cópias contam pela multiplicação"
+                  }
+                >
+                  {t.unit ? "Voltar a grupo" : "Tornar unidade tipo"}
+                </button>
+                {t.unit && (
+                  <button className={`btn small ${copiesOf === t.id ? "on" : ""}`} onClick={() => setCopiesOf(copiesOf === t.id ? null : t.id)}>
+                    Unidades…
+                  </button>
+                )}
               </div>
+              {t.unit && copiesOf === t.id && (
+                <ul className="grupo-units">
+                  {copies.map((c) => (
+                    <li key={c.id} className="btn-row tight">
+                      <input
+                        className="grow"
+                        value={c.name ?? ""}
+                        placeholder={copyName(groups, c)}
+                        onChange={(e) => store.mutate((cur) => ({ ...cur, groups: renameCopy(cur.groups, c.id, e.target.value) }))}
+                      />
+                      {c.id === t.source ? (
+                        <span className="muted small">referência</span>
+                      ) : (
+                        <>
+                          <button
+                            className="btn small"
+                            title="Unidade diferente: sai do tipo com os seus próprios pontos e trechos, para ajustar"
+                            onClick={() => {
+                              store.mutateStored((cur) => ({ ...cur, ...releaseCopy(cur, c.id, "desagrupar", storeyLevels) }));
+                              onMessage(`${copyName(groups, c)} saiu do tipo, com os seus próprios elementos.`);
+                            }}
+                          >
+                            Tornar diferente
+                          </button>
+                          <button
+                            className="btn small danger"
+                            onClick={() => {
+                              if (window.confirm(`Excluir ${copyName(groups, c)}?`)) store.mutateStored((cur) => ({ ...cur, ...releaseCopy(cur, c.id, "excluir", storeyLevels) }));
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
               {isPlacing && placing && (
                 <div className="btn-row wrap tight">
                   <label className="small">

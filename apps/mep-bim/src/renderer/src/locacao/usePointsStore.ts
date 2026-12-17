@@ -23,6 +23,7 @@ import type { ArchElement } from "../../../core/arch";
 import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
 import { EMPTY_GROUPS, syncGroupTransforms, type GroupData } from "../../../core/groups";
+import { collapseUnits, expandUnits } from "../../../core/unidadeVirtual";
 
 interface ProjectState {
   points: PlacedPoint[];
@@ -103,8 +104,14 @@ function removeFrom<T extends { id: number }>(list: T[], ids: number[]): T[] {
 export function usePointsStore() {
   const [h, setH] = useState<History>({ past: [], present: EMPTY, future: [], saved: EMPTY, lastKey: null });
 
-  const commit = useCallback((fn: (cur: ProjectState) => ProjectState, key: string | null = null) => {
-    setH((s) => {
+  /**
+   * Uma alteração (um passo de desfazer). As funções recebem o projeto com as cópias de unidade
+   * tipo montadas e o resultado volta à forma guardada; `raw`: recebe a forma guardada (operações
+   * na estrutura das unidades tipo).
+   */
+  const commit = useCallback((fn: (cur: ProjectState) => ProjectState, key: string | null = null, raw = false) => {
+    setH((h0) => {
+      const s = raw ? h0 : { ...h0, present: expandUnits(h0.present) };
       let next = fn(s.present);
       // Cotas presas a pontos acompanham o ponto na mesma alteração (um só desfazer).
       const proj = dimProjector();
@@ -122,9 +129,15 @@ export function usePointsStore() {
         const groups = syncGroupTransforms(next.groups, s.present.points, s.present.runs, next.points, next.runs);
         if (groups !== next.groups) next = { ...next, groups };
       }
-      if ((Object.keys(next) as (keyof ProjectState)[]).every((k) => next[k] === s.present[k])) return s;
-      if (key && key === s.lastKey) return { ...s, present: next, future: [] };
-      return { ...s, past: [...s.past.slice(-LIMIT + 1), s.present], present: next, future: [], lastKey: key };
+      if (!raw) {
+        // De volta à forma guardada (só a referência de cada unidade tipo tem elementos).
+        if (next.points !== s.present.points || next.runs !== s.present.runs || next.groups !== s.present.groups) next = collapseUnits(next, s.present);
+        else next = { ...next, points: h0.present.points, runs: h0.present.runs, groups: h0.present.groups };
+      }
+      const cur = h0.present;
+      if ((Object.keys(next) as (keyof ProjectState)[]).every((k) => next[k] === cur[k])) return h0;
+      if (key && key === h0.lastKey) return { ...h0, present: next, future: [] };
+      return { ...h0, past: [...h0.past.slice(-LIMIT + 1), cur], present: next, future: [], lastKey: key };
     });
   }, []);
 
@@ -197,6 +210,8 @@ export function usePointsStore() {
   );
   /** Aplica uma alteração livre ao projeto inteiro (um passo de desfazer). */
   const mutate = useCallback((fn: (cur: ProjectState) => ProjectState) => commit((cur) => syncNames(fn(cur))), [commit]);
+  /** Como `mutate`, sobre a forma guardada (sem as cópias de unidade tipo montadas). */
+  const mutateStored = useCallback((fn: (cur: ProjectState) => ProjectState) => commit((cur) => syncNames(fn(cur)), null, true), [commit]);
 
   /** Programa de necessidades (agrupa digitação seguida no mesmo campo). */
   const setProgram = useCallback((fn: (p: ProgramState) => ProgramState, key: string | null = null) => commit((cur) => ({ ...cur, program: fn(cur.program) }), key && `prog:${key}`), [commit]);
@@ -262,10 +277,13 @@ export function usePointsStore() {
     [],
   );
 
+  const view = useMemo(() => expandUnits(h.present), [h.present]);
   return useMemo(
     () => ({
-      points: h.present.points,
-      runs: h.present.runs,
+      points: view.points,
+      runs: view.runs,
+      /** Forma guardada (arquivo): unidades tipo só com a referência. */
+      stored: { points: h.present.points, runs: h.present.runs, groups: h.present.groups ?? EMPTY_GROUPS },
       circuits: h.present.circuits,
       program: h.present.program,
       links: h.present.links,
@@ -283,7 +301,7 @@ export function usePointsStore() {
       cde: h.present.cde ?? EMPTY_CDE,
       underlays: h.present.underlays ?? [],
       base: h.present.base ?? null,
-      groups: h.present.groups ?? EMPTY_GROUPS,
+      groups: view.groups ?? EMPTY_GROUPS,
       floorMap: h.present.floorMap ?? NO_MAP,
       stamp: h.present.stamp ?? NO_STAMP,
       spaceZones: h.present.spaceZones ?? NO_ZONES,
@@ -304,6 +322,7 @@ export function usePointsStore() {
       removeCircuits,
       assignPoints,
       mutate,
+      mutateStored,
       setProgram,
       setLinks,
       setGeoref,
@@ -329,7 +348,7 @@ export function usePointsStore() {
       undo,
       redo,
     }),
-    [h, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
+    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
   );
 }
 

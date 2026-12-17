@@ -1,4 +1,5 @@
 // Painel do comando ativo dos menus Criar, Modificar e Geral.
+import { useState } from "react";
 import { DRAFT_LABEL } from "../../../core/draft";
 import { runIdOfElement } from "../../../core/runs";
 import type { PointsStore } from "../locacao/usePointsStore";
@@ -21,6 +22,7 @@ const STEPS = ["Selecionar", "Confirmar", "Executar"];
 
 export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip, onClearClip, elementLabel }: Props) {
   const { phase, opts, setOpts, tool } = ctl;
+  const [floors, setFloors] = useState<string[]>([]);
   const withSel = NEEDS_SELECTION.has(cmd);
   const step = phase === "selecionar" ? 0 : phase === "executar" ? 2 : 1;
   const setNum = (k: "arrNx" | "arrNy" | "arrDx" | "arrDy" | "offsetDist", v: string, min: number, int = false) => {
@@ -245,6 +247,26 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
           </p>
         </>
       )}
+      {cmd === "rotacionar" && (
+        <>
+          <label>
+            Ângulo (graus, anti-horário)
+            <input type="number" step={1} value={opts.rotAngle} onChange={(e) => setOpts({ ...opts, rotAngle: Number(e.target.value) || 0 })} />
+          </label>
+          <label className="inline-check">
+            <input type="checkbox" checked={opts.rotCopy} onChange={(e) => setOpts({ ...opts, rotCopy: e.target.checked })} /> Manter os originais (girar cópias)
+          </label>
+          {phase === "executar" && ctl.rotCenter && (
+            <button className="primary" onClick={() => ctl.runRotate(opts.rotAngle)}>
+              Girar {opts.rotAngle}°
+            </button>
+          )}
+          <p className="muted small">
+            Clique o centro de rotação e depois a nova direção (o ângulo é medido a partir do eixo horizontal), ou digite o ângulo e tecle Enter. Vale para desenhos, pontos, redes e arquitetura; as
+            paredes levam junto as portas e janelas.
+          </p>
+        </>
+      )}
       {cmd === "poligonal" && (
         <label className="inline-check">
           <input type="checkbox" checked={opts.closed} onChange={(e) => setOpts({ ...opts, closed: e.target.checked })} /> Fechar ao terminar (Enter)
@@ -254,6 +276,26 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
         <label className="inline-check">
           <input type="checkbox" checked={opts.repeat} onChange={(e) => setOpts({ ...opts, repeat: e.target.checked })} /> Cópias múltiplas (vários destinos)
         </label>
+      )}
+      {(cmd === "copiar" || cmd === "mover") && phase === "executar" && ctl.otherStoreys.length > 0 && (
+        <div className="draft-storeys">
+          <div className="field-label">{cmd === "copiar" ? "Copiar para outros pavimentos" : "Mover para outro pavimento"} (mesma posição)</div>
+          {ctl.otherStoreys.map((n) => (
+            <label key={n} className="inline-check">
+              <input
+                type={cmd === "copiar" ? "checkbox" : "radio"}
+                name="draft-storey"
+                checked={floors.includes(n)}
+                onChange={(e) => setFloors((f) => (cmd === "copiar" ? (e.target.checked ? [...f, n] : f.filter((x) => x !== n)) : [n]))}
+              />{" "}
+              {n}
+            </label>
+          ))}
+          <button className="primary" disabled={!floors.length} onClick={() => (ctl.toStoreys(floors), setFloors([]))}>
+            {cmd === "copiar" ? `Copiar para ${floors.length} pavimento(s)` : "Mover para o pavimento"}
+          </button>
+          <p className="muted small">Sem ponto base: os elementos vão para a mesma posição em planta, na altura equivalente do outro pavimento.</p>
+        </div>
       )}
       {cmd === "colar" && (
         <p className="muted small">

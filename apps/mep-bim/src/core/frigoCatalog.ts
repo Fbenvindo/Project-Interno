@@ -223,4 +223,65 @@ export const FRIGO_PARAM = {
   indice: "Índice a jusante",
   funcao: "Função",
   refnet: "Refnet",
+  /** De onde vem a rede principal na derivação (orientação da junta refnet). */
+  entrada: "Entrada do refnet",
 } as const;
+
+/** Orientação da junta refnet: de onde chega a rede principal (sem valor: no sentido do desenho). */
+export type RefnetEntrada = "por cima" | "por baixo" | "pelo início" | "pelo fim";
+export const REFNET_ENTRADA_VERTICAL: RefnetEntrada[] = ["por cima", "por baixo"];
+export const REFNET_ENTRADA_HORIZONTAL: RefnetEntrada[] = ["pelo início", "pelo fim"];
+export const REFNET_ENTRADA_LABEL: Record<RefnetEntrada, string> = {
+  "por cima": "Rede chega por cima",
+  "por baixo": "Rede chega por baixo",
+  "pelo início": "Rede chega pelo início do trecho principal",
+  "pelo fim": "Rede chega pelo fim do trecho principal",
+};
+
+/**
+ * Sentido do escoamento no principal (`hd`: direção do segmento como foi desenhado), conforme a
+ * entrada escolhida. Sem escolha (ou escolha que não vale para a direção), fica o do desenho.
+ */
+export function refnetFlow(hd: [number, number, number], entrada: string | number | undefined): [number, number, number] {
+  const flip = (): [number, number, number] => [-hd[0], -hd[1], -hd[2]];
+  const vertical = Math.abs(hd[1]) > 0.7;
+  if (vertical && entrada === "por cima") return hd[1] > 0 ? flip() : hd;
+  if (vertical && entrada === "por baixo") return hd[1] < 0 ? flip() : hd;
+  if (!vertical && entrada === "pelo fim") return flip();
+  return hd;
+}
+
+type V3 = [number, number, number];
+/**
+ * Derivação refnet formada pelo ramal `branch`: uma das pontas dele no meio de um trecho
+ * frigorífico existente. Devolve o trecho principal e se o segmento tocado é vertical (para
+ * perguntar se a rede chega por cima/baixo ou pelo início/fim); null se não forma derivação.
+ */
+export function refnetTee(
+  branch: { id: number; typeId: string; vertices: V3[] },
+  runs: { id: number; typeId: string; tag: string; vertices: V3[] }[],
+  tol = 0.01,
+): { hostId: number; hostTag: string; vertical: boolean } | null {
+  if (!isFrigoRun(branch) || branch.vertices.length < 2) return null;
+  const ends = [branch.vertices[0], branch.vertices[branch.vertices.length - 1]];
+  for (const r of runs) {
+    if (r.id === branch.id || !isFrigoRun(r)) continue;
+    for (let k = 0; k + 1 < r.vertices.length; k++) {
+      const a = r.vertices[k];
+      const b = r.vertices[k + 1];
+      const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const L = Math.hypot(d[0], d[1], d[2]);
+      if (L < 1e-6) continue;
+      const u: V3 = [d[0] / L, d[1] / L, d[2] / L];
+      for (const p of ends) {
+        const s = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1] + (p[2] - a[2]) * u[2];
+        // Só no interior do segmento: ponta com ponta é emenda/curva, não derivação.
+        if (s <= tol || s >= L - tol) continue;
+        const q = [a[0] + u[0] * s, a[1] + u[1] * s, a[2] + u[2] * s];
+        if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > tol) continue;
+        return { hostId: r.id, hostTag: r.tag, vertical: Math.abs(u[1]) > 0.7 };
+      }
+    }
+  }
+  return null;
+}

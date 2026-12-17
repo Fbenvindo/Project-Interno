@@ -2,12 +2,12 @@
 // desenhos 2D, pontos locados e trechos. Deslocamentos em planta (IFC x, y em m),
 // convertidos para a cena (Y para cima) por `toWorld`.
 import { COMPONENT_BY_ID } from "./library";
-import { isDraftId, mirrorDraft, newDraftId, reflectAngle, reflectPoint, translateDraft, type DraftEntity } from "./draft";
+import { isDraftId, mirrorDraft, newDraftId, reflectAngle, reflectPoint, rotateDraft, rotatePoint, translateDraft, type DraftEntity } from "./draft";
 import { newGuid, newPointId, nextTag, type PlacedPoint } from "./points";
 import { newRunId, nextRunTag, runIdOfElement, RUN_TYPE_BY_ID, segmentElementId, type Run } from "./runs";
 import type { P2 } from "./plan/section";
 import type { Vec3 } from "./types";
-import { archElementId, archIdOf, copyArch, mirrorArch, moveArch, removeArch, archPlanPoints, type ArchElement } from "./arch";
+import { archElementId, archIdOf, copyArch, mirrorArch, moveArch, raiseArch, rotateArch, removeArch, archPlanPoints, type ArchElement } from "./arch";
 
 export interface EditState {
   points: PlacedPoint[];
@@ -292,4 +292,78 @@ export function mirrorItems(
     ...(cur.arch ?? []).filter((e) => as.has(e.id)).map((e) => archElementId(e.id)),
   ];
   return { state, ids, guids };
+}
+
+/**
+ * Gira os objetos escolhidos em torno de `c` (planta), ângulo `ang` (radianos, anti-horário).
+ * Pontos e trechos mantêm a altura; os pontos giram junto. Paredes levam as portas e janelas.
+ * `copy`: mantém os originais e gira cópias.
+ */
+export function rotateItems(
+  st: EditState,
+  sel: Picked,
+  c: P2,
+  ang: number,
+  toPlan: (v: Vec3) => P2,
+  planToWorld: (p: P2, y: number) => Vec3,
+  o: MirrorOptions,
+): { state: EditState; ids: number[]; guids: Map<string, string> } {
+  const walls = new Set((st.arch ?? []).filter((e) => e.kind === "parede" && sel.arch?.includes(e.id)).map((e) => e.guid));
+  const archSel = (st.arch ?? []).filter((e) => (e.kind === "porta" || e.kind === "janela" ? walls.has(e.host) : sel.arch?.includes(e.id))).map((e) => e.id);
+  let pick: Picked = { ...sel, arch: archSel };
+  let cur = st;
+  let guids = new Map<string, string>();
+  if (o.copy) {
+    const r = insertCopies(st, toClipboard(st, pick, [0, 0], o.storey, 0), { d: [0, 0], storey: o.storey, dy: 0, view: o.view }, () => [0, 0, 0]);
+    cur = r.state;
+    guids = r.guids;
+    pick = splitSelection(r.ids, cur);
+    const copiedWalls = new Set((cur.arch ?? []).filter((e) => e.kind === "parede" && pick.arch?.includes(e.id)).map((e) => e.guid));
+    pick.arch = (cur.arch ?? []).filter((e) => pick.arch?.includes(e.id) || ((e.kind === "porta" || e.kind === "janela") && copiedWalls.has(e.host))).map((e) => e.id);
+  }
+  const t = (p: P2) => rotatePoint(c, ang, p);
+  const mw = (v: Vec3): Vec3 => planToWorld(t(toPlan(v)), v[1]);
+  const ps = new Set(pick.points);
+  const rs = new Set(pick.runs);
+  const ds = new Set(pick.drafts);
+  const as = new Set(pick.arch ?? []);
+  const state: EditState = {
+    points: cur.points.map((p) => {
+      if (!ps.has(p.id)) return p;
+      const pos = mw(p.position);
+      const f = mw([p.position[0] + Math.sin(p.rotation), p.position[1], p.position[2] + Math.cos(p.rotation)]);
+      return { ...p, position: pos, rotation: Math.atan2(f[0] - pos[0], f[2] - pos[2]) };
+    }),
+    runs: cur.runs.map((r) => (rs.has(r.id) ? { ...r, vertices: r.vertices.map(mw) } : r)),
+    drafts: cur.drafts.map((e) => (ds.has(e.id) ? rotateDraft(e, c, ang) : e)),
+    ...(cur.arch ? { arch: cur.arch.map((e) => (as.has(e.id) ? rotateArch(e, t, ang) : e)) } : {}),
+  };
+  const ids = [...pick.points, ...pick.runs.map((id) => segmentElementId(id, 0)), ...pick.drafts, ...(cur.arch ?? []).filter((e) => as.has(e.id)).map((e) => archElementId(e.id))];
+  return { state, ids, guids };
+}
+
+/**
+ * Move os objetos escolhidos para outro pavimento, na mesma posição em planta (`dy`: diferença
+ * de cota entre os pisos). Ids e GlobalIds ficam; portas e janelas acompanham a parede.
+ */
+export function moveToStorey(st: EditState, sel: Picked, dy: number, storey: string): EditState {
+  const ps = new Set(sel.points);
+  const rs = new Set(sel.runs);
+  const ds = new Set(sel.drafts);
+  const as = new Set(sel.arch ?? []);
+  const up = (v: Vec3): Vec3 => [v[0], v[1] + dy, v[2]];
+  const walls = new Set((st.arch ?? []).filter((e) => e.kind === "parede" && as.has(e.id)).map((e) => e.guid));
+  return {
+    points: st.points.map((p) => (ps.has(p.id) ? { ...p, position: up(p.position), refLevel: p.refLevel + dy, storey } : p)),
+    runs: st.runs.map((r) => (rs.has(r.id) ? { ...r, vertices: r.vertices.map(up) } : r)),
+    drafts: st.drafts.map((e) => (ds.has(e.id) ? { ...e, storey } : e)),
+    ...(st.arch
+      ? {
+          arch: st.arch.map((e) => {
+            if (e.kind === "porta" || e.kind === "janela") return walls.has(e.host) ? { ...e, storey } : e;
+            return as.has(e.id) ? ({ ...raiseArch(e, dy), storey } as ArchElement) : e;
+          }),
+        }
+      : {}),
+  };
 }
