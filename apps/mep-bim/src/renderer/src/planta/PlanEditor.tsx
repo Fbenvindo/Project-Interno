@@ -32,6 +32,7 @@ import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, withCrop, type ViewDef } from "../../../core/views";
 import { annotationShown, type AnnotationKind } from "../../../core/visibility";
 import { sectionGrids } from "../../../core/viewDrawing";
+import { visibleGrids } from "../../../core/grids";
 import { buildIsometric } from "../../../core/plan/isometric";
 import { buildSection, sectionFrame, toSection } from "../../../core/plan/elevation";
 import { cropPrims, normalizeCrop } from "../../../core/plan/crop";
@@ -245,7 +246,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const mepFull = useMemo(() => {
     if (isSection) {
       let prims = drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
-      if (showGrids) prims = [...prims, ...sectionGrids(model.grids, { cut: viewDef!.cut, scale: SCALE }, baseFull.prims)];
+      if (showGrids) prims = [...prims, ...sectionGrids(visibleGrids(model.grids, { hidden: [store.visibility?.grids, viewDef?.hidden?.grids] }), { cut: viewDef!.cut, scale: SCALE }, baseFull.prims)];
       return { prims, bounds: null, legend: [], scale: SCALE, storey, cutHeight };
     }
     const d = buildPlan({
@@ -272,7 +273,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         roomAreas: showRoomAreas,
         roomStyle: store.disciplines.includes("arquitetura") ? "arquitetura" : "instalacoes",
         avoid: baseFull.prims,
-        grids: showGrids && !isIso ? model.grids : undefined,
+        grids: showGrids && !isIso ? visibleGrids(model.grids, { storey, levels: model.storeyLevels, hidden: [store.visibility?.grids, viewDef?.hidden?.grids] }) : undefined,
         clearance: showClearance,
       });
     let prims = d.prims;
@@ -283,7 +284,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
+  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
   const crop = useMemo(() => {

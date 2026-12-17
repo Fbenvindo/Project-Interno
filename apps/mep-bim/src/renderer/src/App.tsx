@@ -96,6 +96,7 @@ import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
 import { addToGroup, finishEdit, groupBlocks, instanceOfGuid, placeCopy } from "../../core/groups";
+import { gridTags } from "../../core/grids";
 import { classifyUnits, detectLevel, fixtureKind, plannedCopies, syncCopies, unitOfCopy, unitsState, wallLevels } from "../../core/unidades";
 import { EMPTY_PROFILE } from "../../core/building";
 import { UnidadesSection } from "./shell/UnidadesSection";
@@ -453,8 +454,9 @@ export function App() {
         { key: MODEL_PROJECT, label: "Criados no app (instalações, arquitetura e estrutura)", count: count.get(MODEL_PROJECT) ?? 0 },
       ],
       elements: allElements,
+      grids: gridTags(planModel?.grids ?? model?.grids ?? []),
     };
-  }, [allElements, fedLinks, modelOf, fileName]);
+  }, [allElements, fedLinks, modelOf, fileName, planModel?.grids, model?.grids]);
   /** Ids ocultos numa vista (regras da vista e gerais). */
   const fixtureRule = useMemo<HideRules | null>(() => {
     const ids = idsSubstituidos(allElements, store.archFixtures, store.points);

@@ -20,7 +20,7 @@ import type { SheetInfo, SheetFormat } from "./plan/sheet";
 import type { PlacedPoint, StoreyLevel } from "./points";
 import { segmentElementId, type Run } from "./runs";
 import type { Space } from "./spaces";
-import { gridSectionPrims, type GridAxis } from "./grids";
+import { gridSectionPrims, visibleGrids, type GridAxis } from "./grids";
 import { annotationShown, type AnnotationKind, type HideRules } from "./visibility";
 import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, viewFilter, viewMarkers, type ViewDef } from "./views";
@@ -111,7 +111,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     });
     const notes = drafts.filter((x) => x.view === view.id).flatMap((x) => draftPrims(x, view.scale));
     let prims = [...applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view)), ...notes];
-    if (show("eixos")) prims = [...prims, ...sectionGrids(ctx.grids, view, prims)];
+    if (show("eixos")) prims = [...prims, ...sectionGrids(visibleGrids(ctx.grids, { hidden: [ctx.visibility?.grids, view.hidden?.grids] }), view, prims)];
     return { ...d, prims, bounds: boundsOf(prims) };
   }
   if (view.kind === "isometrico" && view.iso && view.storey) {
@@ -151,7 +151,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       roomLabels: show("ambientes"),
       roomAreas: show("area-ambientes"),
       roomStyle: ctx.projectDisciplines.includes("arquitetura") ? "arquitetura" : "instalacoes",
-      grids: show("eixos") ? ctx.grids : undefined,
+      grids: show("eixos") ? visibleGrids(ctx.grids, { storey: view.storey, levels: ctx.storeyLevels, hidden: [ctx.visibility?.grids, view.hidden?.grids] }) : undefined,
       clearance: show("area-livre"),
       avoid: base.prims,
     });
