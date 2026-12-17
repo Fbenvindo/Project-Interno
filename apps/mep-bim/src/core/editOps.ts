@@ -142,6 +142,22 @@ export function insertCopies(
   const runs = [...st.runs];
   const drafts = [...st.drafts];
   const ids: number[] = [];
+  // Próximas etiquetas por prefixo: calculadas uma vez e incrementadas (muitas cópias de uma vez).
+  const tagNext = new Map<string, number>();
+  const pointTag = (prefix: string) => {
+    const k = `p|${prefix}`;
+    let n = tagNext.get(k);
+    if (n == null) n = Number(nextTag(points, prefix).slice(prefix.length)) || 1;
+    tagNext.set(k, n + 1);
+    return `${prefix}${n}`;
+  };
+  const runTag = (prefix: string) => {
+    const k = `r|${prefix}`;
+    let n = tagNext.get(k);
+    if (n == null) n = Number(nextRunTag(runs, prefix).slice(prefix.length + 1)) || 1;
+    tagNext.set(k, n + 1);
+    return `${prefix}-${n}`;
+  };
   /** Ponto original → cópia (TAGs copiadas junto passam a apontar para a cópia). */
   const pointCopy = new Map<number, { id: number; tag: string }>();
   for (const p of src.points) {
@@ -153,7 +169,7 @@ export function insertCopies(
       ...p,
       id,
       guid,
-      tag: def ? nextTag(points, def.tagPrefix) : p.tag,
+      tag: def ? pointTag(def.tagPrefix) : p.tag,
       position: addV(p.position, w),
       refLevel: p.refLevel + t.dy,
       storey: t.dy !== 0 ? t.storey : p.storey,
@@ -172,7 +188,7 @@ export function insertCopies(
       ...r,
       id,
       guid,
-      tag: type ? nextRunTag(runs, type.tagPrefix) : r.tag,
+      tag: type ? runTag(type.tagPrefix) : r.tag,
       vertices: r.vertices.map((v) => addV(v, w)),
       circuit: null,
       params: Object.fromEntries(Object.entries(r.params).filter(([k]) => k !== "Circuito")),
