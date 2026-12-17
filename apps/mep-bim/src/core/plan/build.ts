@@ -667,6 +667,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const sysText = sys && !norm(t.label).includes(norm(sys.label).split(" ").pop()!) ? ` — ${sys.label}` : "";
     const prefix = LAYER_PREFIX[t.discipline];
     const isConduit = t.segmentType === "IFCCABLECARRIERSEGMENT";
+    // Simbólica: tubulações de qualquer disciplina em linha única (unifilar, como os eletrodutos);
+    // só dutos e barramentos (além das bandejas, desenhadas à parte) ficam com a largura real.
+    const outline = t.profile === "retangular" && t.segmentType !== "IFCPIPESEGMENT";
     const segs = runSegments(run);
     let labelSeg: { a: P2; b: P2; len: number } | null = null;
     /** Real: trechos horizontais contínuos (cada um vira uma faixa da largura real). */
@@ -763,7 +766,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
-      if (t.profile === "retangular") {
+      if (outline) {
         const w = run.size.width / 1000;
         const n: P2 = [(-(b[1] - a[1]) / len) * (w / 2), ((b[0] - a[0]) / len) * (w / 2)];
         prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
@@ -775,7 +778,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (!legend.has(key)) {
         const where = mode ? ` — ${isConduit ? INSTALL_LABEL[mode] : modeLabel(t, mode)}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
         const lp: SymbolPrim[] =
-          t.profile === "retangular"
+          outline
             ? [{ t: "poly", pts: [[-8, -0.8], [8, -0.8], [8, 0.8], [-8, 0.8]], closed: true }]
             : LEGEND_LINE;
         legend.set(key, { group: "infra", key, label: `${t.label}${where}${sysText}`, color, prims: lp, dashed: onFloor, dashdot });
