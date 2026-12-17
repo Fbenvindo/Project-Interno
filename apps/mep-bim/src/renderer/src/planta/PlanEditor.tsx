@@ -3,9 +3,9 @@
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
 import { moveText, withTextOffsets } from "../../../core/plan/textOffsets";
 import { sameFloor } from "../../../core/floors";
-import { findSnap, orthoSnap, snapGeometry, stepSnap, trackSnap, SNAP_LABEL, type SnapMode } from "../../../core/osnap";
+import { findSnap, indexSnapGeometry, orthoPoint, orthoSnap, snapGeometry, snapNear, stepSnap, trackSnap, SNAP_LABEL, type SnapGeometry, type SnapIndex, type SnapMode } from "../../../core/osnap";
 import { activeSnaps, useDrawAids } from "../desenho/drawAids";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import { pullBoxes } from "../../../core/conduits";
 import { setCursor } from "../coords/cursor";
 import { DISCIPLINES } from "../../../core/disciplines";
@@ -650,6 +650,12 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     [base, mep, storeyDrafts, store.points, storey, toPlan, isSection],
   );
   const snapShown = useMemo(() => transformSnapGeometry(snapGeom, T), [snapGeom, T]);
+  // Índice espacial do encaixe: montado na primeira consulta (e de novo quando a geometria muda).
+  const snapIndexRef = useRef<{ g: SnapGeometry; idx: SnapIndex } | null>(null);
+  const snapAround = (at: P2[], tol: number): SnapGeometry => {
+    if (snapIndexRef.current?.g !== snapShown) snapIndexRef.current = { g: snapShown, idx: indexSnapGeometry(snapShown, 1) };
+    return snapNear(snapIndexRef.current.idx, at, tol * 1.01);
+  };
   // Rastreamento de objeto: pontos adquiridos parando o cursor sobre um encaixe (coordenadas do projeto).
   const [tracked, setTracked] = useState<P2[]>([]);
   const trackedRef = useRef(tracked);
@@ -695,7 +701,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     };
     // Shift inverte o ortogonal enquanto está pressionado.
     if (anchor && a.ortho !== shift) {
-      const r = orthoSnap(p, anchor, snapShown, modes, tol);
+      const r = orthoSnap(p, anchor, snapAround([p, orthoPoint(p, anchor).p], tol), modes, tol);
       if (!r.snap && step) {
         const v: P2 = [r.p[0] - anchor[0], r.p[1] - anchor[1]];
         const n = Math.hypot(v[0], v[1]);
@@ -705,7 +711,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return { p: T.from(r.p), snapped: !!r.snap, kind: r.snap?.kind, ref: r.snap && (r.snap.p[0] !== r.p[0] || r.snap.p[1] !== r.p[1]) ? T.from(r.snap.p) : undefined, tip: tipOf(r.p) };
     }
     // O encaixe a objetos tem prioridade (menos o "ao longo", que fica atrás das guias).
-    const sn = findSnap(p, snapShown, modes, tol, anchor ?? undefined);
+    const sn = findSnap(p, snapAround([p], tol), modes, tol, anchor ?? undefined);
     if (sn && sn.kind !== "proximo") return { p: T.from(sn.p), snapped: true, kind: sn.kind, tip: tipOf(sn.p) };
     const pts = a.track ? trackedRef.current.map((q) => T.to(q)) : [];
     if ((a.polar && anchor) || pts.length) {
@@ -1047,6 +1053,20 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // O soltar do botão volta para cá mesmo sobre botões e sobreposições.
     host.current?.setPointerCapture?.(e.pointerId);
   };
+  // Arraste de mover: um cálculo (encaixe + prévia) por quadro, com a última posição do cursor.
+  const moveRaf = useRef(0);
+  /** Um cálculo por quadro (arrastes de alça, recorte e mover): só a última posição do cursor conta. */
+  const onFrame = (fn: () => void) => {
+    cancelAnimationFrame(moveRaf.current);
+    moveRaf.current = requestAnimationFrame(fn);
+  };
+  const scheduleMoveDrag = (a: P2, clientX: number, clientY: number, shift: boolean) => {
+    onFrame(() => {
+      if (!moveDragRef.current) return;
+      const dd = moveDelta(a, resolvePointSelect(clientX, clientY, a, shift));
+      setMoveDrag({ a, b: [a[0] + dd[0], a[1] + dd[1]] });
+    });
+  };
   const onPointerMove = (e: PointerEvent) => {
     if (zoomWin?.p0) setZoomWin({ ...zoomWin, cur: toDisplay(e.clientX, e.clientY) });
     // Coordenadas do projeto do cursor (para a barra de status), na cota do piso do pavimento.
@@ -1063,13 +1083,16 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     }
     if (cropRef.current && e.buttons & 1) {
       const ref = cropRef.current;
-      setCropDrag(movedCrop(ref, ref.kind === "v" ? resolvePointSelect(e.clientX, e.clientY, undefined, e.shiftKey) : toModel(e.clientX, e.clientY), e.ctrlKey || e.metaKey));
+      const { clientX, clientY, shiftKey, ctrlKey, metaKey } = e;
+      onFrame(() => cropRef.current === ref && setCropDrag(movedCrop(ref, ref.kind === "v" ? resolvePointSelect(clientX, clientY, undefined, shiftKey) : toModel(clientX, clientY), ctrlKey || metaKey)));
       return;
     }
     if (gripRef.current && gripDraft) {
-      const g = grips.find((x) => x.key === gripRef.current!.key);
+      const ref = gripRef.current;
+      const g = grips.find((x) => x.key === ref.key);
+      const { clientX, clientY, shiftKey } = e;
       // Linha de cota: só se afasta das pontas; pontas: encaixe livre.
-      setGripDrag({ key: gripRef.current.key, p: resolvePointSelect(e.clientX, e.clientY, gripRef.current.key === "at" ? undefined : g?.p, e.shiftKey) });
+      onFrame(() => gripRef.current === ref && setGripDrag({ key: ref.key, p: resolvePointSelect(clientX, clientY, ref.key === "at" ? undefined : g?.p, shiftKey) }));
       return;
     }
     const pr = pressRef.current;
@@ -1080,15 +1103,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (!selection.includes(pr.id)) onPick(pr.id, pr.add);
         moveDragRef.current = { a: pr.a };
       }
-      const b = resolvePointSelect(e.clientX, e.clientY, pr.a, e.shiftKey);
-      const dd = moveDelta(pr.a, b);
-      setMoveDrag({ a: pr.a, b: [pr.a[0] + dd[0], pr.a[1] + dd[1]] });
+      scheduleMoveDrag(pr.a, e.clientX, e.clientY, e.shiftKey);
       return;
     }
     if (moveDragRef.current && e.buttons & 2) {
-      const b = resolvePointSelect(e.clientX, e.clientY, moveDragRef.current.a, e.shiftKey);
-      const dd = moveDelta(moveDragRef.current.a, b);
-      setMoveDrag({ a: moveDragRef.current.a, b: [moveDragRef.current.a[0] + dd[0], moveDragRef.current.a[1] + dd[1]] });
+      scheduleMoveDrag(moveDragRef.current.a, e.clientX, e.clientY, e.shiftKey);
       return;
     }
     const d = drag.current;
@@ -1125,6 +1144,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     if (isContext) onContext!(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.clientX, e.clientY);
   };
   const onPointerUpInner = (e: PointerEvent) => {
+    cancelAnimationFrame(moveRaf.current);
     if (cropRef.current) {
       cropRef.current = null;
       const next = cropDrag ? normalizeCrop(cropDrag) : null;
@@ -1176,6 +1196,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       }
     }
     if (moveDragRef.current) {
+      cancelAnimationFrame(moveRaf.current);
       const a = moveDragRef.current.a;
       moveDragRef.current = null;
       setMoveDrag(null);
@@ -1329,14 +1350,26 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     ? `${selection.map((id) => `#editor-planta [data-id="${id}"]`).join(",")}{stroke:#00a3c4 !important}` +
       `${selection.map((id) => `#editor-planta text[data-id="${id}"]`).join(",")}{fill:#00a3c4 !important;stroke:none !important}`
     : "";
-  // Arrastando para mover: a seleção acompanha o cursor (prévia; o modelo muda ao soltar).
-  const dragGhost =
-    moveDrag && selection.length
-      ? (() => {
-          const [a, b] = [T.to(moveDrag.a), T.to(moveDrag.b)];
-          return `${selection.map((id) => `#editor-planta [data-id="${id}"]`).join(",")}{translate:${f3(b[0] - a[0])}px ${f3(-(b[1] - a[1]))}px;opacity:.8}`;
-        })()
-      : "";
+  // Arrastando para mover: a seleção acompanha o cursor (prévia; o modelo muda ao soltar). O
+  // deslocamento vai direto nos elementos selecionados: trocar uma regra de estilo a cada quadro
+  // obrigava o navegador a recalcular o estilo da planta inteira (lento com o IFC completo).
+  const ghostEls = useRef<SVGElement[] | null>(null);
+  useLayoutEffect(() => {
+    if (!moveDrag || !selection.length) {
+      for (const el of ghostEls.current ?? []) (el.style.translate = ""), (el.style.opacity = "");
+      ghostEls.current = null;
+      return;
+    }
+    if (!ghostEls.current) {
+      const sel = selection.map((id) => `[data-id="${id}"]`).join(",");
+      ghostEls.current = [...(host.current?.querySelectorAll<SVGElement>(`#editor-planta :is(${sel})`) ?? [])];
+    }
+    const [a, b] = [T.to(moveDrag.a), T.to(moveDrag.b)];
+    for (const el of ghostEls.current) {
+      el.style.translate = `${f3(b[0] - a[0])}px ${f3(-(b[1] - a[1]))}px`;
+      el.style.opacity = ".8";
+    }
+  }, [moveDrag, selection, T]);
 
   const toolSvg = planTool
     ? (() => {
@@ -1376,7 +1409,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         if (!editDraftText(e.clientX, e.clientY)) fit();
       }}
     >
-      <style>{highlight + dragGhost + (moveDrag ? "#editor-planta{cursor:move}" : "") + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
+      <style>{highlight + (moveDrag ? "#editor-planta{cursor:move}" : "") + (selectMode && viewDef ? "#editor-planta text[data-tk]{cursor:move}" : "")}</style>
       <svg id="editor-planta" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%">
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="#ffffff" />
         <g dangerouslySetInnerHTML={{ __html: baseSvg }} />
