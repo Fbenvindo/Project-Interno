@@ -357,6 +357,8 @@ export function App() {
     (id: string): ViewDef | null => store.views.find((v) => v.id === id) ?? floorPlanOfId(store.views, id),
     [store.views],
   );
+  const resolveViewRef = useRef(resolveView);
+  resolveViewRef.current = resolveView;
   // Vistas 3D do navegador (geral e de cada pavimento): têm propriedades como as outras; a
   // definição só é gravada no projeto quando alguma propriedade muda.
   const builtin3dId = storeyView ? `${BUILTIN_3D_PREFIX}pav:${storeyView}` : `${BUILTIN_3D_PREFIX}geral`;
@@ -1824,6 +1826,10 @@ export function App() {
     (v: ViewDef) => {
       setView("3d");
       setView3dId(v.id);
+      // Vista 3D de ampliação: o recorte segue a região e o pavimento atuais da ampliação.
+      const src = v.fromView && model ? resolveViewRef.current(v.fromView) : null;
+      const box = src && model ? ampliacaoBox(model.coordinates, model.storeyLevels, src) : null;
+      if (box) v = { ...v, clip: box.clip, frame: box.frame };
       setTimeout(() => {
         const vw = viewerRef.current;
         if (!vw) return;
@@ -1833,7 +1839,7 @@ export function App() {
         else if (v.frame) vw.fitBounds(v.frame.min, v.frame.max);
       }, 60);
     },
-    [],
+    [model],
   );
   const openViewDef = useCallback(
     (v: ViewDef) => {
