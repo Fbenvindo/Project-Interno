@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { IfcAPI } from "web-ifc";
 import { exportPointsIfc, num, str } from "../src/core/ifcExport";
+import { pointVisuals, visualMesh } from "../src/core/mepScene";
 import { COMPONENTS, COMPONENT_BY_ID } from "../src/core/library";
 import { CoordinateSystem, invert, transformPoint } from "../src/core/math";
 import { ceilingPlane, computePlacement, countForSpacing, elevationFor, gridPoints, type SurfaceHit } from "../src/core/placement";
@@ -211,11 +212,16 @@ describe("exportação IFC", () => {
       expect(byTag("DF1")).toMatchObject({ ifcType: "IFCSENSOR", discipline: "incendio", storey: "1º Pavimento" });
       expect(byTag("EV1").discipline).toBe("hvac");
 
-      // Mesmas coordenadas IFC do ponto locado (tolerância de 1 mm).
+      // Mesma geometria do 3D do app (caixa, placa, modelo), no mesmo lugar (tolerância de 1 mm).
+      const visuals = pointVisuals(pts, []);
       for (const p of pts) {
         const el = out.elements.find((e) => e.globalId === p.guid)!;
+        const m = visualMesh(visuals.find((v) => v.id === p.id)!).positions;
+        const lo: Vec3 = [Infinity, Infinity, Infinity];
+        const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < m.length; i += 3) for (let k = 0; k < 3; k++) (lo[k] = Math.min(lo[k], m[i + k])), (hi[k] = Math.max(hi[k], m[i + k]));
         const got = out.coordinates.worldToIfc(center(el.bbox!));
-        const want = model.coordinates.worldToIfc(p.position);
+        const want = model.coordinates.worldToIfc(center({ min: lo, max: hi }));
         got.forEach((v, i) => expect(Math.abs(v - want[i])).toBeLessThan(0.001));
       }
       // Evaporadora na parede (normal −X): largura de 929 mm (Daikin FXAQ-ARVM) ao longo de Y do IFC.
