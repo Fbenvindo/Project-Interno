@@ -187,6 +187,11 @@ function isBaseOnly(input: PlanInput): boolean {
   );
 }
 
+/** O modelo cortado desta entrada já está pronto na memória? */
+export function hasBase(input: PlanInput): boolean {
+  return isBaseOnly(input) && mem.has(planBaseKey(input));
+}
+
 /**
  * Planta do modelo cortado: da memória, do disco (lida ao abrir o modelo) ou calculada e então
  * guardada. Entradas com instalações são sempre calculadas.

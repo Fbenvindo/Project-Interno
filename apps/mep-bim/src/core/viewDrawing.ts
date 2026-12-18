@@ -9,8 +9,8 @@ import { draftPrims, isDimensionDraft } from "./draft";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
 import type { TriangleMesh } from "./obb";
-import { boundsOf, buildPlan, mergePlanLayers, type DoorOverride } from "./plan/build";
-import { cachedBuildPlan } from "./plan/baseCache";
+import { boundsOf, buildPlan, mergePlanLayers, type DoorOverride, type PlanInput } from "./plan/build";
+import { cachedBuildPlan, hasBase } from "./plan/baseCache";
 import { applyGhost, type PlanDrawing } from "./plan/drawing";
 import { cropBounds, cropPrims, normalizeCrop } from "./plan/crop";
 import { buildSection } from "./plan/elevation";
@@ -80,6 +80,42 @@ function applyCrop(view: ViewDef, d: PlanDrawing | null): PlanDrawing | null {
   return { ...d, prims, bounds: bounds.min[0] < bounds.max[0] && bounds.min[1] < bounds.max[1] ? bounds : cb, autoAngle: d.autoAngle ?? viewAngle("auto", d.prims) };
 }
 
+/** Entrada do desenho-base (modelo cortado) de uma planta ou ampliação: a mesma do editor da planta. */
+function baseInput(view: ViewDef, ctx: ModelContext): PlanInput {
+  const noModel = underlayHidesModel(ctx.underlays, view.storey!);
+  return {
+    cs: ctx.cs,
+    storeyLevels: ctx.storeyLevels,
+    storey: view.storey!,
+    cutHeight: view.cutHeight ?? 1.2,
+    scale: view.scale,
+    disciplines: viewFilter(view, ctx.projectDisciplines).show,
+    labels: view.labels ?? DEFAULT_LABELS,
+    spaces: noModel ? [] : ctx.spaces,
+    range: planRangeOf(view, ctx.elements, ctx.storeyLevels),
+    elements: noModel ? [] : ctx.elements,
+    meshes: ctx.meshes,
+    points: [],
+    runs: [],
+    beams: beamOptions(view),
+    doors: ctx.doors,
+    roomLabels: false,
+  };
+}
+
+/**
+ * Deixa pronto (na memória e no disco) o modelo cortado de uma planta ou ampliação, para que a
+ * primeira abertura da vista ou da folha seja imediata. Devolve false se já estava pronto ou se a
+ * vista não tem modelo cortado.
+ */
+export function prewarmViewBase(view: ViewDef, full: ModelContext): boolean {
+  if ((view.kind !== "planta" && view.kind !== "ampliacao") || !view.storey) return false;
+  const input = baseInput(view, visibleContext(view, full));
+  if (!input.elements.length || hasBase(input)) return false;
+  cachedBuildPlan(input);
+  return true;
+}
+
 export function viewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
   const d = rawViewDrawing(view, full);
   return applyCrop(view, d && { ...d, prims: withTextOffsets(d.prims, view.textOffsets) });
@@ -135,7 +171,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
       range: planRangeOf(view, ctx.elements, ctx.storeyLevels),
     };
     // Modelo cortado (guardado enquanto o IFC não muda) e instalações, como no editor da planta.
-    const base = cachedBuildPlan({ ...common, elements: noModel ? [] : ctx.elements, meshes: ctx.meshes, points: [], runs: [], beams: beamOptions(view), doors: ctx.doors, roomLabels: false });
+    const base = cachedBuildPlan(baseInput(view, ctx));
     const mep = buildPlan({
       ...common,
       elements: [],

@@ -44,7 +44,7 @@ import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, turnsAngle, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
 import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, RANGE_AUTO, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
-import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
+import { newSheetId, prewarmViewBase, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
 import { sectionFrame } from "../../core/plan/elevation";
 import { DEFAULT_PLAN_KEY, floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
 import { newDraftId, setDimProjector } from "../../core/draft";
@@ -171,6 +171,10 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
+
+/** Plantas desenhadas em segundo plano (cabem na memória de plantas) e a pausa do usuário antes. */
+const PREWARM_MAX = 40;
+const PREWARM_IDLE_MS = 1500;
 
 export function App() {
   const viewerHost = useRef<HTMLDivElement>(null);
@@ -711,6 +715,54 @@ export function App() {
     return { result, drawings };
   }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
+  // Plantas prontas em segundo plano: depois de abrir o modelo, quando o usuário para de mexer, o
+  // modelo cortado de cada planta (pavimentos, vistas das folhas e de documentação) é desenhado uma
+  // a uma e guardado (memória e disco); a primeira troca de vista ou folha já abre pronta.
+  useEffect(() => {
+    const ctx = sheetCtx;
+    if (!ctx) return;
+    const seen = new Set<string>();
+    const queue: ViewDef[] = [];
+    const add = (v: ViewDef | null) => {
+      if (v && (v.kind === "planta" || v.kind === "ampliacao") && !seen.has(v.id) && queue.length < PREWARM_MAX) {
+        seen.add(v.id);
+        queue.push(v);
+      }
+    };
+    for (const f of floorEntries) add(floorPlanOf(store.views, "trabalho", "piso", f.storey, f.sub, f.levelLabel ?? undefined));
+    for (const sh of store.sheets) for (const vp of sh.viewports) add(resolveView(vp.viewId));
+    for (const v of docViews) add(v);
+    let lastInput = performance.now();
+    const touch = () => (lastInput = performance.now());
+    const evs = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const e of evs) window.addEventListener(e, touch, { passive: true });
+    let timer = 0;
+    let made = 0;
+    const step = () => {
+      // Só com o usuário parado há um tempo: cada planta pode levar alguns segundos.
+      const idle = performance.now() - lastInput;
+      if (idle < PREWARM_IDLE_MS) {
+        timer = window.setTimeout(step, PREWARM_IDLE_MS - idle + 50);
+        return;
+      }
+      const v = queue.shift();
+      if (!v) {
+        if (made) console.info(`Plantas prontas em segundo plano: ${made}`);
+        return;
+      }
+      try {
+        if (prewarmViewBase(v, ctx)) made++;
+      } catch (e) {
+        console.warn("Planta em segundo plano:", v.name, e);
+      }
+      timer = window.setTimeout(step, 30);
+    };
+    timer = window.setTimeout(step, PREWARM_IDLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      for (const e of evs) window.removeEventListener(e, touch);
+    };
+  }, [sheetCtx, floorEntries, docViews, store.views, store.sheets, resolveView]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
     async (docId: string): Promise<{ name: string; bytes: Uint8Array; contentType: string } | null> => {
