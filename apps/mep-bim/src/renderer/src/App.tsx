@@ -714,7 +714,7 @@ export function App() {
       revisions: revs,
       logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
     };
-    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption, legend: sheet.legend });
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption, legend: sheet.legend, legendCols: sheet.legendCols, legendAlign: sheet.legendAlign });
     return { result, drawings };
   }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);

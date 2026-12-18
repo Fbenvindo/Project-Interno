@@ -257,6 +257,9 @@ export interface SheetDef {
   caption?: import("./plan/sheet").CaptionAlign;
   /** Legenda e carimbo em coluna à direita (padrão) ou faixa no rodapé. */
   legend?: import("./plan/sheet").LegendPlacement;
+  /** Faixa no rodapé: número de colunas da legenda (ausente: automático) e alinhamento. */
+  legendCols?: number;
+  legendAlign?: import("./plan/sheet").LegendAlign;
 }
 
 let sheetSeq = 0;
