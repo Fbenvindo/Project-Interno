@@ -13,6 +13,7 @@ import type { SheetDef } from "../../../core/viewDrawing";
 import { DEFAULT_LABELS, primaryDisciplines, SECTION_LABEL, PLAN_TYPE_LABEL, type PlanType, type ViewDef } from "../../../core/views";
 import { isFloorPlanId, parseFloorPlanId, rangeOf } from "../../../core/views";
 import { detailDepthOf } from "../../../core/plan/levels";
+import type { ModelDisplay } from "../../../core/view3d";
 
 const SCALES = [10, 20, 25, 50, 75, 100, 125, 200];
 
@@ -31,6 +32,10 @@ interface Props {
   onShow3D?: () => void;
   /** Vista 3D: grava a câmera atual na vista. */
   onSaveCamera?: () => void;
+  /** Ampliação: cria uma vista 3D recortada pela região dela. */
+  onAmpliacao3D?: () => void;
+  /** Vista 3D: modelos (IFC principal e vínculos) com exibição ajustável só nesta vista. */
+  models3d?: { key: string; name: string }[];
   /** Plantas de trabalho: tipo de planta e vigas. */
   workDisplay: BeamFields;
   onWorkDisplay: (d: BeamFields) => void;
@@ -63,6 +68,54 @@ function BeamControls({ value, onChange, fixedType }: { value: BeamFields; onCha
           (L×A)
         </label>
       </div>
+    </>
+  );
+}
+
+/** Vista 3D: cada modelo simplificado ou renderizado e com transparência, só nesta vista. */
+function ModelsDisplay({ view, models, onChange }: { view: ViewDef; models: { key: string; name: string }[]; onChange: (v: ViewDef) => void }) {
+  const setModel = (key: string, d: ModelDisplay) => {
+    const next = { ...(view.models ?? {}) };
+    if (d.mode == null && d.transparency == null) delete next[key];
+    else next[key] = d;
+    onChange({ ...view, models: Object.keys(next).length ? next : undefined });
+  };
+  return (
+    <>
+      <div className="field-label">Modelos nesta vista</div>
+      {models.map((m) => {
+        const d = view.models?.[m.key] ?? {};
+        return (
+          <div key={m.key} className="model-display">
+            <div className="small" title={m.name}>
+              {m.name}
+            </div>
+            <div className="inline-row small">
+              <select
+                value={d.mode ?? ""}
+                onChange={(e) => setModel(m.key, { ...d, mode: (e.target.value || undefined) as ModelDisplay["mode"] })}
+                title="Simplificado: peças muito detalhadas mais leves. Renderizado: geometria completa (mais memória). Padrão: segue Modelo › Renderizar."
+              >
+                <option value="">Padrão</option>
+                <option value="simplificado">Simplificado</option>
+                <option value="renderizado">Renderizado</option>
+              </select>
+              <label title="Transparência do modelo nesta vista">
+                Transp.
+                <input
+                  type="range"
+                  min={0}
+                  max={95}
+                  step={5}
+                  value={d.transparency ?? 0}
+                  onChange={(e) => setModel(m.key, { ...d, transparency: Number(e.target.value) || undefined })}
+                />
+                <span className="num">{d.transparency ?? 0}%</span>
+              </label>
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -128,7 +181,7 @@ const isRect = (q: P2[]) => q.every((p, i) => {
   return Math.abs(p[0] - n[0]) < 1e-9 || Math.abs(p[1] - n[1]) < 1e-9;
 });
 
-export function VistaPanel({ view, shownRange, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, workDisplay, onWorkDisplay, underlayCount = 0, onUnderlays }: Props) {
+export function VistaPanel({ view, shownRange, storey, projectDisciplines, available, sheets, onChange, onAddToSheet, onShow3D, onSaveCamera, onAmpliacao3D, models3d, workDisplay, onWorkDisplay, underlayCount = 0, onUnderlays }: Props) {
   if (!view)
     return (
       <div className="vista-panel">
@@ -442,12 +495,19 @@ export function VistaPanel({ view, shownRange, storey, projectDisciplines, avail
             Ver o corte no 3D
           </button>
         )}
+        {view.kind === "ampliacao" && onAmpliacao3D && (
+          <button className="btn small" onClick={onAmpliacao3D} title="Nova vista 3D recortada pela região desta ampliação">
+            Criar vista 3D da ampliação
+          </button>
+        )}
         {view.kind === "3d" && onSaveCamera && (
           <button className="btn small" onClick={onSaveCamera} title="Grava a posição atual da câmera nesta vista">
             Salvar câmera atual
           </button>
         )}
       </div>
+
+      {view.kind === "3d" && models3d && models3d.length > 0 && <ModelsDisplay view={view} models={models3d} onChange={onChange} />}
 
       {
         <>

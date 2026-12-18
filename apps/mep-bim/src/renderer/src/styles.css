@@ -3503,3 +3503,10 @@ h3 {
   gap: 4px 10px;
   margin: 4px 0;
 }
+
+/* Vista 3D: exibição de cada modelo (simplificado/renderizado e transparência). */
+.model-display { margin: 4px 0 8px; }
+.model-display > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-display label { display: inline-flex; align-items: center; gap: 4px; }
+.model-display input[type="range"] { width: 80px; }
+.model-display .num { min-width: 30px; text-align: right; }
