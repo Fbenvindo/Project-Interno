@@ -245,6 +245,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showClearance = shows("area-livre");
   const showDims = shows("cotas");
   const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
+  // Caixas de passagem: só mudam com os trechos e pontos (a troca de vista não as refaz).
+  const boxes = useMemo(() => pullBoxes(runs, points, undefined, store.installSettings), [runs, points, store.installSettings]);
   const mepFull = useMemo(() => {
     if (isSection) {
       let prims = drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -264,7 +266,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         disciplines,
         labels,
         spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
-        boxes: pullBoxes(runs, points, undefined, store.installSettings),
+        boxes,
         installSettings: store.installSettings,
         drafts: drafts,
         draftView,
@@ -286,7 +288,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
+  }, [boxes, cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
   const crop = useMemo(() => {
