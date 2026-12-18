@@ -1,5 +1,6 @@
 // Prancha em SVG (milímetros): planta em escala, legenda e carimbo.
 // Formatos e margens conforme a NBR 10068 (série A, horizontal).
+import { dashPatternOf, dashPieces } from "./dash";
 import type { LegendItem, PlanDrawing, Prim, SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 import { fillTemplate, type TitleBlock } from "./titleBlock";
@@ -378,8 +379,17 @@ function customTitleBlock(tbDef: TitleBlock, box: { x: number; y: number; w: num
 
 function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
   const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
-  // Traço-ponto (mm de papel): traço de 6, espaços de 1,5 e ponto de 0,5.
-  const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="6 1.5 0.5 1.5"` : "dashed" in p && p.dashed ? ` stroke-dasharray="2 1"` : "";
+  const dash = "";
+  // Tracejado e traço-ponto: pedaços cheios com o padrão ajustado ao comprimento (começa e termina em traço).
+  const pattern = (p.t === "line" || p.t === "poly") && !(p.t === "poly" && p.weight <= 0) ? dashPatternOf(p) : null;
+  if (pattern && (p.t === "line" || p.t === "poly")) {
+    const pts = p.t === "line" ? [T(p.a), T(p.b)] : p.pts.map(T);
+    const d = dashPieces(pts, p.t === "poly" && p.closed, pattern)
+      .map((q) => `M${q.map((v) => `${f2(v[0])},${f2(v[1])}`).join("L")}`)
+      .join("");
+    const fill = p.t === "poly" && p.fill ? `<polygon points="${pts.map((v) => v.map(f2).join(",")).join(" ")}" fill="${p.fill}" stroke="none"${id}/>` : "";
+    return `${fill}<path d="${d}" fill="none" stroke="${p.color}" stroke-width="${p.weight}" stroke-linecap="butt" stroke-linejoin="round"${id}/>`;
+  }
   if (p.t === "line") {
     const [a, b] = [T(p.a), T(p.b)];
     return `<line x1="${f2(a[0])}" y1="${f2(a[1])}" x2="${f2(b[0])}" y2="${f2(b[1])}" stroke="${p.color}" stroke-width="${p.weight}" stroke-linecap="round"${dash}${id}/>`;

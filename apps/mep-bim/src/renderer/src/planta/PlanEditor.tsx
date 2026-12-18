@@ -31,6 +31,7 @@ import { draftDistance, isDraftId, type DimRef, type DraftEntity } from "../../.
 import type { PlanTool } from "./planTool";
 import { applyHalftone, viewFilter, viewMarkers, withCrop, type ViewDef } from "../../../core/views";
 import { annotationShown, type AnnotationKind } from "../../../core/visibility";
+import { dashPatternOf, dashPieces } from "../../../core/plan/dash";
 import { sectionGrids } from "../../../core/viewDrawing";
 import { visibleGrids } from "../../../core/grids";
 import { buildIsometric } from "../../../core/plan/isometric";
@@ -141,7 +142,9 @@ const f3 = (v: number) => (Math.round(v * 1000) / 1000).toString();
  * sem preenchimento seguidos da mesma peça e do mesmo estilo saem num só <path> (plantas com
  * layout têm dezenas de milhares deles: o navegador desenha muito mais rápido assim).
  */
-function primsToSvg(prims: Prim[]): string {
+function primsToSvg(prims: Prim[], scale = 50): string {
+  // Tracejados: padrão em mm de papel levado ao modelo pela escala da vista (m por mm).
+  const mm = scale / 1000;
   const P = ([x, y]: P2) => `${f3(x)},${f3(-y)}`;
   const px = (w: number) => Math.max(0.6, w * 4).toFixed(2);
   const out: string[] = [];
@@ -154,10 +157,29 @@ function primsToSvg(prims: Prim[]): string {
   };
   for (const p of prims) {
     const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
-    const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="18 6 3 6"` : "dashed" in p && p.dashed ? ` stroke-dasharray="6 4"` : "";
+    const dash = "";
+    // Tracejado e traço-ponto: pedaços cheios, começando e terminando em traço (padrão ajustado ao comprimento).
+    const pattern = (p.t === "line" || p.t === "poly") && !(p.t === "poly" && p.weight <= 0) ? dashPatternOf(p) : null;
     // Pedaço de preenchimento recortado (sem contorno): traço da cor do preenchimento esconde as emendas.
     const stroke = p.t === "poly" && p.weight <= 0 && p.fill ? `stroke="${p.fill}" vector-effect="non-scaling-stroke"` : `stroke="${p.color}" vector-effect="non-scaling-stroke"`;
-    const d = p.t === "line" ? `M${P(p.a)}L${P(p.b)}` : p.t === "poly" && !p.fill && p.pts.length > 1 ? `M${p.pts.map(P).join("L")}${p.closed ? "Z" : ""}` : null;
+    if (pattern && p.t === "poly" && p.fill) {
+      flush();
+      out.push(`<polygon points="${p.pts.map(P).join(" ")}" fill="${p.fill}" stroke="none"${id}/>`);
+    }
+    const d =
+      pattern && (p.t === "line" || p.t === "poly")
+        ? dashPieces(
+            p.t === "line" ? [p.a, p.b] : p.pts,
+            p.t === "poly" && p.closed,
+            pattern.map((v) => v * mm),
+          )
+            .map((q) => `M${q.map(P).join("L")}`)
+            .join("")
+        : p.t === "line"
+          ? `M${P(p.a)}L${P(p.b)}`
+          : p.t === "poly" && !p.fill && p.pts.length > 1
+            ? `M${p.pts.map(P).join("L")}${p.closed ? "Z" : ""}`
+            : null;
     if (d) {
       const key = `${stroke} stroke-width="${px((p as { weight?: number }).weight ?? 0)}"${dash}${id}`;
       if (key !== runKey) {
@@ -348,8 +370,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   }, [base, isSection, viewDef?.rotation, viewDef?.rotationTurns]);
   const baseShown = useMemo(() => transformPrims(base.prims, T), [base, T]);
   const mepShown = useMemo(() => transformPrims(mep.prims, T), [mep, T]);
-  const baseSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(baseShown, filter), ghost)), [baseShown, filter, ghost]);
-  const mepSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(mepShown, filter), ghost)), [mepShown, filter, ghost]);
+  const baseSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(baseShown, filter), ghost), SCALE), [baseShown, filter, ghost, SCALE]);
+  const mepSvg = useMemo(() => primsToSvg(applyGhost(applyHalftone(mepShown, filter), ghost), SCALE), [mepShown, filter, ghost, SCALE]);
   shownRef.current = { base: baseShown, mep: mepShown, T };
 
   // ---- Vista (zoom e deslocamento) -----------------------------------------------------
@@ -1474,7 +1496,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const toolSvg = planTool
     ? (() => {
         const px = metersPerPx();
-        let out = primsToSvg(transformPrims(planTool.preview(typedPoint(lenInput) ?? toolCursor?.p ?? null), T));
+        let out = primsToSvg(transformPrims(planTool.preview(typedPoint(lenInput) ?? toolCursor?.p ?? null), T), SCALE);
         for (const [o, q] of toolCursor?.guides ?? [])
           out += `<line x1="${f3(o[0])}" y1="${f3(-o[1])}" x2="${f3(q[0])}" y2="${f3(-q[1])}" stroke="#16a34a" stroke-width="1" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
         if (aids.track)
@@ -1544,7 +1566,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
           })}
         <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: toolSvg }} />
         {gripDraft && gripDrag && (
-          <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: primsToSvg(transformPrims(draftPrims(withGrip(gripDraft, gripDrag.key, gripDrag.p), SCALE).map((q) => ({ ...q, color: "#2563eb" })), T)) }} />
+          <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: primsToSvg(transformPrims(draftPrims(withGrip(gripDraft, gripDrag.key, gripDrag.p), SCALE).map((q) => ({ ...q, color: "#2563eb" })), T), SCALE) }} />
         )}
         {runGrips.map((g) => {
           const live = runGripDrag?.which === g.which ? runGripDrag : null;
