@@ -74,6 +74,8 @@ export interface LinkData {
   alignKey: string;
   /** Aviso do alinhamento (ex.: sem survey point). */
   warning: string | null;
+  /** Leva malhas do arquivo do vínculo para a cena do principal (ids e posição), como `meshes`. */
+  place(meshes: ElementMesh[]): ElementMesh[];
 }
 
 /** Ids de elementos dos vínculos: slot × 100.000.000 + expressID do arquivo de origem. */
@@ -132,7 +134,7 @@ export function prepareLink(
     const storey = bbox && levels.length ? storeyAt(bbox.min[1] + 0.05, levels) : e.storey;
     return { ...e, expressID: base + e.expressID, bbox, storey };
   });
-  const meshes = raw.meshes.map((m): ElementMesh => {
+  const placeOne = (m: ElementMesh): ElementMesh => {
     if (identity) return { ...m, expressID: base + m.expressID };
     const positions = new Float32Array(m.positions.length);
     const normals = new Float32Array(m.normals.length);
@@ -151,7 +153,9 @@ export function prepareLink(
       normals[i + 2] = n[2] / l;
     }
     return { ...m, expressID: base + m.expressID, positions, normals };
-  });
+  };
+  const place = (list: ElementMesh[]) => list.map(placeOne);
+  const meshes = place(raw.meshes);
   // Ambientes: contorno em coordenadas do projeto (passa pelo alinhamento); cotas para a cena do principal.
   const yToHost = (y: number) => host.coordinates.ifcToWorld([0, 0, ifcMap([0, 0, raw.coordinates.worldToIfc([0, y, 0])[2]])[2]])[1];
   const spaces = raw.spaces.map((s): Space => {
@@ -167,7 +171,7 @@ export function prepareLink(
     return [q[0], q[1]];
   };
   const grids = (raw.grids ?? []).map((g): GridAxis => ({ ...g, a: toHost(g.a), b: toHost(g.b), storey: null }));
-  return { id, slot, raw, elements, meshes, spaces, grids, alignKey: alignKey(align, hostMap), warning };
+  return { id, slot, raw, elements, meshes, spaces, grids, alignKey: alignKey(align, hostMap), warning, place };
 }
 
 export const alignKey = (a: LinkAlign, hostMap: MapConversion | null) =>

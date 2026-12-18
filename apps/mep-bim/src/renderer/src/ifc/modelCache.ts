@@ -5,6 +5,7 @@
 // (um registro por bloco, uma transação por vez), para não duplicar a memória ao gravar.
 import type { IfcData } from "../../../ifc/loadIfc";
 import { IFC_DATA_VERSION } from "../../../ifc/ifcDataVersion";
+import { EMPTY_GEOREF } from "../../../core/georef";
 import { chunkBytes, type MeshChunk } from "../../../ifc/meshChunks";
 
 const DB = "smarteasybim-modelos";
@@ -228,4 +229,34 @@ export async function cacheClear(): Promise<void> {
   } finally {
     db.close();
   }
+}
+
+// ---- Geometria completa das peças simplificadas (modo detalhado) ---------------------------
+
+/** Chave do detalhe de um modelo do cache. */
+export const detailKey = (key: string) => `${key}:detalhe`;
+
+/** Grava a geometria completa das peças simplificadas (pode ser chamada no worker). */
+export function cachePutDetail(key: string, name: string, detail: MeshChunk[]): Promise<CachePutResult> {
+  const empty: IfcData = {
+    schema: "",
+    unitToMeters: 1,
+    elements: [],
+    geometry: detail,
+    storeys: [],
+    storeyLevels: [],
+    spaces: [],
+    coordination: [],
+    georef: EMPTY_GEOREF,
+    systems: [],
+    propertyGroups: [],
+    propertiesOf: [],
+  };
+  return cachePut(detailKey(key), `${name} (detalhe)`, empty);
+}
+
+/** Geometria completa das peças simplificadas, ou null se não está no cache. */
+export async function cacheGetDetail(key: string): Promise<MeshChunk[] | null> {
+  const d = await cacheGet(detailKey(key));
+  return d ? d.geometry : null;
 }

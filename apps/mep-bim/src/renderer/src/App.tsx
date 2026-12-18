@@ -4,7 +4,8 @@ import { COMPONENT_BY_ID } from "../../core/library";
 import { pointProperties, pointToElement, type PlacedPoint } from "../../core/points";
 import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
-import type { LoadedModel } from "../../ifc/loadIfc";
+import type { ElementMesh, LoadedModel } from "../../ifc/loadIfc";
+import { meshesOfChunks } from "../../ifc/meshChunks";
 import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from "./ifc/ifcLoader";
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
@@ -23,7 +24,7 @@ import { cde as cdeApi, loadSession, type ServerDoc } from "./gestao/cdeClient";
 import { docFileName, modelDocMeta } from "../../core/cde";
 import { archDiscipline } from "../../core/arch";
 import { ifcBlockOf, linkSlotOf } from "../../ifc/federate";
-import { cacheClear, cacheList } from "./ifc/modelCache";
+import { cacheClear, cacheGetDetail, cacheList } from "./ifc/modelCache";
 import { deletedText, deleteSelection } from "./desenho/deleteSelection";
 import { desktop, openIfc } from "./platform";
 import { Viewer, type ColorMode } from "./viewer/Viewer";
@@ -1192,6 +1193,92 @@ export function App() {
       linkInScene.current.set(l.meta.id, { sig: sigOf(l.meta, l.data), ids: l.data.meshes.map((m) => m.expressID) });
     }
   }, [fedLinks]);
+
+  // ---- Modo detalhado (Renderizar) ------------------------------------------------------------
+  // Peças muito detalhadas do IFC (portas, louças, mobiliário…) entram simplificadas; ligado, o
+  // 3D troca essas peças pela geometria completa, lida do cache (a planta segue com a leve).
+  const [detailed, setDetailed] = useState(false);
+  /** Geometria completa lida do cache, por chave do modelo (só enquanto o modo está ligado). */
+  const detailCache = useRef(new Map<string, ElementMesh[] | null>());
+  /** Peças trocadas na cena: ids e como voltar à versão leve. */
+  const detailInScene = useRef<{ ids: number[]; restore: () => void }[]>([]);
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    for (const d of detailInScene.current) d.restore();
+    detailInScene.current = [];
+    if (!detailed || !hostModel) {
+      detailCache.current.clear();
+      return;
+    }
+    let cancelled = false;
+    const colorOf = (elements: ElementInfo[], forced?: Discipline) => {
+      const byId = new Map(elements.map((e) => [e.expressID, e]));
+      return (id: number) => {
+        const e = byId.get(id);
+        const c = DISCIPLINE_BY_ID[forced ?? e?.discipline ?? "outros"].color;
+        return e ? color3d(e, c) : c;
+      };
+    };
+    const sources = [
+      { key: hostModel.detailKey, place: (m: ElementMesh[]) => m, light: hostModel.meshes, color: colorOf(hostModel.elements), opacity: 1 },
+      ...fedLinks
+        .filter((l) => l.meta.visible)
+        .map((l) => ({
+          key: l.data.raw.detailKey,
+          place: l.data.place,
+          light: l.data.meshes,
+          color: colorOf(l.data.elements, l.meta.discipline !== "auto" ? l.meta.discipline : undefined),
+          opacity: l.meta.translucent ? 0.3 : 1,
+        })),
+    ];
+    void (async () => {
+      setProgress("Carregando a geometria completa");
+      let swapped = 0;
+      let missing = 0;
+      for (const src of sources) {
+        if (!src.key) {
+          missing++;
+          continue;
+        }
+        if (!detailCache.current.has(src.key)) {
+          const chunks = await cacheGetDetail(src.key);
+          detailCache.current.set(src.key, chunks ? meshesOfChunks(chunks) : null);
+        }
+        if (cancelled) return;
+        const full = detailCache.current.get(src.key);
+        if (full === null) {
+          missing++;
+          continue;
+        }
+        if (!full?.length) continue;
+        const placed = src.place(full);
+        const ids = placed.map((m) => m.expressID);
+        const idSet = new Set(ids);
+        const light = src.light.filter((m) => idSet.has(m.expressID));
+        viewer.removeModelMeshes(ids);
+        viewer.addModelMeshes(placed, src.color, src.opacity);
+        swapped += ids.length;
+        detailInScene.current.push({
+          ids,
+          restore: () => {
+            viewer.removeModelMeshes(ids);
+            viewer.addModelMeshes(light, src.color, src.opacity);
+          },
+        });
+      }
+      setProgress(null);
+      files.setMessage(
+        missing
+          ? `Modo detalhado: ${swapped} peça(s) com a geometria completa. ${missing} modelo(s) sem a geometria completa no cache: abra o IFC de novo com o cache ligado para gerá-la.`
+          : `Modo detalhado: ${swapped} peça(s) com a geometria completa (mais memória). Desligue em Modelo › Renderizar para voltar à versão leve.`,
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailed, hostModel, fedLinks]);
   useEffect(() => {
     if (!hostModel) linkInScene.current.clear();
   }, [hostModel]);
@@ -1471,6 +1558,9 @@ export function App() {
           return setTheme("escuro");
         case "cores":
           return setColorMode((m) => (m === "disciplina" ? "ifc" : "disciplina"));
+        case "renderizar":
+          setView("3d");
+          return setDetailed((d) => !d);
         case "vistaPlanta":
           return setView("planta");
         case "vista3d":
@@ -1511,6 +1601,7 @@ export function App() {
     temaClaro: theme === "claro",
     temaEscuro: theme === "escuro",
     cores: colorMode === "disciplina",
+    renderizar: detailed,
     vistaPlanta: view === "planta",
     vista3d: view === "3d",
     corte: view === "3d" && (sectionOpen || sectionActive),

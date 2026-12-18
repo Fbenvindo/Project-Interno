@@ -31,6 +31,7 @@ import type { GridAxis } from "../core/grids";
 import type { BBox, ElementInfo, PropertyGroup, PropertyValue, Vec3 } from "../core/types";
 import { compoundToDegrees, EMPTY_GEOREF, type Georef } from "../core/georef";
 import { MeshChunkBuilder, meshesOfChunks, type MeshChunk, type MeshPart } from "./meshChunks";
+import { keepsFullGeometry, simplifyMesh, SIMPLIFY_DEFAULT, type SimplifyOptions } from "./simplify";
 
 export interface ElementMesh {
   expressID: number;
@@ -62,6 +63,11 @@ export interface LoadedModel {
   /** Ponto base (IfcSite), survey point (IfcMapConversion), sistema de referência e norte verdadeiro. */
   georef: Georef;
   systems: string[];
+  /**
+   * Chave do modelo no cache: com ela o modo detalhado (Renderizar) lê a geometria completa das
+   * peças que entraram simplificadas. Sem cache, null.
+   */
+  detailKey?: string | null;
   getProperties(expressID: number): PropertyGroup[];
   close(): void;
 }
@@ -78,6 +84,11 @@ export interface IfcData {
   elements: ElementInfo[];
   /** Malhas de todos os elementos em blocos de tamanho limitado (rápidos de transferir e guardar). */
   geometry: MeshChunk[];
+  /**
+   * Geometria completa das peças que entraram simplificadas em `geometry` (famílias muito
+   * detalhadas). Não vai para a interface: fica no cache para o modo detalhado (Renderizar).
+   */
+  detail?: MeshChunk[];
   storeys: string[];
   storeyLevels: StoreyLevel[];
   spaces: Space[];
@@ -118,7 +129,7 @@ export function modelFromData(d: IfcData): LoadedModel {
 
 /** Abre o modelo e extrai tudo o que o app precisa. `api` já deve estar inicializada. */
 export function loadIfc(api: IfcAPI, bytes: Uint8Array, onProgress: ProgressFn = () => {}): LoadedModel {
-  return modelFromData(extractIfc(api, bytes, onProgress));
+  return modelFromData(extractIfc(api, bytes, onProgress, { keepDetail: false }));
 }
 
 
@@ -130,7 +141,14 @@ const SYSTEM_GROUP_TYPES = new Set(["IFCSYSTEM", "IFCDISTRIBUTIONSYSTEM", "IFCDI
  * ser um objeto { bytes }: depois de o web-ifc ler o arquivo, a referência é solta (num IFC
  * de 1 GB isso libera 1 GB enquanto a geometria é gerada).
  */
-export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array | null }, onProgress: ProgressFn = () => {}): IfcData {
+export function extractIfc(
+  api: IfcAPI,
+  input: Uint8Array | { bytes: Uint8Array | null },
+  onProgress: ProgressFn = () => {},
+  opts: { simplify?: SimplifyOptions | false; keepDetail?: boolean } = {},
+): IfcData {
+  const simplifyOpts = opts.simplify === false ? null : (opts.simplify ?? SIMPLIFY_DEFAULT);
+  const keepDetail = opts.keepDetail ?? true;
   onProgress("Lendo arquivo IFC", 0);
   const holder = input instanceof Uint8Array ? { bytes: input as Uint8Array | null } : input;
   const modelID = api.OpenModel(holder.bytes!, { COORDINATE_TO_ORIGIN: true, CIRCLE_SEGMENTS: 16 });
@@ -167,11 +185,21 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     return { expressID: flat.expressID, ...merge(pieces), color: color as ElementMesh["color"] };
   };
   const builder = new MeshChunkBuilder();
+  // Peças muito detalhadas entram simplificadas; a geometria completa delas fica à parte (detalhe).
+  const detail = simplifyOpts && keepDetail ? new MeshChunkBuilder() : null;
+  const fullBBox = new Map<number, BBox | null>();
   const t0 = Date.now();
   let lastReport = 0;
   api.StreamAllMeshes(modelID, (flat) => {
     const { color, parts } = partsOf(flat);
-    builder.add(flat.expressID, color, parts);
+    let tris = 0;
+    for (const p of parts) tris += p.index.length / 3;
+    const simple = simplifyOpts && tris > simplifyOpts.maxTris && !keepsFullGeometry(typeName(flat.expressID)) ? simplifyParts(parts, simplifyOpts) : null;
+    if (simple) {
+      fullBBox.set(flat.expressID, partsBBox(parts));
+      builder.add(flat.expressID, color, [simple]);
+      detail?.add(flat.expressID, color, parts);
+    } else builder.add(flat.expressID, color, parts);
     const now = Date.now();
     if (now - lastReport > 400) {
       lastReport = now;
@@ -180,6 +208,7 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     }
   });
   const geometry = builder.done();
+  const detailGeometry = detail?.done();
   const meshes = meshesOfChunks(geometry);
 
   // ---- Unidades e coordenadas ------------------------------------------------
@@ -447,7 +476,8 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     }
     const discipline = isBuildingElement ? preliminary : classifyDiscipline({ ifcType, predefinedType, systems });
     const category = getCategory(ifcType);
-    const bbox = computeBBox(mesh.positions);
+    // Peça simplificada: a caixa é a da geometria completa (a leve pode encolher alguns mm).
+    const bbox = fullBBox.get(mesh.expressID) ?? computeBBox(mesh.positions);
     systems.forEach((s) => systemNames.add(s.name));
 
     elements.push({
@@ -579,6 +609,7 @@ export function extractIfc(api: IfcAPI, input: Uint8Array | { bytes: Uint8Array 
     unitToMeters,
     elements,
     geometry,
+    ...(detailGeometry?.length ? { detail: detailGeometry } : {}),
     storeys,
     storeyLevels,
     spaces,
@@ -826,4 +857,51 @@ function computeBBox(positions: Float32Array): BBox | null {
     }
   }
   return { min, max };
+}
+
+/**
+ * Partes de uma peça simplificadas uma a uma (cada uma com a célula limitada pela própria
+ * espessura: o vidro fino de uma porta não some junto com o batente). Partes pequenas ficam como
+ * estão. null se a peça não reduz.
+ */
+function simplifyParts(parts: MeshPart[], o: SimplifyOptions): MeshPart | null {
+  let total = 0;
+  for (const p of parts) total += p.index.length / 3;
+  const pieces: { pos: Float32Array; nor: Float32Array; idx: Uint32Array }[] = [];
+  let reduced = 0;
+  for (const p of parts) {
+    const t = transform(p.verts, Array.from(p.matrix ?? IDENTITY16));
+    const idx = Uint32Array.from(p.index);
+    const tris = idx.length / 3;
+    // Orçamento da parte proporcional ao seu peso na peça.
+    const r = tris > 64 ? simplifyMesh(t.pos, idx, { ...o, maxTris: Math.max(32, Math.round((o.maxTris * tris) / total)) }) : null;
+    if (r) {
+      reduced += tris - r.indices.length / 3;
+      pieces.push({ pos: r.positions, nor: r.normals, idx: r.indices });
+    } else pieces.push({ ...t, idx });
+  }
+  if (!reduced) return null;
+  const m = merge(pieces);
+  const n = m.positions.length / 3;
+  const verts = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    verts[i * 6] = m.positions[i * 3];
+    verts[i * 6 + 1] = m.positions[i * 3 + 1];
+    verts[i * 6 + 2] = m.positions[i * 3 + 2];
+    verts[i * 6 + 3] = m.normals[i * 3];
+    verts[i * 6 + 4] = m.normals[i * 3 + 1];
+    verts[i * 6 + 5] = m.normals[i * 3 + 2];
+  }
+  return { verts, index: m.indices };
+}
+
+/** Caixa das partes já transformadas para o mundo. */
+function partsBBox(parts: MeshPart[]): BBox | null {
+  let box: BBox | null = null;
+  for (const p of parts) {
+    const b = computeBBox(transform(p.verts, Array.from(p.matrix ?? IDENTITY16)).pos);
+    if (!b) continue;
+    box = box ? { min: [0, 1, 2].map((k) => Math.min(box!.min[k], b.min[k])) as Vec3, max: [0, 1, 2].map((k) => Math.max(box!.max[k], b.max[k])) as Vec3 } : b;
+  }
+  return box;
 }
