@@ -72,6 +72,39 @@ export class Viewer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
+  /**
+   * Vista axonométrica (sem perspectiva): câmera ortográfica que acompanha a de perspectiva (a
+   * órbita e o zoom continuam nela); a altura vista é a do campo de visão na distância do alvo.
+   */
+  private orthoCam = new THREE.OrthographicCamera();
+  private axo = false;
+  private viewCam(): THREE.Camera {
+    if (!this.axo) return this.camera;
+    const o = this.orthoCam;
+    const dist = Math.max(0.01, this.camera.position.distanceTo(this.controls.target));
+    const h = 2 * dist * Math.tan((this.camera.fov * Math.PI) / 360);
+    const w = h * this.camera.aspect;
+    o.left = -w / 2;
+    o.right = w / 2;
+    o.top = h / 2;
+    o.bottom = -h / 2;
+    o.near = -dist * 20 - 200;
+    o.far = dist * 50 + 2000;
+    o.position.copy(this.camera.position);
+    o.quaternion.copy(this.camera.quaternion);
+    o.updateProjectionMatrix();
+    o.updateMatrixWorld();
+    return o;
+  }
+  /** Perspectiva (padrão) ou axonométrica (sem perspectiva, com escala na folha). */
+  setAxonometric(on: boolean) {
+    if (this.axo === on) return;
+    this.axo = on;
+    this.requestRender();
+  }
+  isAxonometric() {
+    return this.axo;
+  }
   private controls: OrbitControls;
   private modelGroup = new THREE.Group();
   private pointsGroup = new THREE.Group();
@@ -232,7 +265,7 @@ export class Viewer {
       "pointerdown",
       (e) => {
         if (e.button !== 2 || e.target !== canvas || this.placement || this.measureMode) return;
-        this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.camera);
+        this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.viewCam());
         // O primeiro objeto visível sob o cursor tem de ser o ponto/trecho (não algo atrás de uma laje).
         const targets = [...this.pointsGroup.children, ...this.runsGroup.children, ...this.modelGroup.children].filter(
           (o) => o.visible && (o as THREE.Mesh).material !== this.ghostMaterial,
@@ -695,7 +728,7 @@ export class Viewer {
       let sy1 = -Infinity;
       let behind = false;
       for (let i = 0; i < 8; i++) {
-        v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(m.matrixWorld).project(this.camera);
+        v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(m.matrixWorld).project(this.viewCam());
         if (v.z > 1) behind = true;
         const px = r.left + ((v.x + 1) / 2) * r.width;
         const py = r.top + ((1 - v.y) / 2) * r.height;
@@ -772,7 +805,7 @@ export class Viewer {
    * (num plano de frente para a câmera). Com o ortogonal (ORTO, ou Shift), fica no eixo dominante. Arredonda ao passo (PASSO) ou a 1 mm.
    */
   private moveDelta(start: THREE.Vector3, e: PointerEvent): Vec3 {
-    this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.camera);
+    this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.viewCam());
     const ray = this.raycaster.ray;
     const g = this.moveStep > 0 ? this.moveStep : 0.001;
     const r = (v: number) => Math.round(Math.round(v / g) * g * 1e6) / 1e6;
@@ -821,7 +854,7 @@ export class Viewer {
 
   /** Posição na tela (px, coordenadas do cliente) de um ponto da cena. */
   toScreen(p: Vec3): { x: number; y: number } {
-    const v = new THREE.Vector3(...p).project(this.camera);
+    const v = new THREE.Vector3(...p).project(this.viewCam());
     const rect = this.renderer.domElement.getBoundingClientRect();
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
@@ -835,7 +868,14 @@ export class Viewer {
    * Imagem de uma vista 3D (câmera, recortes e elementos visíveis), sem mudar a vista atual.
    * Devolve o PNG e a proporção largura/altura.
    */
-  snapshotView(v: { eye?: Vec3; target?: Vec3; frame?: { min: Vec3; max: Vec3 }; clip?: { normal: Vec3; point: Vec3 }[]; visible?: Set<number> | null }): { href: string; aspect: number } {
+  snapshotView(v: { eye?: Vec3; target?: Vec3; frame?: { min: Vec3; max: Vec3 }; clip?: { normal: Vec3; point: Vec3 }[]; visible?: Set<number> | null; axonometric?: boolean }): {
+    href: string;
+    aspect: number;
+    /** Axonométrica: largura da imagem no modelo (m), para a escala na folha. */
+    worldWidth?: number;
+  } {
+    const axo = this.axo;
+    this.axo = !!v.axonometric;
     const pos = this.camera.position.clone();
     const tgt = this.controls.target.clone();
     const near = this.camera.near;
@@ -852,9 +892,11 @@ export class Viewer {
     if (v.eye && v.target) this.setView(v.eye, v.target);
     else if (v.frame) this.fitBounds(v.frame.min, v.frame.max);
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.viewCam());
     const href = this.renderer.domElement.toDataURL("image/png");
     const aspect = this.renderer.domElement.width / Math.max(1, this.renderer.domElement.height);
+    const worldWidth = this.axo ? this.orthoCam.right - this.orthoCam.left : undefined;
+    this.axo = axo;
     // Restaura a vista.
     this.camera.position.copy(pos);
     this.controls.target.copy(tgt);
@@ -866,11 +908,11 @@ export class Viewer {
     this.applyClip();
     if (v.visible !== undefined) this.setVisible(vis);
     this.requestRender();
-    return { href, aspect };
+    return { href, aspect, worldWidth };
   }
 
   screenshot(): string {
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.viewCam());
     return this.renderer.domElement.toDataURL("image/png");
   }
 
@@ -1065,7 +1107,7 @@ export class Viewer {
 
   /** Superfície do modelo e objeto do app sob o cursor, mais o raio da câmera. */
   private probe(clientX: number, clientY: number): { hit: SurfaceHit | null; ctx: PointerContext } {
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.viewCam());
     const { origin, direction } = this.raycaster.ray;
     const modelHit = this.raycaster.intersectObjects(this.pickTargets(), false).find((h) => !this.clipped(h.point));
     const n = modelHit && this.worldNormal(modelHit);
@@ -1142,7 +1184,7 @@ export class Viewer {
   }
 
   private pick(clientX: number, clientY: number): number | null {
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.viewCam());
     const targets = [...this.pointsGroup.children, ...this.runsGroup.children, ...this.modelGroup.children].filter(
       (o) => o.visible && (o as THREE.Mesh).material !== this.ghostMaterial,
     );
@@ -1234,7 +1276,7 @@ export class Viewer {
     const changed = this.controls.update();
     if (this.needsRender || changed) {
       this.needsRender = false;
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.viewCam());
       this.placeMeasureLabels();
       for (const cb of this.cameraListeners) cb();
     }
@@ -1301,7 +1343,7 @@ export class Viewer {
     const cx = (a.x + e.clientX) / 2;
     const cy = (a.y + e.clientY) / 2;
     // Novo centro: o modelo sob o centro da janela (ou o plano do alvo atual).
-    this.raycaster.setFromCamera(this.ndc(cx, cy), this.camera);
+    this.raycaster.setFromCamera(this.ndc(cx, cy), this.viewCam());
     const hit = this.raycaster.intersectObjects(this.pickTargets(), false).find((x) => !this.clipped(x.point));
     const forward = this.controls.target.clone().sub(this.camera.position).normalize();
     let center: THREE.Vector3;
@@ -1341,7 +1383,7 @@ export class Viewer {
 
   /** Ponto do modelo sob o cursor; encaixa em vértices e meios de arestas do triângulo atingido (até 14 px). */
   private measureSnap(clientX: number, clientY: number): { p: Vec3; snapped: boolean } | null {
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.viewCam());
     const targets = [...this.modelGroup.children, ...this.pointsGroup.children, ...this.runsGroup.children].filter((o) => o.visible && (o as THREE.Mesh).material !== this.ghostMaterial);
     const hit = this.raycaster.intersectObjects(targets, false).find((h) => !this.clipped(h.point));
     if (!hit) return null;
@@ -1413,7 +1455,7 @@ export class Viewer {
     if (!this.measureLabels.length) return;
     const r = this.renderer.domElement.getBoundingClientRect();
     for (const { el, p } of this.measureLabels) {
-      const v = p.clone().project(this.camera);
+      const v = p.clone().project(this.viewCam());
       const visible = v.z < 1 && Math.abs(v.x) <= 1.2 && Math.abs(v.y) <= 1.2;
       el.style.display = visible ? "" : "none";
       el.style.left = `${((v.x + 1) / 2) * r.width}px`;

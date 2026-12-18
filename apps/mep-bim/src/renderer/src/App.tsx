@@ -351,7 +351,7 @@ export function App() {
   const newFlowRef = useRef<(sys?: FlowSystem) => void>(() => {});
   const [sheetId, setSheetId] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
-  const [snapshots, setSnapshots] = useState<Map<string, { href: string; aspect: number }>>(() => new Map());
+  const [snapshots, setSnapshots] = useState<Map<string, { href: string; aspect: number; worldWidth?: number }>>(() => new Map());
   /** Vista pelo id (as plantas de documentação existem mesmo sem terem sido alteradas). */
   const resolveView = useCallback(
     (id: string): ViewDef | null => store.views.find((v) => v.id === id) ?? floorPlanOfId(store.views, id),
@@ -666,7 +666,9 @@ export function App() {
       if (!v) continue;
       if (v.kind === "3d") {
         const snap = snapshots.get(v.id);
-        vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { ...snap, widthMm: vp.widthMm ?? 150 } : undefined, pos: vp.pos });
+                // Axonométrica: o tamanho na folha vem da escala da vista (largura da imagem no modelo).
+        const widthMm = v.projection === "axonometrica" && snap?.worldWidth ? (snap.worldWidth * 1000) / v.scale : (vp.widthMm ?? 150);
+        vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { href: snap.href, aspect: snap.aspect, widthMm } : undefined, pos: vp.pos });
         continue;
       }
       let hit = cache.byView.get(v.id);
@@ -2006,6 +2008,11 @@ export function App() {
     if (store.sheets.length) setSheetId(store.sheets[0].id);
     else if (storey) setSheetId(newSheet([docPlanOf(store.views, storey).id]).id);
   }, [view, model, activeSheet, store.sheets, storey, store.views, newSheet]);
+  // Vista 3D aberta: perspectiva ou axonométrica.
+  const axoOpen = view === "3d" && view3dDef?.projection === "axonometrica";
+  useEffect(() => {
+    viewerRef.current?.setAxonometric(axoOpen);
+  }, [axoOpen]);
   // Imagens das vistas 3D colocadas na folha.
   useEffect(() => {
     if (view !== "prancha" || !activeSheet || !viewerRef.current) return;
@@ -2028,7 +2035,7 @@ export function App() {
       const vv = box ? { ...v, clip: box.clip, frame: box.frame } : v;
       const f = viewFilter(v, store.disciplines);
       const visible = v.section === "documentacao" ? new Set(allElements.filter((e) => f.show.has(e.discipline)).map((e) => e.expressID)) : null;
-      setSnapshots((m) => new Map(m).set(v.id, viewerRef.current!.snapshotView({ ...vv, visible })));
+      setSnapshots((m) => new Map(m).set(v.id, viewerRef.current!.snapshotView({ ...vv, visible, axonometric: v.projection === "axonometrica" })));
     }, 80);
     return () => clearTimeout(t);
   }, [view, activeSheet, resolveView, snapshots, store.disciplines, allElements, snapView, appliedModelsKey, model]);

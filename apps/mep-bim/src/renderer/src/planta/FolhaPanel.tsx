@@ -226,11 +226,11 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             return (
               <li key={vp.viewId}>
                 <button className="link grow vb-open" onClick={() => onOpenView(vp.viewId)} title="Abrir a vista">
-                  {v ? v.name : `(vista removida ou de trabalho)`} {v && <span className="muted">· {v.kind === "3d" ? "3D" : `1:${v.scale}`}</span>}
+                  {v ? v.name : `(vista removida ou de trabalho)`} {v && <span className="muted">· {v.kind === "3d" && v.projection !== "axonometrica" ? "3D" : `1:${v.scale}`}</span>}
                 </button>
                 {v?.kind === "3d" && (
                   <>
-                    <input
+                    {v.projection !== "axonometrica" && <input
                       className="narrow"
                       type="number"
                       min={30}
@@ -238,7 +238,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                       value={vp.widthMm ?? 150}
                       title="Largura da imagem na folha (mm)"
                       onChange={(e) => updateVp(vp.viewId, { widthMm: Math.max(30, Number(e.target.value) || 150) })}
-                    />
+                    />}
                     <button className="link" title="Atualizar a imagem da vista 3D" onClick={() => onRefreshImage(vp.viewId)}>
                       ⟳
                     </button>
