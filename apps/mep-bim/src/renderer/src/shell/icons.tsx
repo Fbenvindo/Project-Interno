@@ -42,6 +42,13 @@ const P: Record<string, ReactNode> = {
     </>
   ),
   lua: <path d="M20 14.5 A8 8 0 1 1 9.5 4 A6.5 6.5 0 0 0 20 14.5 Z" />,
+  renderizar: (
+    <>
+      <path d="M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z" />
+      <path d="M4 7.5 L12 12 L20 7.5 M12 12 V21" />
+      <path d="M17.5 2.5 l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" />
+    </>
+  ),
   cores: (
     <>
       <circle cx="8" cy="9" r="4" />

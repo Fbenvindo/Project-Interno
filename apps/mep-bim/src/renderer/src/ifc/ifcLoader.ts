@@ -47,10 +47,14 @@ function getWorker(): Worker | null {
       const p = pending.get(msg.id);
       if (!p) return;
       if (msg.type === "progress") p.progress(msg.stage, msg.fraction);
-      else {
+      else if (msg.type === "detail") {
+        // Geometria completa gravada pelo leitor: agora ele pode ser trocado.
+        detailSaving.delete(msg.id);
+        recycleWorker();
+      } else {
         pending.delete(msg.id);
         if (msg.type === "done") {
-          p.resolve({ model: modelFromData(msg.data), info: { fromCache: msg.fromCache, ms: msg.ms } });
+          p.resolve({ model: { ...modelFromData(msg.data), detailKey: msg.modelKey }, info: { fromCache: msg.fromCache, ms: msg.ms } });
           // Grava no cache em segundo plano, bloco a bloco, depois de o modelo aparecer.
           const key = msg.cacheKey;
           if (key) {
@@ -63,7 +67,8 @@ function getWorker(): Worker | null {
         } else p.reject(new Error(msg.message));
         // O WebAssembly do leitor não devolve memória: depois de processar um IFC (ou de um
         // erro, que pode deixá-lo inutilizável), o leitor é trocado por um novo.
-        if (msg.type === "error" || !msg.fromCache) recycleWorker();
+        if (msg.type === "done" && msg.detailPending) detailSaving.add(msg.id);
+        else if (msg.type === "error" || !msg.fromCache) recycleWorker();
       }
     };
     worker.onmessageerror = () => {
@@ -87,8 +92,11 @@ function getWorker(): Worker | null {
   return worker;
 }
 
+/** Leituras cuja geometria completa o leitor ainda está gravando no cache. */
+const detailSaving = new Set<number>();
+
 function recycleWorker() {
-  if (pending.size || !worker) return;
+  if (pending.size || detailSaving.size || !worker) return;
   worker.terminate();
   worker = null;
   setTimeout(() => {

@@ -4,7 +4,8 @@ import { COMPONENT_BY_ID } from "../../core/library";
 import { pointProperties, pointToElement, type PlacedPoint } from "../../core/points";
 import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
-import type { LoadedModel } from "../../ifc/loadIfc";
+import type { ElementMesh, LoadedModel } from "../../ifc/loadIfc";
+import { meshesOfChunks } from "../../ifc/meshChunks";
 import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from "./ifc/ifcLoader";
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
@@ -23,7 +24,7 @@ import { cde as cdeApi, loadSession, type ServerDoc } from "./gestao/cdeClient";
 import { docFileName, modelDocMeta } from "../../core/cde";
 import { archDiscipline } from "../../core/arch";
 import { ifcBlockOf, linkSlotOf } from "../../ifc/federate";
-import { cacheClear, cacheList } from "./ifc/modelCache";
+import { cacheClear, cacheGetDetail, cacheList } from "./ifc/modelCache";
 import { deletedText, deleteSelection } from "./desenho/deleteSelection";
 import { desktop, openIfc } from "./platform";
 import { Viewer, type ColorMode } from "./viewer/Viewer";
@@ -43,7 +44,8 @@ import { boundsOf } from "../../core/plan/build";
 import { displayTransform, transformPrims, turnsAngle, viewAngle } from "../../core/plan/orient";
 import type { PlanDrawing } from "../../core/plan/drawing";
 import { BUILTIN_3D_PREFIX, beamOptions, PLAN_TYPE_LABEL, docPlanOf, floorPlanOf, floorPlanOfId, isFloorPlanId, newViewId, nextViewName, parseFloorPlanId, RANGE_AUTO, rangeOf, viewFilter, withCrop, type PlanType, type ViewDef } from "../../core/views";
-import { newSheetId, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
+import { newSheetId, prewarmViewBase, viewDrawing, viewSubtitle, viewTitle, type ModelContext, type SheetDef } from "../../core/viewDrawing";
+import { ampliacaoBox, HOST_MODEL_KEY, modelDisplayOf } from "../../core/view3d";
 import { sectionFrame } from "../../core/plan/elevation";
 import { DEFAULT_PLAN_KEY, floorKey, parseFloorKey, parsePlanKey, PLAN_PREFIX, VistasBrowser, type FloorEntry } from "./shell/VistasBrowser";
 import { newDraftId, setDimProjector } from "../../core/draft";
@@ -170,6 +172,10 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
+
+/** Plantas desenhadas em segundo plano (cabem na memória de plantas) e a pausa do usuário antes. */
+const PREWARM_MAX = 40;
+const PREWARM_IDLE_MS = 1500;
 
 export function App() {
   const viewerHost = useRef<HTMLDivElement>(null);
@@ -710,6 +716,54 @@ export function App() {
     return { result, drawings };
   }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
+  // Plantas prontas em segundo plano: depois de abrir o modelo, quando o usuário para de mexer, o
+  // modelo cortado de cada planta (pavimentos, vistas das folhas e de documentação) é desenhado uma
+  // a uma e guardado (memória e disco); a primeira troca de vista ou folha já abre pronta.
+  useEffect(() => {
+    const ctx = sheetCtx;
+    if (!ctx) return;
+    const seen = new Set<string>();
+    const queue: ViewDef[] = [];
+    const add = (v: ViewDef | null) => {
+      if (v && (v.kind === "planta" || v.kind === "ampliacao") && !seen.has(v.id) && queue.length < PREWARM_MAX) {
+        seen.add(v.id);
+        queue.push(v);
+      }
+    };
+    for (const f of floorEntries) add(floorPlanOf(store.views, "trabalho", "piso", f.storey, f.sub, f.levelLabel ?? undefined));
+    for (const sh of store.sheets) for (const vp of sh.viewports) add(resolveView(vp.viewId));
+    for (const v of docViews) add(v);
+    let lastInput = performance.now();
+    const touch = () => (lastInput = performance.now());
+    const evs = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const e of evs) window.addEventListener(e, touch, { passive: true });
+    let timer = 0;
+    let made = 0;
+    const step = () => {
+      // Só com o usuário parado há um tempo: cada planta pode levar alguns segundos.
+      const idle = performance.now() - lastInput;
+      if (idle < PREWARM_IDLE_MS) {
+        timer = window.setTimeout(step, PREWARM_IDLE_MS - idle + 50);
+        return;
+      }
+      const v = queue.shift();
+      if (!v) {
+        if (made) console.info(`Plantas prontas em segundo plano: ${made}`);
+        return;
+      }
+      try {
+        if (prewarmViewBase(v, ctx)) made++;
+      } catch (e) {
+        console.warn("Planta em segundo plano:", v.name, e);
+      }
+      timer = window.setTimeout(step, 30);
+    };
+    timer = window.setTimeout(step, PREWARM_IDLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      for (const e of evs) window.removeEventListener(e, touch);
+    };
+  }, [sheetCtx, floorEntries, docViews, store.views, store.sheets, resolveView]);
   /** Arquivo de um documento para o CDE: folha em PDF (no navegador, SVG) ou o IFC da disciplina. */
   const makeCdeFile = useCallback(
     async (docId: string): Promise<{ name: string; bytes: Uint8Array; contentType: string } | null> => {
@@ -1169,10 +1223,14 @@ export function App() {
 
   // Malhas dos vínculos na cena: entram quando visíveis; mudanças de disciplina/transparência recriam.
   const linkInScene = useRef(new Map<string, { sig: string; ids: number[] }>());
+  // Vista 3D aberta: exibição de cada modelo só nela (simplificado/renderizado e transparência).
+  const viewModelsKey = view === "3d" ? JSON.stringify(view3dDef?.models ?? null) : "null";
+  const viewModels = useMemo<Pick<ViewDef, "models">>(() => ({ models: JSON.parse(viewModelsKey) ?? undefined }), [viewModelsKey]);
+  const linkOpacity = useCallback((m: LinkMeta) => modelDisplayOf(viewModels, m.id, { detailed: false, opacity: m.translucent ? 0.3 : 1 }).opacity, [viewModels]);
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    const sigOf = (m: LinkMeta, d: LinkData) => `${d.slot}|${m.discipline}|${m.translucent}|${d.alignKey}`;
+    const sigOf = (m: LinkMeta, d: LinkData) => `${d.slot}|${m.discipline}|${linkOpacity(m)}|${d.alignKey}`;
     const want = new Map(fedLinks.filter((l) => l.meta.visible).map((l) => [l.meta.id, sigOf(l.meta, l.data)]));
     for (const [id, cur] of [...linkInScene.current]) {
       if (want.get(id) === cur.sig) continue;
@@ -1188,10 +1246,112 @@ export function App() {
         const e = typeOf.get(id);
         return e ? color3d(e, c) : c;
       };
-      viewer.addModelMeshes(l.data.meshes, color, l.meta.translucent ? 0.3 : 1);
+      viewer.addModelMeshes(l.data.meshes, color, linkOpacity(l.meta));
       linkInScene.current.set(l.meta.id, { sig: sigOf(l.meta, l.data), ids: l.data.meshes.map((m) => m.expressID) });
     }
-  }, [fedLinks]);
+  }, [fedLinks, linkOpacity]);
+
+  // ---- Modo detalhado (Renderizar) ------------------------------------------------------------
+  // Peças muito detalhadas do IFC (portas, louças, mobiliário…) entram simplificadas; ligado, o
+  // 3D troca essas peças pela geometria completa, lida do cache (a planta segue com a leve).
+  const [detailed, setDetailed] = useState(false);
+  /** Geometria completa lida do cache, por chave do modelo (só enquanto o modo está ligado). */
+  const detailCache = useRef(new Map<string, ElementMesh[] | null>());
+  /** Peças trocadas na cena: ids e como voltar à versão leve. */
+  const detailInScene = useRef<{ ids: number[]; restore: () => void }[]>([]);
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !hostModel) {
+      detailCache.current.clear();
+      return;
+    }
+    const colorOf = (elements: ElementInfo[], forced?: Discipline) => {
+      const byId = new Map(elements.map((e) => [e.expressID, e]));
+      return (id: number) => {
+        const e = byId.get(id);
+        const c = DISCIPLINE_BY_ID[forced ?? e?.discipline ?? "outros"].color;
+        return e ? color3d(e, c) : c;
+      };
+    };
+    // Cada modelo: geometria completa (Renderizar, ou o ajuste da vista 3D) e opacidade. Os vínculos
+    // já entram na cena com a opacidade da vista; o principal é trocado aqui quando fica transparente.
+    const host = modelDisplayOf(viewModels, HOST_MODEL_KEY, { detailed, opacity: 1 });
+    const sources = [
+      { key: hostModel.detailKey, place: (m: ElementMesh[]) => m, light: hostModel.meshes, color: colorOf(hostModel.elements), ...host, all: host.opacity < 1 },
+      ...fedLinks
+        .filter((l) => l.meta.visible)
+        .map((l) => ({
+          key: l.data.raw.detailKey,
+          place: l.data.place,
+          light: l.data.meshes,
+          color: colorOf(l.data.elements, l.meta.discipline !== "auto" ? l.meta.discipline : undefined),
+          detailed: modelDisplayOf(viewModels, l.meta.id, { detailed, opacity: 1 }).detailed,
+          opacity: linkOpacity(l.meta),
+          all: false,
+        })),
+    ].filter((s) => s.detailed || s.all);
+    if (!sources.some((s) => s.detailed)) detailCache.current.clear();
+    if (!sources.length) return;
+    let cancelled = false;
+    const inScene = detailInScene.current;
+    void (async () => {
+      const anyDetail = sources.some((s) => s.detailed);
+      if (anyDetail) setProgress("Carregando a geometria completa");
+      let swapped = 0;
+      let missing = 0;
+      for (const src of sources) {
+        let full: ElementMesh[] = [];
+        if (src.detailed) {
+          if (!src.key) missing++;
+          else {
+            if (!detailCache.current.has(src.key)) {
+              const chunks = await cacheGetDetail(src.key);
+              detailCache.current.set(src.key, chunks ? meshesOfChunks(chunks) : null);
+            }
+            if (cancelled) return;
+            const got = detailCache.current.get(src.key);
+            if (got === null) missing++;
+            else if (got) full = src.place(got);
+          }
+        }
+        if (cancelled) return;
+        const fullIds = new Set(full.map((m) => m.expressID));
+        // Peças trocadas: as detalhadas e, se o modelo ficou transparente, todas as outras também.
+        const placed = src.all ? [...full, ...src.light.filter((m) => !fullIds.has(m.expressID))] : full;
+        if (!placed.length) continue;
+        const ids = placed.map((m) => m.expressID);
+        const idSet = new Set(ids);
+        const light = src.light.filter((m) => idSet.has(m.expressID));
+        viewer.removeModelMeshes(ids);
+        viewer.addModelMeshes(placed, src.color, src.opacity);
+        swapped += fullIds.size;
+        // Volta à versão leve com a opacidade normal (o principal é opaco; os vínculos são refeitos
+        // pelo efeito dos vínculos quando a opacidade deles muda).
+        const back = src.all ? 1 : src.opacity;
+        inScene.push({
+          ids,
+          restore: () => {
+            viewer.removeModelMeshes(ids);
+            viewer.addModelMeshes(light, src.color, back);
+          },
+        });
+      }
+      if (!anyDetail) return;
+      setProgress(null);
+      files.setMessage(
+        missing
+          ? `Modo detalhado: ${swapped} peça(s) com a geometria completa. ${missing} modelo(s) sem a geometria completa no cache: abra o IFC de novo com o cache ligado para gerá-la.`
+          : `Modo detalhado: ${swapped} peça(s) com a geometria completa (mais memória). Desligue em Modelo › Renderizar (ou nas propriedades da vista 3D) para voltar à versão leve.`,
+      );
+    })();
+    return () => {
+      cancelled = true;
+      // Antes dos vínculos refazerem as malhas deles: volta tudo à versão leve.
+      for (const d of inScene) d.restore();
+      inScene.length = 0;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailed, hostModel, fedLinks, viewModels, linkOpacity]);
   useEffect(() => {
     if (!hostModel) linkInScene.current.clear();
   }, [hostModel]);
@@ -1471,6 +1631,9 @@ export function App() {
           return setTheme("escuro");
         case "cores":
           return setColorMode((m) => (m === "disciplina" ? "ifc" : "disciplina"));
+        case "renderizar":
+          setView("3d");
+          return setDetailed((d) => !d);
         case "vistaPlanta":
           return setView("planta");
         case "vista3d":
@@ -1511,6 +1674,7 @@ export function App() {
     temaClaro: theme === "claro",
     temaEscuro: theme === "escuro",
     cores: colorMode === "disciplina",
+    renderizar: detailed,
     vistaPlanta: view === "planta",
     vista3d: view === "3d",
     corte: view === "3d" && (sectionOpen || sectionActive),
@@ -1796,6 +1960,20 @@ export function App() {
       store.mutate((cur) => ({ ...cur, views: [...cur.views, v], sheets: cur.sheets.map((sh) => (sh.id === activeSheet.id ? { ...sh, viewports: [...sh.viewports, { viewId: v.id }] } : sh)) }));
     },
     [model, activeSheet, allElements, store],
+  );
+  /** Vista 3D de uma ampliação: recortada pela região dela, do piso ao pavimento de cima. */
+  const ampliacaoTo3d = useCallback(
+    (src: ViewDef) => {
+      if (!model) return;
+      const box = ampliacaoBox(model.coordinates, model.storeyLevels, src);
+      if (!box) return files.setMessage("A ampliação precisa de região e pavimento para virar vista 3D.");
+      const v: ViewDef = { id: newViewId("3d"), name: `3D — ${src.name}`, kind: "3d", section: src.section, storey: src.storey, scale: src.scale, frame: box.frame, clip: box.clip, fromView: src.id };
+      store.mutate((cur) => ({ ...cur, views: [...cur.views, v] }));
+      open3D(v);
+      files.setMessage(`Vista 3D criada: ${v.name}. Nas propriedades dela, escolha simplificado/renderizado e a transparência de cada modelo.`);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model, store, open3D],
   );
   const addToSheet = useCallback(
     (viewId: string, target: string | null) => {
@@ -2782,6 +2960,8 @@ export function App() {
                       if (v) addToSheet(v.id, target);
                     }}
                     onShow3D={() => activeViewDef && showCutIn3D(activeViewDef)}
+                    onAmpliacao3D={view === "planta" && activeViewDef?.kind === "ampliacao" ? () => ampliacaoTo3d(activeViewDef) : undefined}
+                    models3d={view === "3d" && model ? [{ key: HOST_MODEL_KEY, name: `${fileName ?? "IFC principal"} (principal)` }, ...store.links.map((l) => ({ key: l.id, name: l.name }))] : undefined}
                     underlayCount={view === "planta" ? store.underlays.filter((u) => u.storey === (activeViewDef?.storey ?? storey)).length : 0}
                     onUnderlays={view === "planta" ? () => chooseTool({ kind: "fundos" }) : undefined}
                     onSaveCamera={() => {

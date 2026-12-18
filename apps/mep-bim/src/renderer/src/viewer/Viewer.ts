@@ -195,6 +195,8 @@ export class Viewer {
 
     const grid = new THREE.GridHelper(100, 100, 0x3a4250, 0x262c35);
     grid.name = "grid";
+    // Malha do chão escondida: atrapalhava as vistas 3D (fica fora do modelo e aparece nas folhas).
+    grid.visible = false;
     this.scene.add(grid);
 
     const canvas = this.renderer.domElement;
@@ -1154,6 +1156,8 @@ export class Viewer {
     const old = this.scene.getObjectByName("grid") as THREE.GridHelper | undefined;
     const grid = dark ? new THREE.GridHelper(100, 100, 0x3a4250, 0x22272f) : new THREE.GridHelper(100, 100, 0xb6c2d1, 0xe2e8f0);
     grid.name = "grid";
+    // Malha do chão escondida: atrapalhava as vistas 3D (fica fora do modelo e aparece nas folhas).
+    grid.visible = false;
     if (old) {
       grid.position.copy(old.position);
       this.scene.remove(old);

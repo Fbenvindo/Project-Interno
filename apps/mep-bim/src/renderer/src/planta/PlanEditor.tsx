@@ -136,26 +136,54 @@ function snapMarkerSvg(kind: SnapMode, p: P2, ref: P2 | undefined, px: number): 
 }
 const f3 = (v: number) => (Math.round(v * 1000) / 1000).toString();
 
-/** Primitivas em coordenadas de modelo (Y invertido para o SVG); traços em px. */
+/**
+ * Primitivas em coordenadas de modelo (Y invertido para o SVG); traços em px. Linhas e contornos
+ * sem preenchimento seguidos da mesma peça e do mesmo estilo saem num só <path> (plantas com
+ * layout têm dezenas de milhares deles: o navegador desenha muito mais rápido assim).
+ */
 function primsToSvg(prims: Prim[]): string {
   const P = ([x, y]: P2) => `${f3(x)},${f3(-y)}`;
   const px = (w: number) => Math.max(0.6, w * 4).toFixed(2);
-  return prims
-    .map((p) => {
-      const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
-      const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="18 6 3 6"` : "dashed" in p && p.dashed ? ` stroke-dasharray="6 4"` : "";
-      // Pedaço de preenchimento recortado (sem contorno): traço da cor do preenchimento esconde as emendas.
-      const stroke = p.t === "poly" && p.weight <= 0 && p.fill ? `stroke="${p.fill}" vector-effect="non-scaling-stroke"` : `stroke="${p.color}" vector-effect="non-scaling-stroke"`;
-      if (p.t === "line") return `<line x1="${f3(p.a[0])}" y1="${f3(-p.a[1])}" x2="${f3(p.b[0])}" y2="${f3(-p.b[1])}" ${stroke} stroke-width="${px(p.weight)}"${dash}${id}/>`;
-      if (p.t === "poly")
-        return `<${p.closed ? "polygon" : "polyline"} points="${p.pts.map(P).join(" ")}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${dash}${id}/>`;
-      if (p.t === "circle") return `<circle cx="${f3(p.c[0])}" cy="${f3(-p.c[1])}" r="${f3(p.r)}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${id}/>`;
-      const rot = p.angle ? ` transform="rotate(${f3((-p.angle * 180) / Math.PI)} ${f3(p.p[0])} ${f3(-p.p[1])})"` : "";
-      const t = p.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      const tk = p.tk ? ` data-tk="${p.tk.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : "";
-      return `<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}${tk}>${t}</text>`;
-    })
-    .join("");
+  const out: string[] = [];
+  let runKey = "";
+  let runD: string[] = [];
+  const flush = () => {
+    if (runD.length) out.push(`<path d="${runD.join("")}" fill="none" ${runKey}/>`);
+    runD = [];
+    runKey = "";
+  };
+  for (const p of prims) {
+    const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
+    const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="18 6 3 6"` : "dashed" in p && p.dashed ? ` stroke-dasharray="6 4"` : "";
+    // Pedaço de preenchimento recortado (sem contorno): traço da cor do preenchimento esconde as emendas.
+    const stroke = p.t === "poly" && p.weight <= 0 && p.fill ? `stroke="${p.fill}" vector-effect="non-scaling-stroke"` : `stroke="${p.color}" vector-effect="non-scaling-stroke"`;
+    const d = p.t === "line" ? `M${P(p.a)}L${P(p.b)}` : p.t === "poly" && !p.fill && p.pts.length > 1 ? `M${p.pts.map(P).join("L")}${p.closed ? "Z" : ""}` : null;
+    if (d) {
+      const key = `${stroke} stroke-width="${px((p as { weight?: number }).weight ?? 0)}"${dash}${id}`;
+      if (key !== runKey) {
+        flush();
+        runKey = key;
+      }
+      runD.push(d);
+      continue;
+    }
+    flush();
+    if (p.t === "line") continue;
+    if (p.t === "poly") {
+      out.push(`<${p.closed ? "polygon" : "polyline"} points="${p.pts.map(P).join(" ")}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${dash}${id}/>`);
+      continue;
+    }
+    if (p.t === "circle") {
+      out.push(`<circle cx="${f3(p.c[0])}" cy="${f3(-p.c[1])}" r="${f3(p.r)}" fill="${p.fill ?? "none"}" ${stroke} stroke-width="${px(p.weight)}"${id}/>`);
+      continue;
+    }
+    const rot = p.angle ? ` transform="rotate(${f3((-p.angle * 180) / Math.PI)} ${f3(p.p[0])} ${f3(-p.p[1])})"` : "";
+    const t = p.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const tk = p.tk ? ` data-tk="${p.tk.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : "";
+    out.push(`<text x="${f3(p.p[0])}" y="${f3(-p.p[1])}" font-size="${f3(p.height)}" text-anchor="${p.anchor}" dominant-baseline="central" fill="${p.color}" font-family="Arial, sans-serif"${rot}${id}${tk}>${t}</text>`);
+  }
+  flush();
+  return out.join("");
 }
 
 /**
@@ -245,6 +273,8 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showClearance = shows("area-livre");
   const showDims = shows("cotas");
   const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
+  // Caixas de passagem: só mudam com os trechos e pontos (a troca de vista não as refaz).
+  const boxes = useMemo(() => pullBoxes(runs, points, undefined, store.installSettings), [runs, points, store.installSettings]);
   const mepFull = useMemo(() => {
     if (isSection) {
       let prims = drafts.filter((d) => d.view === viewDef!.id).flatMap((d) => draftPrims(d, SCALE));
@@ -264,7 +294,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         disciplines,
         labels,
         spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
-        boxes: pullBoxes(runs, points, undefined, store.installSettings),
+        boxes,
         installSettings: store.installSettings,
         drafts: drafts,
         draftView,
@@ -286,7 +316,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
+  }, [boxes, cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
   const crop = useMemo(() => {

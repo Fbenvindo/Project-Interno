@@ -266,7 +266,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   /** Real: contornos das caixas de passagem (a linha de centro dos eletrodutos para na borda). */
   /** Real: contornos (vistos de cima) de caixas, peças e equipamentos onde a linha de centro para. */
   const stopFootprints: P2[][] = [];
-  const realRunVis = real ? runVisuals(input.runs, input.points, input.boxes ?? [], input.installSettings) : [];
+  const realRunVis = real ? cachedRunVisuals(input.runs, input.points, input.boxes ?? [], input.installSettings) : [];
   const bo = input.beams;
 
   // ---- Modelo IFC cortado ---------------------------------------------------------
@@ -335,6 +335,14 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     // Portas e janelas do pavimento (piso ou teto): tratadas à parte, sempre visíveis.
     if (!isMep && OPENING_TYPES.has(e.ifcType)) {
       if (e.bbox.min[1] >= level - 0.2 && e.bbox.min[1] < nextFloor - 0.3) openings.push({ e, mesh });
+      continue;
+    }
+    // Layout (mobiliário, louças, equipamentos da arquitetura): sempre a vista de cima da peça
+    // inteira, qualquer que seja a altura do corte; calculada uma vez por peça e guardada.
+    if (!isMep && isLayoutElement(e)) {
+      // Do piso deste pavimento até o próximo (como portas e janelas: níveis na mesma cota contam juntos).
+      const show = (!R || floorLike) && e.bbox.min[1] >= level - 0.2 && e.bbox.min[1] < nextFloor - 0.3;
+      if (show) pushElement(e, layoutTopView(mesh), true);
       continue;
     }
     // Elementos MEP do IFC: corte na meia altura do próprio elemento (mostra o percurso).
@@ -667,6 +675,9 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     const sysText = sys && !norm(t.label).includes(norm(sys.label).split(" ").pop()!) ? ` — ${sys.label}` : "";
     const prefix = LAYER_PREFIX[t.discipline];
     const isConduit = t.segmentType === "IFCCABLECARRIERSEGMENT";
+    // Simbólica: tubulações de qualquer disciplina em linha única (unifilar, como os eletrodutos);
+    // só dutos e barramentos (além das bandejas, desenhadas à parte) ficam com a largura real.
+    const outline = t.profile === "retangular" && t.segmentType !== "IFCPIPESEGMENT";
     const segs = runSegments(run);
     let labelSeg: { a: P2; b: P2; len: number } | null = null;
     /** Real: trechos horizontais contínuos (cada um vira uma faixa da largura real). */
@@ -763,7 +774,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         return;
       }
       const { mode, onFloor, dashdot, style } = lineStyle((s.start[1] + s.end[1]) / 2);
-      if (t.profile === "retangular") {
+      if (outline) {
         const w = run.size.width / 1000;
         const n: P2 = [(-(b[1] - a[1]) / len) * (w / 2), ((b[0] - a[0]) / len) * (w / 2)];
         prims.push({ t: "poly", pts: [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]], closed: true, weight: PEN.infra, dashed: onFloor, dashdot, layer: `${prefix}-TRECHOS`, color, id });
@@ -775,7 +786,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (!legend.has(key)) {
         const where = mode ? ` — ${isConduit ? INSTALL_LABEL[mode] : modeLabel(t, mode)}` : style === "piso" ? " embutido no piso" : style === "teto" ? " no teto / parede" : "";
         const lp: SymbolPrim[] =
-          t.profile === "retangular"
+          outline
             ? [{ t: "poly", pts: [[-8, -0.8], [8, -0.8], [8, 0.8], [-8, 0.8]], closed: true }]
             : LEGEND_LINE;
         legend.set(key, { group: "infra", key, label: `${t.label}${where}${sysText}`, color, prims: lp, dashed: onFloor, dashdot });
@@ -902,7 +913,10 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       const t = RUN_TYPE_BY_ID[run.typeId];
       if (!input.disciplines.has(t.discipline)) continue;
       if (isTray(run)) continue; // bandejas: contorno próprio (trayPlan), na cor do material
-      const mesh = visualMesh(v);
+      // Trecho longe do pavimento: nem monta a peça.
+      const ry = runYRange(run);
+      if (!R && (ry[1] < level - 1 || ry[0] > nextLevel + 1)) continue;
+      const mesh = cachedVisualMesh(v);
       let lo = Infinity;
       let hi = -Infinity;
       for (let i = 1; i < mesh.positions.length; i += 3) (lo = Math.min(lo, mesh.positions[i])), (hi = Math.max(hi, mesh.positions[i]));
@@ -965,6 +979,8 @@ export function mergePlanLayers(base: PlanDrawing, mep: PlanDrawing): PlanDrawin
  * folha dupla; de correr, pivotante e outras ficam sem arco).
  */
 /** Elementos exportados como porta que não abrem (venezianas, janelas, grelhas, brises, alçapões). */
+/** Portas que não abrem em arco (correr, sanfonada, camarão, de enrolar, basculante). */
+export const SLIDING_DOOR = /CORRER|CORREDI[CÇ]|DESLIZ|SLIDING|SLIDE|SANFON|CAMAR[AÃ]O|FOLDING|ENROLAR|ROLL-?UP|BASCULANTE/i;
 export const NOT_A_SWING_DOOR = /VENEZIAN|JANELA|WINDOW|GRELHA|GRADE|BRISE|LOUVER|VENTIL|ALÇAP|ALCAP|SHAFT|VISITA|FIXA|FIXED/i;
 
 /** A porta leva arco? (não para venezianas e afins, nem para as que não chegam ao piso). */
@@ -972,6 +988,9 @@ export function isSwingDoor(e: ElementInfo, floorY: number | null, ov?: DoorOver
   if (ov?.none) return false;
   if (ov?.force) return true;
   const text = `${e.name} ${e.objectType ?? ""} ${e.typeObjectName ?? ""}`;
+  // Porta de correr, sanfonada, de enrolar ou basculante: sem arco (pelo tipo de
+  // abertura do IFC ou, quando o Revit não o exporta, pelo nome da família).
+  if (/SLIDING|FOLDING|REVOLVING|ROLLINGUP|LIFTING/.test((e.operation ?? "").toUpperCase()) || SLIDING_DOOR.test(text)) return false;
   // "Porta de abrir … venezianas" é porta; "Veneziana" sozinha (fachada) não.
   if (NOT_A_SWING_DOOR.test(text) && !/PORTA|POR_ABRIR|DE ABRIR|DOOR/i.test(text)) return false;
   if (floorY != null && e.bbox && e.bbox.min[1] > floorY + 0.3) return false;
@@ -1300,4 +1319,43 @@ function hideRunsInSymbols(prims: Prim[], keep: Set<number>, perRun: Map<number,
   }
   prims.length = 0;
   prims.push(...out);
+}
+
+// ---- Real: peças dos trechos guardadas entre as vistas ---------------------------------------
+// As peças 3D dos trechos dependem só dos trechos, pontos, caixas e ajustes de instalação (não do
+// pavimento): trocar de pavimento ou de vista reaproveita as já montadas.
+const runVisCache = new WeakMap<object, { runs: Run[]; points: PlacedPoint[]; settings: unknown; vis: ReturnType<typeof runVisuals> }>();
+const NO_BOXES: PullBox[] = [];
+function cachedRunVisuals(runs: Run[], points: PlacedPoint[], boxes: PullBox[], settings: PlanInput["installSettings"]) {
+  const key = boxes.length ? boxes : runs;
+  const hit = runVisCache.get(key);
+  if (hit && hit.runs === runs && hit.points === points && hit.settings === settings) return hit.vis;
+  const vis = runVisuals(runs, points, boxes === NO_BOXES ? [] : boxes, settings);
+  runVisCache.set(key, { runs, points, settings, vis });
+  return vis;
+}
+const visMeshCache = new WeakMap<object, SceneMesh>();
+function cachedVisualMesh(v: ReturnType<typeof runVisuals>[number]): SceneMesh {
+  let m = visMeshCache.get(v);
+  if (!m) visMeshCache.set(v, (m = visualMesh(v)));
+  return m;
+}
+const runYCache = new WeakMap<Run, [number, number]>();
+function runYRange(r: Run): [number, number] {
+  let y = runYCache.get(r);
+  if (!y) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of r.vertices) (lo = Math.min(lo, v[1])), (hi = Math.max(hi, v[1]));
+    runYCache.set(r, (y = [lo, hi]));
+  }
+  return y;
+}
+
+/** Vista de cima de uma peça de layout (só as arestas visíveis dela mesma), uma vez por malha. */
+const layoutTopCache = new WeakMap<TriangleMesh, ReturnType<typeof visibleTopEdges> extends Map<number, infer S> ? S : never>();
+function layoutTopView(mesh: TriangleMesh) {
+  let v = layoutTopCache.get(mesh);
+  if (!v) layoutTopCache.set(mesh, (v = visibleTopEdges([{ id: 0, positions: mesh.positions, indices: mesh.indices }]).get(0) ?? []));
+  return v;
 }

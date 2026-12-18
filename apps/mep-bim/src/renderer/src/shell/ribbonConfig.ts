@@ -109,6 +109,7 @@ export type ActionId =
   | "temaClaro"
   | "temaEscuro"
   | "cores"
+  | "renderizar"
   | "vistaPlanta"
   | "vista3d"
   | "enquadrar"
@@ -336,6 +337,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         { key: "enquadrar", label: "Enquadrar", icon: "enquadrar", action: "enquadrar", needsModel: true },
         { key: "corte", label: "Corte", icon: "corte", action: "corte", needsModel: true },
         { key: "cores", label: "Cores", icon: "cores", action: "cores", needsModel: true },
+        { key: "renderizar", label: "Renderizar", icon: "renderizar", action: "renderizar", needsModel: true },
         { key: "visibilidade", label: "Visibilidade geral", icon: "olho", tool: { kind: "visibilidade" }, needsModel: true },
       ],
     },

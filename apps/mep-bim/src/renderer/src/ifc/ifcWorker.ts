@@ -5,12 +5,14 @@
 import type { IfcAPI } from "web-ifc";
 import type { IfcData } from "../../../ifc/loadIfc";
 import { ifcDataBuffers } from "../../../ifc/ifcDataBuffers";
-import { cacheGet, cacheKey } from "./modelCache";
+import { cacheGet, cacheKey, cachePutDetail } from "./modelCache";
 
 export type WorkerRequest = { id: number; name: string; bytes: Uint8Array; wasmPath: string; useCache: boolean } | { id: 0; warm: true; wasmPath: string };
 export type WorkerResponse =
   | { id: number; type: "progress"; stage: string; fraction: number }
-  | { id: number; type: "done"; data: IfcData; fromCache: boolean; ms: number; cacheKey: string | null }
+  | { id: number; type: "done"; data: IfcData; fromCache: boolean; ms: number; cacheKey: string | null; modelKey: string | null; detailPending?: boolean }
+  /** Geometria completa das peças simplificadas gravada no cache (ou descartada): o leitor pode ser trocado. */
+  | { id: number; type: "detail"; saved: boolean }
   | { id: number; type: "error"; message: string };
 
 let api: Promise<IfcAPI> | null = null;
@@ -52,15 +54,19 @@ async function handle(req: Extract<WorkerRequest, { name: string }>) {
       key = await cacheKey(input.bytes!);
       const cached = await cacheGet(key);
       if (cached) {
-        post({ id, type: "done", data: cached, fromCache: true, ms: performance.now() - t0, cacheKey: null }, ifcDataBuffers(cached));
+        post({ id, type: "done", data: cached, fromCache: true, ms: performance.now() - t0, cacheKey: null, modelKey: key }, ifcDataBuffers(cached));
         return;
       }
     }
     progress("Inicializando leitor IFC", 0);
     const [a, { extractIfc }] = await Promise.all([getApi(wasmPath), import("../../../ifc/loadIfc")]);
-    const data = extractIfc(a, input, progress);
-    // A geometria vai para a interface sem cópia; a interface grava o cache depois de mostrar o modelo.
-    post({ id, type: "done", data, fromCache: false, ms: performance.now() - t0, cacheKey: key }, ifcDataBuffers(data));
+    // Sem cache não há onde guardar a geometria completa: o modo detalhado fica indisponível.
+    const data = extractIfc(a, input, progress, { keepDetail: !!key });
+    const { detail, ...light } = data;
+    // A geometria (simplificada) vai para a interface sem cópia; a interface grava o cache
+    // depois de mostrar o modelo. A completa das peças detalhadas é gravada aqui mesmo, depois.
+    post({ id, type: "done", data: light, fromCache: false, ms: performance.now() - t0, cacheKey: key, modelKey: key, detailPending: !!(key && detail?.length) }, ifcDataBuffers(light));
+    if (key && detail?.length) post({ id, type: "detail", saved: (await cachePutDetail(key, req.name, detail)) === "saved" });
   } catch (e) {
     post({ id, type: "error", message: e instanceof Error ? e.message : String(e) });
   }

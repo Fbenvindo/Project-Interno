@@ -140,6 +140,11 @@ describe("portas: arco só nas que abrem", () => {
     expect(isSwingDoor(d("OCA_POR_ABRIR 2 FOLHAS VENEZIANAS:1,20 x 2,50m"), 0)).toBe(true);
     expect(isSwingDoor(d("Veneziana fachada 120"), 0)).toBe(false);
     expect(isSwingDoor(d("Janela de correr"), 0)).toBe(false);
+    // Porta de correr: pelo nome da família ou pelo tipo de abertura do IFC.
+    expect(isSwingDoor(d("MF0081_PT_Skyfull_Porta-Correr-75-Abertura-Central.2019:Branco - 2.50 x 2.10"), 0)).toBe(false);
+    expect(isSwingDoor(d("Porta sanfonada 80"), 0)).toBe(false);
+    expect(isSwingDoor({ ...(d("Porta 90") as object), operation: "DOUBLE_DOOR_SLIDING" } as never, 0)).toBe(false);
+    expect(isSwingDoor(d("Porta de correr"), 0, { force: true })).toBe(true);
     expect(isSwingDoor(d("Porta alta", 1.1), 0)).toBe(false);
     expect(isSwingDoor(d("Veneziana fachada 120"), 0, { force: true })).toBe(true);
     expect(isSwingDoor(d("Porta de giro 80x210"), 0, { none: true })).toBe(false);
