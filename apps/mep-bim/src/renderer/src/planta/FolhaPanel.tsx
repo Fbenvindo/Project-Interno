@@ -179,6 +179,28 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             <option value="rodape">Faixa no rodapé</option>
           </select>
         </label>
+        {sheet.legend === "rodape" && (
+          <>
+            <label className="field" title="Colunas da legenda na faixa do rodapé (texto e símbolos sempre no mesmo tamanho)">
+              <span>Colunas da legenda</span>
+              <select value={sheet.legendCols ?? 0} onChange={(e) => set("legendCols", Number(e.target.value) || undefined)}>
+                <option value={0}>Automático</option>
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field" title="Lado da faixa onde a legenda fica">
+              <span>Alinhamento da legenda</span>
+              <select value={sheet.legendAlign ?? "esquerda"} onChange={(e) => set("legendAlign", e.target.value as SheetDef["legendAlign"])}>
+                <option value="esquerda">À esquerda (margem)</option>
+                <option value="direita">À direita (junto ao carimbo)</option>
+              </select>
+            </label>
+          </>
+        )}
         <label className="field" title="Nome e escala embaixo de cada vista">
           <span>Título das vistas</span>
           <select value={sheet.caption ?? "esquerda"} onChange={(e) => set("caption", e.target.value as SheetDef["caption"])}>
@@ -204,11 +226,11 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
             return (
               <li key={vp.viewId}>
                 <button className="link grow vb-open" onClick={() => onOpenView(vp.viewId)} title="Abrir a vista">
-                  {v ? v.name : `(vista removida ou de trabalho)`} {v && <span className="muted">· {v.kind === "3d" ? "3D" : `1:${v.scale}`}</span>}
+                  {v ? v.name : `(vista removida ou de trabalho)`} {v && <span className="muted">· {v.kind === "3d" && v.projection !== "axonometrica" ? "3D" : `1:${v.scale}`}</span>}
                 </button>
                 {v?.kind === "3d" && (
                   <>
-                    <input
+                    {v.projection !== "axonometrica" && <input
                       className="narrow"
                       type="number"
                       min={30}
@@ -216,7 +238,7 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
                       value={vp.widthMm ?? 150}
                       title="Largura da imagem na folha (mm)"
                       onChange={(e) => updateVp(vp.viewId, { widthMm: Math.max(30, Number(e.target.value) || 150) })}
-                    />
+                    />}
                     <button className="link" title="Atualizar a imagem da vista 3D" onClick={() => onRefreshImage(vp.viewId)}>
                       ⟳
                     </button>

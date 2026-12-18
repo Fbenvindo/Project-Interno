@@ -224,7 +224,18 @@ export function VistaPanel({ view, shownRange, storey, projectDisciplines, avail
               </select>
             </td>
           </tr>
-          {view.kind !== "3d" && (
+          {view.kind === "3d" && (
+            <tr title="Perspectiva: como a câmera vê (sem escala). Axonométrica: sem perspectiva, com escala na folha.">
+              <th>Projeção</th>
+              <td>
+                <select value={view.projection ?? "perspectiva"} onChange={(e) => set({ projection: e.target.value === "axonometrica" ? "axonometrica" : undefined })}>
+                  <option value="perspectiva">Perspectiva (sem escala)</option>
+                  <option value="axonometrica">Axonométrica (com escala)</option>
+                </select>
+              </td>
+            </tr>
+          )}
+          {(view.kind !== "3d" || view.projection === "axonometrica") && (
             <tr>
               <th>Escala</th>
               <td>

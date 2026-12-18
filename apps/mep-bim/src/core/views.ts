@@ -61,6 +61,8 @@ export interface ViewDef {
   clip?: ClipPlaneDef[];
   /** Vista 3D sem câmera definida: enquadra esta caixa (cena). */
   frame?: { min: Vec3; max: Vec3 };
+  /** Vista 3D: perspectiva (padrão, sem escala) ou axonométrica (sem perspectiva, na escala da vista). */
+  projection?: "perspectiva" | "axonometrica";
   /** Vista 3D: exibição de cada modelo só nesta vista ("principal" ou o id do vínculo). */
   models?: Record<string, import("./view3d").ModelDisplay>;
   /** Vista 3D criada de uma ampliação: o id dela (o recorte segue a região). */

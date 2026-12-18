@@ -351,12 +351,14 @@ export function App() {
   const newFlowRef = useRef<(sys?: FlowSystem) => void>(() => {});
   const [sheetId, setSheetId] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
-  const [snapshots, setSnapshots] = useState<Map<string, { href: string; aspect: number }>>(() => new Map());
+  const [snapshots, setSnapshots] = useState<Map<string, { href: string; aspect: number; worldWidth?: number }>>(() => new Map());
   /** Vista pelo id (as plantas de documentação existem mesmo sem terem sido alteradas). */
   const resolveView = useCallback(
     (id: string): ViewDef | null => store.views.find((v) => v.id === id) ?? floorPlanOfId(store.views, id),
     [store.views],
   );
+  const resolveViewRef = useRef(resolveView);
+  resolveViewRef.current = resolveView;
   // Vistas 3D do navegador (geral e de cada pavimento): têm propriedades como as outras; a
   // definição só é gravada no projeto quando alguma propriedade muda.
   const builtin3dId = storeyView ? `${BUILTIN_3D_PREFIX}pav:${storeyView}` : `${BUILTIN_3D_PREFIX}geral`;
@@ -664,7 +666,9 @@ export function App() {
       if (!v) continue;
       if (v.kind === "3d") {
         const snap = snapshots.get(v.id);
-        vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { ...snap, widthMm: vp.widthMm ?? 150 } : undefined, pos: vp.pos });
+                // Axonométrica: o tamanho na folha vem da escala da vista (largura da imagem no modelo).
+        const widthMm = v.projection === "axonometrica" && snap?.worldWidth ? (snap.worldWidth * 1000) / v.scale : (vp.widthMm ?? 150);
+        vps.push({ id: v.id, title: viewTitle(v), subtitle: viewSubtitle(v), image: snap ? { href: snap.href, aspect: snap.aspect, widthMm } : undefined, pos: vp.pos });
         continue;
       }
       let hit = cache.byView.get(v.id);
@@ -712,7 +716,7 @@ export function App() {
       revisions: revs,
       logos: { logoCliente: store.stamp.logoCliente, logoEscritorio: officeLogo ?? undefined },
     };
-    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption, legend: sheet.legend });
+    const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption, legend: sheet.legend, legendCols: sheet.legendCols, legendAlign: sheet.legendAlign });
     return { result, drawings };
   }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
@@ -1224,7 +1228,11 @@ export function App() {
   // Malhas dos vínculos na cena: entram quando visíveis; mudanças de disciplina/transparência recriam.
   const linkInScene = useRef(new Map<string, { sig: string; ids: number[] }>());
   // Vista 3D aberta: exibição de cada modelo só nela (simplificado/renderizado e transparência).
-  const viewModelsKey = view === "3d" ? JSON.stringify(view3dDef?.models ?? null) : "null";
+  // Na folha, a imagem de uma vista 3D é tirada com a exibição dela (snapView) aplicada na cena.
+  const [snapView, setSnapView] = useState<ViewDef | null>(null);
+  /** Exibição dos modelos já aplicada na cena (inclusive a geometria completa, que chega depois). */
+  const [appliedModelsKey, setAppliedModelsKey] = useState("null");
+  const viewModelsKey = snapView ? JSON.stringify(snapView.models ?? null) : view === "3d" ? JSON.stringify(view3dDef?.models ?? null) : "null";
   const viewModels = useMemo<Pick<ViewDef, "models">>(() => ({ models: JSON.parse(viewModelsKey) ?? undefined }), [viewModelsKey]);
   const linkOpacity = useCallback((m: LinkMeta) => modelDisplayOf(viewModels, m.id, { detailed: false, opacity: m.translucent ? 0.3 : 1 }).opacity, [viewModels]);
   useEffect(() => {
@@ -1291,7 +1299,10 @@ export function App() {
         })),
     ].filter((s) => s.detailed || s.all);
     if (!sources.some((s) => s.detailed)) detailCache.current.clear();
-    if (!sources.length) return;
+    if (!sources.length) {
+      setAppliedModelsKey(viewModelsKey);
+      return;
+    }
     let cancelled = false;
     const inScene = detailInScene.current;
     void (async () => {
@@ -1336,6 +1347,7 @@ export function App() {
           },
         });
       }
+      setAppliedModelsKey(viewModelsKey);
       if (!anyDetail) return;
       setProgress(null);
       files.setMessage(
@@ -1351,7 +1363,7 @@ export function App() {
       inScene.length = 0;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailed, hostModel, fedLinks, viewModels, linkOpacity]);
+  }, [detailed, hostModel, fedLinks, viewModels, linkOpacity, viewModelsKey]);
   useEffect(() => {
     if (!hostModel) linkInScene.current.clear();
   }, [hostModel]);
@@ -1824,6 +1836,10 @@ export function App() {
     (v: ViewDef) => {
       setView("3d");
       setView3dId(v.id);
+      // Vista 3D de ampliação: o recorte segue a região e o pavimento atuais da ampliação.
+      const src = v.fromView && model ? resolveViewRef.current(v.fromView) : null;
+      const box = src && model ? ampliacaoBox(model.coordinates, model.storeyLevels, src) : null;
+      if (box) v = { ...v, clip: box.clip, frame: box.frame };
       setTimeout(() => {
         const vw = viewerRef.current;
         if (!vw) return;
@@ -1833,7 +1849,7 @@ export function App() {
         else if (v.frame) vw.fitBounds(v.frame.min, v.frame.max);
       }, 60);
     },
-    [],
+    [model],
   );
   const openViewDef = useCallback(
     (v: ViewDef) => {
@@ -1992,22 +2008,37 @@ export function App() {
     if (store.sheets.length) setSheetId(store.sheets[0].id);
     else if (storey) setSheetId(newSheet([docPlanOf(store.views, storey).id]).id);
   }, [view, model, activeSheet, store.sheets, storey, store.views, newSheet]);
+  // Vista 3D aberta: perspectiva ou axonométrica.
+  const axoOpen = view === "3d" && view3dDef?.projection === "axonometrica";
+  useEffect(() => {
+    viewerRef.current?.setAxonometric(axoOpen);
+  }, [axoOpen]);
   // Imagens das vistas 3D colocadas na folha.
   useEffect(() => {
     if (view !== "prancha" || !activeSheet || !viewerRef.current) return;
     const missing = activeSheet.viewports.map((vp) => resolveView(vp.viewId)).filter((v): v is ViewDef => !!v && v.kind === "3d" && !snapshots.has(v.id));
-    if (!missing.length) return;
+    if (!missing.length) {
+      if (snapView) setSnapView(null);
+      return;
+    }
+    // Uma de cada vez, com a exibição dos modelos da vista (transparência, renderizado) já na cena.
+    const v = missing[0];
+    const key = JSON.stringify(v.models ?? null);
+    if (key !== "null" || appliedModelsKey !== "null" || snapView) {
+      if (snapView?.id !== v.id || JSON.stringify(snapView.models ?? null) !== key) return setSnapView(v);
+      if (appliedModelsKey !== key) return;
+    }
     const t = setTimeout(() => {
-      const next = new Map(snapshots);
-      for (const v of missing) {
-        const f = viewFilter(v, store.disciplines);
-        const visible = v.section === "documentacao" ? new Set(allElements.filter((e) => f.show.has(e.discipline)).map((e) => e.expressID)) : null;
-        next.set(v.id, viewerRef.current!.snapshotView({ ...v, visible }));
-      }
-      setSnapshots(next);
+      // Vista da ampliação: o recorte segue a ampliação atual.
+      const src = v.fromView && model ? resolveView(v.fromView) : null;
+      const box = src && model ? ampliacaoBox(model.coordinates, model.storeyLevels, src) : null;
+      const vv = box ? { ...v, clip: box.clip, frame: box.frame } : v;
+      const f = viewFilter(v, store.disciplines);
+      const visible = v.section === "documentacao" ? new Set(allElements.filter((e) => f.show.has(e.discipline)).map((e) => e.expressID)) : null;
+      setSnapshots((m) => new Map(m).set(v.id, viewerRef.current!.snapshotView({ ...vv, visible, axonometric: v.projection === "axonometrica" })));
     }, 80);
     return () => clearTimeout(t);
-  }, [view, activeSheet, resolveView, snapshots, store.disciplines, allElements]);
+  }, [view, activeSheet, resolveView, snapshots, store.disciplines, allElements, snapView, appliedModelsKey, model]);
   // Arrastar uma vista na folha.
   const moveViewport = useCallback(
     (viewId: string, center: [number, number]) => {

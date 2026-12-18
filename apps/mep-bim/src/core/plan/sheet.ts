@@ -1,5 +1,6 @@
 // Prancha em SVG (milímetros): planta em escala, legenda e carimbo.
 // Formatos e margens conforme a NBR 10068 (série A, horizontal).
+import { dashPatternOf, dashPieces } from "./dash";
 import type { LegendItem, PlanDrawing, Prim, SymbolPrim } from "./drawing";
 import type { P2 } from "./section";
 import { fillTemplate, type TitleBlock } from "./titleBlock";
@@ -129,6 +130,8 @@ const GAP = 10;
 export type CaptionAlign = "esquerda" | "centro" | "direita";
 /** Legenda e carimbo: coluna à direita (padrão) ou faixa no rodapé. */
 export type LegendPlacement = "coluna" | "rodape";
+/** Faixa no rodapé: legenda junto à margem esquerda (padrão) ou à direita, junto ao carimbo. */
+export type LegendAlign = "esquerda" | "direita";
 
 export function renderSheetViews(
   viewports: SheetViewport[],
@@ -136,7 +139,7 @@ export function renderSheetViews(
   info: SheetInfo,
   titleBlock: TitleBlock | null = null,
   northDeg: number | null = null,
-  opts: { folds?: boolean; caption?: CaptionAlign; legend?: LegendPlacement } = {},
+  opts: { folds?: boolean; caption?: CaptionAlign; legend?: LegendPlacement; legendCols?: number; legendAlign?: LegendAlign } = {},
 ): SheetResult & { viewports: PlacedViewport[] } {
   const sheet = SHEETS[format];
   const { w, h, margin } = sheet;
@@ -265,7 +268,6 @@ export function renderSheetViews(
   const rowH = column ? 7 : 6;
   const colW = column ? legendBox.w : 95;
   const top = legendBox.y + (column ? 10 : 5);
-  out.push(`<text x="${legendBox.x + 5}" y="${top}" font-size="${column ? 3.5 : 3}" font-weight="bold" ${FONT}>LEGENDA</text>`);
   const rowsTop = top + 2;
   const bottom = legendBox.y + legendBox.h - 3;
   const cols = Math.max(1, Math.floor(legendBox.w / colW));
@@ -284,22 +286,44 @@ export function renderSheetViews(
       rows.push({ item, fit, lines, h: Math.max(rowH, fit.h + 1.5, lines.length * LEGEND_LINE + 2) });
     }
   });
-  let col = 0;
-  let y = rowsTop;
-  let shown = 0;
-  for (const r of rows) {
-    if (y + r.h > bottom && y > rowsTop) {
-      col++;
-      y = rowsTop;
+  // Colunas: no rodapé, o número escolhido (itens repartidos por altura) ou, no automático, uma
+  // coluna enche até o fim da faixa e passa para a próxima. Texto e símbolos nunca são reduzidos
+  // para caber: o que não couber é avisado.
+  const avail = bottom - rowsTop;
+  const want = !column && opts.legendCols && opts.legendCols > 0 ? Math.min(opts.legendCols, cols) : 0;
+  const total = rows.reduce((t, r) => t + r.h, 0);
+  const limit = want ? Math.min(avail, Math.max(total / want, ...rows.map((r) => r.h))) : avail;
+  const rowsAt: { r: Row; col: number; y: number }[] = [];
+  {
+    let col = 0;
+    let y = rowsTop;
+    // Se o número escolhido não comportar todos os itens, a legenda ganha mais colunas.
+    const maxCols = cols;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      // Título de seção não fica sozinho no pé da coluna.
+      const need = "heading" in r && rows[i + 1] ? r.h + rows[i + 1].h : r.h;
+      if (y > rowsTop && (y + need > rowsTop + limit + 0.01 || y + need > bottom)) {
+        col++;
+        y = rowsTop;
+      }
+      if (col >= maxCols || y + r.h > bottom) break;
+      rowsAt.push({ r, col, y });
+      y += r.h;
     }
-    if (col >= cols || y + r.h > bottom) break;
-    const cx = legendBox.x + col * colW;
+  }
+  const usedCols = rowsAt.length ? rowsAt[rowsAt.length - 1].col + 1 : 1;
+  // Faixa no rodapé alinhada à direita: as colunas terminam junto ao carimbo.
+  const x0 = !column && opts.legendAlign === "direita" ? legendBox.x + legendBox.w - usedCols * colW : legendBox.x;
+  out.push(`<text x="${f2(x0 + 5)}" y="${top}" font-size="${column ? 3.5 : 3}" font-weight="bold" ${FONT}>LEGENDA</text>`);
+  let shown = 0;
+  for (const { r, col, y } of rowsAt) {
+    const cx = x0 + col * colW;
     if ("heading" in r) out.push(`<text x="${f2(cx + 5)}" y="${f2(y + r.h / 2 + 0.8)}" font-size="2.8" font-weight="bold" ${FONT}>${r.heading}</text>`);
     else {
       out.push(legendRow(r.item, r.fit, r.lines, cx + 12, y + r.h / 2, cx + 24));
       shown++;
     }
-    y += r.h;
   }
   const capacity = shown;
   if (!drawing.legend.length) {
@@ -378,8 +402,17 @@ function customTitleBlock(tbDef: TitleBlock, box: { x: number; y: number; w: num
 
 function primSvg(p: Prim, T: (q: P2) => P2, k: number, scale: number): string {
   const id = (p.id != null ? ` data-id="${p.id}"` : "") + (p.opacity != null ? ` opacity="${p.opacity}"` : "");
-  // Traço-ponto (mm de papel): traço de 6, espaços de 1,5 e ponto de 0,5.
-  const dash = "dashdot" in p && p.dashdot ? ` stroke-dasharray="6 1.5 0.5 1.5"` : "dashed" in p && p.dashed ? ` stroke-dasharray="2 1"` : "";
+  const dash = "";
+  // Tracejado e traço-ponto: pedaços cheios com o padrão ajustado ao comprimento (começa e termina em traço).
+  const pattern = (p.t === "line" || p.t === "poly") && !(p.t === "poly" && p.weight <= 0) ? dashPatternOf(p) : null;
+  if (pattern && (p.t === "line" || p.t === "poly")) {
+    const pts = p.t === "line" ? [T(p.a), T(p.b)] : p.pts.map(T);
+    const d = dashPieces(pts, p.t === "poly" && p.closed, pattern)
+      .map((q) => `M${q.map((v) => `${f2(v[0])},${f2(v[1])}`).join("L")}`)
+      .join("");
+    const fill = p.t === "poly" && p.fill ? `<polygon points="${pts.map((v) => v.map(f2).join(",")).join(" ")}" fill="${p.fill}" stroke="none"${id}/>` : "";
+    return `${fill}<path d="${d}" fill="none" stroke="${p.color}" stroke-width="${p.weight}" stroke-linecap="butt" stroke-linejoin="round"${id}/>`;
+  }
   if (p.t === "line") {
     const [a, b] = [T(p.a), T(p.b)];
     return `<line x1="${f2(a[0])}" y1="${f2(a[1])}" x2="${f2(b[0])}" y2="${f2(b[1])}" stroke="${p.color}" stroke-width="${p.weight}" stroke-linecap="round"${dash}${id}/>`;

@@ -222,6 +222,7 @@ export function viewSubtitle(view: ViewDef): string {
   const s = `ESCALA 1:${view.scale}`;
   // Plantas (de piso, teto, geral) e ampliações: só a escala (sem a altura de corte).
   if (view.kind === "corte" && view.cut) return `${s} · profundidade ${view.cut.depth.toFixed(1).replace(".", ",")} m`;
+  if (view.kind === "3d" && view.projection === "axonometrica") return `${s} · AXONOMÉTRICA`;
   if (view.kind === "3d" || view.kind === "fluxograma") return "SEM ESCALA";
   if (view.kind === "isometrico") return `${s} · ISOMÉTRICO · ${view.iso?.systems.join(", ").toUpperCase() ?? ""} · VISTA DE ${ISO_DIR_LABEL[view.iso?.dir ?? 0].toUpperCase()}`;
   return s;
@@ -257,6 +258,9 @@ export interface SheetDef {
   caption?: import("./plan/sheet").CaptionAlign;
   /** Legenda e carimbo em coluna à direita (padrão) ou faixa no rodapé. */
   legend?: import("./plan/sheet").LegendPlacement;
+  /** Faixa no rodapé: número de colunas da legenda (ausente: automático) e alinhamento. */
+  legendCols?: number;
+  legendAlign?: import("./plan/sheet").LegendAlign;
 }
 
 let sheetSeq = 0;

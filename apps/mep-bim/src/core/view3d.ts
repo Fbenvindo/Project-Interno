@@ -1,5 +1,6 @@
 // Vistas 3D: recorte pela região de uma ampliação e exibição de cada modelo (o IFC principal e os
 // vínculos) só nesta vista — geometria simplificada ou completa e transparência.
+import { sameFloor } from "./floors";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
 import type { StoreyLevel } from "./points";
@@ -48,9 +49,10 @@ export function ampliacaoBox(
   const r = view.region;
   const lvl = levels.find((l) => l.name === view.storey)?.level;
   if (!r || lvl == null) return null;
+  // Pavimento de cima: o primeiro de outro andar (forro, osso e demais níveis do mesmo andar não contam).
   const next = levels
+    .filter((l) => l.level > lvl + 0.5 && !sameFloor(levels, l.name, view.storey))
     .map((l) => l.level)
-    .filter((y) => y > lvl + 0.5)
     .sort((a, b) => a - b)[0];
   const lo = lvl - 0.05;
   const hi =

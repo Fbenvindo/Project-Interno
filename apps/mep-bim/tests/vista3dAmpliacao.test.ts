@@ -56,3 +56,15 @@ describe("vista 3D de ampliação", () => {
     });
   });
 });
+
+describe("vista 3D de ampliação: topo no pavimento de cima", () => {
+  it("o forro do mesmo andar não corta a vista", () => {
+    const lv = [
+      { name: "PAV. 01", level: 0 },
+      { name: "PAV. 01 - FORRO", level: 1.4 },
+      { name: "PAV. 02", level: 3 },
+    ];
+    const box = ampliacaoBox(cs, lv, { region: { min: [0, 0], max: [2, 2] }, storey: "PAV. 01" })!;
+    expect(box.frame.max[1]).toBeCloseTo(2.95);
+  });
+});

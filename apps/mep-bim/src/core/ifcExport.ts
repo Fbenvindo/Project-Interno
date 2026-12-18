@@ -7,7 +7,8 @@ import { COMPONENT_BY_ID } from "./library";
 import type { CoordinateSystem } from "./math";
 import { newGuid, pointSize, storeyAt, type PlacedPoint, type StoreyLevel } from "./points";
 import type { Circuit } from "./circuits";
-import { derivedGuid, fittingPredefined, runFittings, runSegments, RUN_TYPE_BY_ID, segmentBasis, storeyProbeY, type Run } from "./runs";
+import { derivedGuid, fittingElementId, fittingPredefined, runFittings, runIdOfElement, runSegments, RUN_TYPE_BY_ID, segmentBasis, segmentElementId, storeyProbeY, type Run } from "./runs";
+import { boxVisualId, pointVisuals, runVisuals, visualMesh, type SceneMesh } from "./mepScene";
 import { boxSizeLabel, ceilingBoxKind, INSTALL_LABEL, pullBoxes, realRuns } from "./conduits";
 import { assemblyCircuitLabels, boxLabel, hasModuleWiring, modulesText } from "./devices";
 import { degreesToCompound, type Georef } from "./georef";
@@ -168,6 +169,35 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   const systems = new Map<string, { type: string; members: number[] }>();
   const circuitMembers = new Map<string, number[]>();
 
+  // Geometria igual à do 3D do app (caixas, placas, curvas com raio, luvas…): a malha da cena,
+  // levada para o sistema local do elemento (origem em mm do IFC, eixos Z e X dados).
+  const meshShape = (meshes: SceneMesh[], origin: Vec3, Zin: Vec3, Xin: Vec3) => {
+    const nz = Math.hypot(...Zin) || 1;
+    const Z: Vec3 = [Zin[0] / nz, Zin[1] / nz, Zin[2] / nz];
+    const dz = Xin[0] * Z[0] + Xin[1] * Z[1] + Xin[2] * Z[2];
+    let X: Vec3 = [Xin[0] - dz * Z[0], Xin[1] - dz * Z[1], Xin[2] - dz * Z[2]];
+    const nx = Math.hypot(...X) || 1;
+    X = [X[0] / nx, X[1] / nx, X[2] / nx];
+    const Y: Vec3 = [Z[1] * X[2] - Z[2] * X[1], Z[2] * X[0] - Z[0] * X[2], Z[0] * X[1] - Z[1] * X[0]];
+    const coords: string[] = [];
+    const tris: string[] = [];
+    let base = 0;
+    for (const m of meshes) {
+      const p = m.positions;
+      for (let i = 0; i < p.length; i += 3) {
+        const q = cs.worldToIfc([p[i], p[i + 1], p[i + 2]]);
+        const d: Vec3 = [q[0] * MM - origin[0], q[1] * MM - origin[1], q[2] * MM - origin[2]];
+        coords.push(`(${num(d[0] * X[0] + d[1] * X[1] + d[2] * X[2])},${num(d[0] * Y[0] + d[1] * Y[1] + d[2] * Y[2])},${num(d[0] * Z[0] + d[1] * Z[1] + d[2] * Z[2])})`);
+      }
+      for (let i = 0; i < m.indices.length; i += 3) tris.push(`(${m.indices[i] + base + 1},${m.indices[i + 1] + base + 1},${m.indices[i + 2] + base + 1})`);
+      base += p.length / 3;
+    }
+    const fs = w.add(`IFCTRIANGULATEDFACESET(${ref(w.add(`IFCCARTESIANPOINTLIST3D((${coords.join(",")}))`))},$,$,(${tris.join(",")}),$)`);
+    const rep = w.add(`IFCSHAPEREPRESENTATION(${ref(context)},'Body','Tessellation',${list([fs])})`);
+    return w.add(`IFCPRODUCTDEFINITIONSHAPE($,$,${list([rep])})`);
+  };
+  const pointMeshes = new Map(pointVisuals(points, runs).map((v) => [v.id, v]));
+
   for (const p of points) {
     const def = COMPONENT_BY_ID[p.componentId];
     const [sw, sd, sh] = pointSize(p, def);
@@ -195,13 +225,16 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
       const solid = w.add(`IFCEXTRUDEDAREASOLID(${ref(profile)},${ref(solidPosition)},${ref(zAxis)},${num(sh)})`);
       rep = w.add(`IFCSHAPEREPRESENTATION(${ref(context)},'Body','SweptSolid',${list([solid])})`);
     }
-    const shape = w.add(`IFCPRODUCTDEFINITIONSHAPE($,$,${list([rep])})`);
+    const shapeOld = () => w.add(`IFCPRODUCTDEFINITIONSHAPE($,$,${list([rep])})`);
 
     // Origem local na base do componente; eixo X local ao longo da largura.
     const center = cs.worldToIfc(p.position);
     const base: Vec3 = [center[0] * MM, center[1] * MM, center[2] * MM - sh / 2];
     const xDir = cs.worldDirToIfc([Math.cos(p.rotation), 0, -Math.sin(p.rotation)]);
     const objPlacement = placement(base, zAxis, dir([xDir[0], xDir[1], 0]));
+    // Malha do 3D do app (caixa embutida, placa e módulos, modelo da família…); sem ela, o bloco.
+    const visual = pointMeshes.get(p.id);
+    const shape = visual ? meshShape([visualMesh(visual)], base, [0, 0, 1], [xDir[0], xDir[1], 0]) : shapeOld();
 
     const el = w.add(
       `IFC${def.ifcType.replace(/^IFC/, "")}('${p.guid}',$,${str(`${p.tag} - ${def.label}`)},$,${str(def.label)},${ref(objPlacement)},${ref(shape)},${str(p.tag)},.${def.predefinedType}.)`,
@@ -271,6 +304,10 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
   // Caixas calculadas e eletrodutos como na obra (dois pelo mesmo lado da caixa: lado a lado).
   const pulls = pullBoxes(runs, points);
   const laid = realRuns(runs, pulls, points);
+  // Peças dos trechos como no 3D: segmentos, curvas com raio, luvas, eletrocalhas, barramentos…
+  const runMeshes = new Map<number, SceneMesh[]>();
+  for (const v of runVisuals(runs, points, pulls)) runMeshes.set(v.id, [...(runMeshes.get(v.id) ?? []), visualMesh(v)]);
+  const usedMeshes = new Set<number>();
   for (const r of laid) {
     const t = RUN_TYPE_BY_ID[r.typeId];
     for (const seg of runSegments(r)) {
@@ -280,7 +317,10 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
       const axis = cs.worldDirToIfc(dirWorld);
       const ref2 = cs.worldDirToIfc(x);
       const pl = placement(toMm(seg.start), dir(axis), dir(ref2));
-      const shape = body(sectionProfile(t.profile, r.size.width, r.size.height), seg.length * MM);
+      const sid = segmentElementId(r.id, seg.index);
+      const real = runMeshes.get(sid);
+      if (real) usedMeshes.add(sid);
+      const shape = real ? meshShape(real, toMm(seg.start), axis, ref2) : body(sectionProfile(t.profile, r.size.width, r.size.height), seg.length * MM);
       const el = w.add(
         `IFC${t.segmentType.replace(/^IFC/, "")}('${derivedGuid(r.guid, seg.index)}',$,${str(`${r.tag} - ${t.label} ${r.size.label}`)},$,${str(t.label)},${ref(pl)},${ref(shape)},${str(r.tag)},.${t.segmentPredefined}.)`,
       );
@@ -318,8 +358,11 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
     const r = runs.find((x) => x.id === f.runId)!;
     const d = Math.max(f.size.width, f.size.height) * 1.2;
     const center = toMm(f.position);
-    const pl = placement([center[0], center[1], center[2] - d / 2]);
-    const shape = body(
+    const fid = fittingElementId(f.runId, f.index);
+    const real = runMeshes.get(fid);
+    if (real) usedMeshes.add(fid);
+    const pl = placement(real ? center : [center[0], center[1], center[2] - d / 2]);
+    const shape = real ? meshShape(real, center, [0, 0, 1], [1, 0, 0]) : body(
       t.profile === "circular"
         ? `IFCCIRCLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(d / 2)})`
         : `IFCRECTANGLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(f.size.width * 1.2)},${num(f.size.height * 1.2)})`,
@@ -331,6 +374,24 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
     addToStoreyAndSystem(el, storeyProbeY(r, f.position[1]), f.system, t.systemType);
   }
 
+  // Demais peças do 3D dos trechos (curvas com raio dos eletrodutos, cotovelos, emendas…).
+  for (const [id, meshes] of runMeshes) {
+    if (usedMeshes.has(id)) continue;
+    const runId = runIdOfElement(id);
+    const r = runId == null ? undefined : laid.find((x) => x.id === runId);
+    if (!r) continue;
+    const t = RUN_TYPE_BY_ID[r.typeId];
+    const p0 = meshes[0].positions;
+    const center = toMm([p0[0], p0[1], p0[2]]);
+    const pl = placement(center);
+    const shape = meshShape(meshes, center, [0, 0, 1], [1, 0, 0]);
+    const k = -id;
+    const el = w.add(
+      `IFC${t.fittingType.replace(/^IFC/, "")}('${derivedGuid(r.guid, 200_000 + (k % 100_000))}',$,${str(`${r.tag} - Curva ${r.size.label}`)},$,'Curva',${ref(pl)},${ref(shape)},${str(r.tag)},.BEND.)`,
+    );
+    addToStoreyAndSystem(el, storeyProbeY(r, p0[1]), r.system, t.systemType);
+  }
+
   // ---- Caixas de passagem dos eletrodutos (IfcJunctionBox) ----------------------
   for (const b of pulls) {
     const r = runs.find((x) => x.id === b.runIds[0])!;
@@ -339,7 +400,10 @@ export function exportPointsIfc(points: PlacedPoint[], { modelName, storeys, cs,
     const xDir = cs.worldDirToIfc(Math.hypot(b.dir[0], b.dir[2]) > 0.3 ? [b.dir[0], 0, b.dir[2]] : [1, 0, 0]);
     const xl = Math.hypot(xDir[0], xDir[1]) || 1;
     const pl = placement([center[0], center[1], center[2] - bd / 2], dir([0, 0, 1]), dir([xDir[0] / xl, xDir[1] / xl, 0]));
-    const shape = body(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(bw)},${num(bh)})`, bd);
+    const boxMesh = runMeshes.get(boxVisualId(b));
+    const shape = boxMesh
+      ? meshShape(boxMesh, [center[0], center[1], center[2] - bd / 2], [0, 0, 1], [xDir[0] / xl, xDir[1] / xl, 0])
+      : body(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${ref(origin2d)},${num(bw)},${num(bh)})`, bd);
     const el = w.add(
       `IFCJUNCTIONBOX('${derivedGuid(r.guid, 100_000 + b.index)}',$,${str(`${b.tag} - ${b.spec.label}`)},$,${str(b.spec.label)},${ref(pl)},${ref(shape)},${str(b.tag)},.PULL.)`,
     );
