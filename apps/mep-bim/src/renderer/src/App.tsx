@@ -1226,7 +1226,11 @@ export function App() {
   // Malhas dos vínculos na cena: entram quando visíveis; mudanças de disciplina/transparência recriam.
   const linkInScene = useRef(new Map<string, { sig: string; ids: number[] }>());
   // Vista 3D aberta: exibição de cada modelo só nela (simplificado/renderizado e transparência).
-  const viewModelsKey = view === "3d" ? JSON.stringify(view3dDef?.models ?? null) : "null";
+  // Na folha, a imagem de uma vista 3D é tirada com a exibição dela (snapView) aplicada na cena.
+  const [snapView, setSnapView] = useState<ViewDef | null>(null);
+  /** Exibição dos modelos já aplicada na cena (inclusive a geometria completa, que chega depois). */
+  const [appliedModelsKey, setAppliedModelsKey] = useState("null");
+  const viewModelsKey = snapView ? JSON.stringify(snapView.models ?? null) : view === "3d" ? JSON.stringify(view3dDef?.models ?? null) : "null";
   const viewModels = useMemo<Pick<ViewDef, "models">>(() => ({ models: JSON.parse(viewModelsKey) ?? undefined }), [viewModelsKey]);
   const linkOpacity = useCallback((m: LinkMeta) => modelDisplayOf(viewModels, m.id, { detailed: false, opacity: m.translucent ? 0.3 : 1 }).opacity, [viewModels]);
   useEffect(() => {
@@ -1293,7 +1297,10 @@ export function App() {
         })),
     ].filter((s) => s.detailed || s.all);
     if (!sources.some((s) => s.detailed)) detailCache.current.clear();
-    if (!sources.length) return;
+    if (!sources.length) {
+      setAppliedModelsKey(viewModelsKey);
+      return;
+    }
     let cancelled = false;
     const inScene = detailInScene.current;
     void (async () => {
@@ -1338,6 +1345,7 @@ export function App() {
           },
         });
       }
+      setAppliedModelsKey(viewModelsKey);
       if (!anyDetail) return;
       setProgress(null);
       files.setMessage(
@@ -1353,7 +1361,7 @@ export function App() {
       inScene.length = 0;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailed, hostModel, fedLinks, viewModels, linkOpacity]);
+  }, [detailed, hostModel, fedLinks, viewModels, linkOpacity, viewModelsKey]);
   useEffect(() => {
     if (!hostModel) linkInScene.current.clear();
   }, [hostModel]);
@@ -2002,18 +2010,28 @@ export function App() {
   useEffect(() => {
     if (view !== "prancha" || !activeSheet || !viewerRef.current) return;
     const missing = activeSheet.viewports.map((vp) => resolveView(vp.viewId)).filter((v): v is ViewDef => !!v && v.kind === "3d" && !snapshots.has(v.id));
-    if (!missing.length) return;
+    if (!missing.length) {
+      if (snapView) setSnapView(null);
+      return;
+    }
+    // Uma de cada vez, com a exibição dos modelos da vista (transparência, renderizado) já na cena.
+    const v = missing[0];
+    const key = JSON.stringify(v.models ?? null);
+    if (key !== "null" || appliedModelsKey !== "null" || snapView) {
+      if (snapView?.id !== v.id || JSON.stringify(snapView.models ?? null) !== key) return setSnapView(v);
+      if (appliedModelsKey !== key) return;
+    }
     const t = setTimeout(() => {
-      const next = new Map(snapshots);
-      for (const v of missing) {
-        const f = viewFilter(v, store.disciplines);
-        const visible = v.section === "documentacao" ? new Set(allElements.filter((e) => f.show.has(e.discipline)).map((e) => e.expressID)) : null;
-        next.set(v.id, viewerRef.current!.snapshotView({ ...v, visible }));
-      }
-      setSnapshots(next);
+      // Vista da ampliação: o recorte segue a ampliação atual.
+      const src = v.fromView && model ? resolveView(v.fromView) : null;
+      const box = src && model ? ampliacaoBox(model.coordinates, model.storeyLevels, src) : null;
+      const vv = box ? { ...v, clip: box.clip, frame: box.frame } : v;
+      const f = viewFilter(v, store.disciplines);
+      const visible = v.section === "documentacao" ? new Set(allElements.filter((e) => f.show.has(e.discipline)).map((e) => e.expressID)) : null;
+      setSnapshots((m) => new Map(m).set(v.id, viewerRef.current!.snapshotView({ ...vv, visible })));
     }, 80);
     return () => clearTimeout(t);
-  }, [view, activeSheet, resolveView, snapshots, store.disciplines, allElements]);
+  }, [view, activeSheet, resolveView, snapshots, store.disciplines, allElements, snapView, appliedModelsKey, model]);
   // Arrastar uma vista na folha.
   const moveViewport = useCallback(
     (viewId: string, center: [number, number]) => {
