@@ -129,7 +129,13 @@ export type ActionId =
   | "fluxogramasAgua"
   | "novoFluxogramaAgua"
   | "pecasArquitetura"
-  | "atalhosTeclado";
+  | "atalhosTeclado"
+  | "cfgUnidades"
+  | "cfgExibicao"
+  | "cfgDesenho"
+  | "cfgMouse"
+  | "cfgImpressao"
+  | "cfgDesempenho";
 
 export interface RibbonButton {
   key: string;
@@ -724,6 +730,20 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
   ],
   configuracoes: [
+    {
+      label: "Operação e visualização",
+      buttons: [
+        { key: "cfg-unidades", label: "Unidades", icon: "dCotaOrto", action: "cfgUnidades" },
+        { key: "cfg-exibicao", label: "Exibição", icon: "olho", action: "cfgExibicao" },
+        { key: "cfg-desenho", label: "Auxílios de desenho", icon: "dLinha", action: "cfgDesenho" },
+        { key: "cfg-impressao", label: "Impressão", icon: "impressora", action: "cfgImpressao" },
+        { key: "cfg-desempenho", label: "Desempenho", icon: "importar", action: "cfgDesempenho" },
+      ],
+    },
+    {
+      label: "Mouse",
+      buttons: [{ key: "cfg-mouse", label: "Botões do mouse", icon: "mouse", action: "cfgMouse" }],
+    },
     {
       label: "Teclado",
       buttons: [{ key: "atalhos", label: "Atalhos do teclado", icon: "teclado", action: "atalhosTeclado" }],

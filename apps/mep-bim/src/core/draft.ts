@@ -1,5 +1,6 @@
 // Desenho 2D na planta (anotações): linhas, arcos, círculos, elipses, polígonos,
 // textos, cotas e marcadores de coordenada. Coordenadas do projeto (IFC, m).
+import { fmtDim } from "./lengthFormat";
 import type { Prim } from "./plan/drawing";
 import type { P2 } from "./plan/section";
 import { RISER_TAG_PEN_MM, riserInfo, riserTagGeometry, type RiserDir, type RiserRef } from "./riserTag";
@@ -284,7 +285,7 @@ export function angleDeg(c: P2, p1: P2, p2: P2): number {
   return (Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]))) * 180) / Math.PI;
 }
 
-const fmtLen = (m: number) => m.toFixed(2).replace(".", ",");
+const fmtLen = (m: number) => fmtDim(m);
 
 // ---- Desenho (primitivas da planta e da prancha) -------------------------------------------------
 

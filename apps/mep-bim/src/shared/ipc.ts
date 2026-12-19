@@ -22,6 +22,26 @@ export interface OpenedTextFile {
 
 export type FileFilter = { name: string; extensions: string[] };
 
+/** Impressora instalada (Configurações › Impressão). */
+export interface PrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
+
+/** Impressão de uma prancha (SVG no tamanho do papel). */
+export interface PrintRequest {
+  svg: string;
+  widthMm: number;
+  heightMm: number;
+  /** null: impressora padrão do sistema. */
+  printer: string | null;
+  color: boolean;
+  copies: number;
+  /** Mostrar a janela de impressão do sistema. */
+  dialog: boolean;
+}
+
 export interface PdfRequest {
   defaultName: string;
   /** Documento SVG completo da prancha. */
@@ -63,6 +83,9 @@ export interface DesktopApi {
   saveDwg(req: { defaultName: string; dxf: string }): Promise<string | null | { error: string }>;
   /** PDF da prancha em memória (para enviar ao CDE). */
   pdfBytes(req: PdfRequest): Promise<Uint8Array>;
+  listPrinters(): Promise<PrinterInfo[]>;
+  /** Imprime; devolve null quando foi para a impressora, ou o motivo da falha/cancelamento. */
+  print(req: PrintRequest): Promise<string | null>;
   http(req: HttpRequest): Promise<HttpResponse>;
   /** Licença: ativação (janela de ativação) e sair. */
   license: {

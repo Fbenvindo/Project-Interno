@@ -1,4 +1,5 @@
 // Medições na planta, ampliações e cortes (coordenadas do desenho, em metros).
+import { fmtLength, fmtLengthValue } from "./lengthFormat";
 import type { P2 } from "./plan/section";
 import type { Vec3 } from "./types";
 
@@ -41,7 +42,7 @@ export function angleAt(a: P2, b: P2, c: P2): number {
 }
 
 const br = (v: number, dec: number) => v.toFixed(dec).replace(".", ",");
-export const fmtM = (v: number) => `${br(v, 3)} m`;
+export const fmtM = (v: number) => fmtLength(v);
 export const fmtM2 = (v: number) => `${br(v, 2)} m²`;
 export const fmtDeg = (v: number) => `${br(v, 1)}°`;
 
@@ -51,7 +52,7 @@ export function measureText(m: Measure): string {
     const { total, parts } = chainLength(m.pts);
     if (parts.length === 1) {
       const [a, b] = m.pts;
-      return `${fmtM(total)} (Δx ${br(Math.abs(b[0] - a[0]), 3)} · Δy ${br(Math.abs(b[1] - a[1]), 3)})`;
+      return `${fmtM(total)} (Δx ${fmtLengthValue(Math.abs(b[0] - a[0]))} · Δy ${fmtLengthValue(Math.abs(b[1] - a[1]))})`;
     }
     return `${fmtM(total)} em ${parts.length} trechos`;
   }
@@ -114,7 +115,7 @@ export function measure3Text(m: Measure3): string {
     const total = chainLength3(m.pts);
     if (m.pts.length === 2) {
       const d = sub3(m.pts[1], m.pts[0]);
-      return `${fmtM(total)} (horizontal ${br(Math.hypot(d[0], d[2]), 3)} · vertical ${br(Math.abs(d[1]), 3)})`;
+      return `${fmtM(total)} (horizontal ${fmtLengthValue(Math.hypot(d[0], d[2]))} · vertical ${fmtLengthValue(Math.abs(d[1]))})`;
     }
     return `${fmtM(total)} em ${m.pts.length - 1} trechos`;
   }

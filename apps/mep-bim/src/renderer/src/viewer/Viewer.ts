@@ -207,6 +207,16 @@ export class Viewer {
     this.controls.enableDamping = true;
     this.controls.screenSpacePanning = true;
     this.applyMouseButtons();
+    // Duplo clique no botão do meio: enquadrar tudo (Configurações › Mouse).
+    let lastMiddle = 0;
+    this.renderer.domElement.addEventListener("pointerdown", (e) => {
+      if (e.button !== 1) return;
+      const now = performance.now();
+      if (this.mousePrefs.dblMiddleFit && now - lastMiddle < 400) {
+        lastMiddle = 0;
+        this.fitTo();
+      } else lastMiddle = now;
+    });
     this.controls.addEventListener("change", () => this.requestRender());
     // Modelos grandes: enquanto a câmera se move, elementos pequenos somem e a resolução baixa;
     // ao parar, tudo volta.
@@ -701,11 +711,21 @@ export class Viewer {
    * direito (ou Shift + meio) gira. Locando/traçando, o esquerdo volta a girar a vista.
    */
   private applyMouseButtons() {
+    const orbitMiddle = this.mousePrefs.orbit === "meio";
     this.controls.mouseButtons = {
       LEFT: (this.placement || this.measureMode ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: THREE.MOUSE.ROTATE,
+      MIDDLE: orbitMiddle ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+      RIGHT: orbitMiddle ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
     };
+  }
+
+  private mousePrefs: { orbit: "direito" | "meio"; dblMiddleFit: boolean } = { orbit: "direito", dblMiddleFit: true };
+
+  /** Configurações › Mouse: botão que gira, rolagem (direção e velocidade) e duplo clique do meio. */
+  setMousePrefs(p: { orbit: "direito" | "meio"; invertWheel: boolean; zoomSpeed: number; dblMiddleFit: boolean }) {
+    this.mousePrefs = { orbit: p.orbit, dblMiddleFit: p.dblMiddleFit };
+    this.controls.zoomSpeed = (p.invertWheel ? -1 : 1) * Math.max(0.1, p.zoomSpeed);
+    this.applyMouseButtons();
   }
 
   /** Elementos visíveis na janela da tela (coordenadas do cliente). */

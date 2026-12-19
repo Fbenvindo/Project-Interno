@@ -1,6 +1,8 @@
 // Editor em planta 2D: mostra o pavimento cortado (IFC + pontos + trechos) e
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
+import { getPrefs, usePrefs } from "../shell/prefs";
+import { parseLength } from "../../../core/lengthFormat";
 import { moveText, withTextOffsets } from "../../../core/plan/textOffsets";
 import { sameFloor } from "../../../core/floors";
 import { findSnap, indexSnapGeometry, orthoPoint, orthoSnap, snapGeometry, snapNear, stepSnap, trackSnap, SNAP_LABEL, type SnapGeometry, type SnapIndex, type SnapMode } from "../../../core/osnap";
@@ -294,7 +296,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showRoomAreas = shows("area-ambientes");
   const showClearance = shows("area-livre");
   const showDims = shows("cotas");
-  const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
+  // Unidade de desenho (Configurações): o texto das cotas muda, então a lista é refeita.
+  const prefs = usePrefs();
+  const lengthUnit = prefs.unit;
+  const drafts = useMemo(() => (showDims ? store.drafts.slice() : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims, prefs.unit, prefs.dimDecimals]); // eslint-disable-line react-hooks/exhaustive-deps
   // Caixas de passagem: só mudam com os trechos e pontos (a troca de vista não as refaz).
   const boxes = useMemo(() => pullBoxes(runs, points, undefined, store.installSettings), [runs, points, store.installSettings]);
   const mepFull = useMemo(() => {
@@ -674,12 +679,13 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const [toolCursor, setToolCursor] = useState<Resolved | null>(null);
   /** Distância digitada (m) a partir do ponto anterior do comando; a direção vem do cursor. */
   const [lenInput, setLenInput] = useState<string | null>(null);
+  const lastMiddle = useRef(0);
   const lenInputRef = useRef(lenInput);
   lenInputRef.current = lenInput;
   /** Ponto final pela distância digitada: do ponto anterior na direção do cursor (encaixe e ortogonal valem). */
   const typedPoint = (txt: string | null): P2 | null => {
     const anchor = planTool?.anchor;
-    const d = txt != null ? Number(txt.replace(",", ".")) : NaN;
+    const d = txt != null ? parseLength(txt) : NaN; // na unidade de desenho (Configurações)
     if (!anchor || !toolCursor || !(d > 0)) return null;
     const v: P2 = [toolCursor.p[0] - anchor[0], toolCursor.p[1] - anchor[1]];
     const n = Math.hypot(v[0], v[1]);
@@ -1153,7 +1159,16 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         return;
       }
     }
-    if (e.button === 1) e.preventDefault();
+    if (e.button === 1) {
+      e.preventDefault();
+      // Duplo clique no botão do meio: enquadrar (Configurações › Mouse).
+      const now = performance.now();
+      if (getPrefs().mouse.dblMiddleFit && now - lastMiddle.current < 400) {
+        lastMiddle.current = 0;
+        return fit();
+      }
+      lastMiddle.current = now;
+    }
     const box = e.button === 0 && (planTool ? planTool.selecting : selectMode);
     drag.current = { x: e.clientX, y: e.clientY, vb, moved: false, box, start: toDisplay(e.clientX, e.clientY) };
     // O soltar do botão volta para cá mesmo sobre botões e sobreposições.
@@ -1414,7 +1429,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const onWheel = (e: WheelEvent) => {
     const [mx, my] = toDisplay(e.clientX, e.clientY);
     const p = { x: mx, y: -my };
-    const k = Math.exp(e.deltaY * 0.0015);
+    // Configurações › Mouse: direção e velocidade da rolagem.
+    const mp = getPrefs().mouse;
+    const k = Math.exp(e.deltaY * 0.0015 * (mp.invertWheel ? -1 : 1) * Math.max(0.1, mp.zoomSpeed));
     const w = Math.min(Math.max(vb.w * k, 0.5), 2000);
     const s = w / vb.w;
     setVb({ x: p.x - (p.x - vb.x) * s, y: p.y - (p.y - vb.y) * s, w, h: vb.h * s });
@@ -1708,7 +1725,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
             }}
             onBlur={() => setLenInput(null)}
           />
-          m
+          {lengthUnit}
         </label>
       )}
       {viewDef && (

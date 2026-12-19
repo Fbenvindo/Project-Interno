@@ -1,4 +1,6 @@
 // Painel do comando ativo dos menus Criar, Modificar e Geral.
+import { usePrefs } from "../shell/prefs";
+import { parseLength, toUnit } from "../../../core/lengthFormat";
 import { useState } from "react";
 import { DRAFT_LABEL } from "../../../core/draft";
 import { runIdOfElement } from "../../../core/runs";
@@ -25,8 +27,11 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
   const [floors, setFloors] = useState<string[]>([]);
   const withSel = NEEDS_SELECTION.has(cmd);
   const step = phase === "selecionar" ? 0 : phase === "executar" ? 2 : 1;
+  const unit = usePrefs().unit;
+  const unitStep = unit === "mm" ? 10 : unit === "cm" ? 1 : 0.01;
   const setNum = (k: "arrNx" | "arrNy" | "arrDx" | "arrDy" | "offsetDist", v: string, min: number, int = false) => {
-    const n = Number(v.replace(",", "."));
+    // Distâncias na unidade de desenho (Configurações › Unidades); quantidades como digitadas.
+    const n = int ? Number(v.replace(",", ".")) : parseLength(v);
     if (!Number.isFinite(n)) return;
     setOpts({ ...opts, [k]: Math.max(min, int ? Math.round(n) : n) });
   };
@@ -188,8 +193,8 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
         <>
           <div className="form-grid">
             <label>
-              Distância (m)
-              <input type="number" step={0.01} min={0.001} value={opts.offsetDist} onChange={(e) => setNum("offsetDist", e.target.value, 0.001)} />
+              Distância ({unit})
+              <input type="number" step={unitStep} min={0} value={toUnit(opts.offsetDist)} onChange={(e) => setNum("offsetDist", e.target.value, 0.001)} />
             </label>
           </div>
           <p className="muted small">Clique na linha, arco, círculo, elipse ou poligonal e depois do lado onde a cópia deslocada deve ficar.</p>
@@ -203,16 +208,16 @@ export function DesenhoPanel({ cmd, ctl, store, selection, setSelection, hasClip
               <input type="number" step={1} min={1} value={opts.arrNx} onChange={(e) => setNum("arrNx", e.target.value, 1, true)} />
             </label>
             <label>
-              Distância em X (m)
-              <input type="number" step={0.1} value={opts.arrDx} onChange={(e) => setNum("arrDx", e.target.value, -1000)} />
+              Distância em X ({unit})
+              <input type="number" step={unitStep} value={toUnit(opts.arrDx)} onChange={(e) => setNum("arrDx", e.target.value, -1000)} />
             </label>
             <label>
               Quantidade em Y
               <input type="number" step={1} min={1} value={opts.arrNy} onChange={(e) => setNum("arrNy", e.target.value, 1, true)} />
             </label>
             <label>
-              Distância em Y (m)
-              <input type="number" step={0.1} value={opts.arrDy} onChange={(e) => setNum("arrDy", e.target.value, -1000)} />
+              Distância em Y ({unit})
+              <input type="number" step={unitStep} value={toUnit(opts.arrDy)} onChange={(e) => setNum("arrDy", e.target.value, -1000)} />
             </label>
           </div>
           <p className="muted small">Quantidades incluem o original (3 em X = original + 2 cópias). Distância negativa copia para a esquerda/baixo. Vale para desenhos, pontos (caixas, tomadas…) e redes.</p>

@@ -50,7 +50,7 @@ export function AtalhosDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <div
-      className="dlg-backdrop"
+      className="dlg-backdrop fixed"
       role="dialog"
       aria-modal="true"
       aria-label="Atalhos do teclado"

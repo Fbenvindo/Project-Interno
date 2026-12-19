@@ -516,6 +516,19 @@ const P: Record<string, ReactNode> = {
       <rect x="7" y="7.5" width="6" height="5" strokeDasharray="2 1.5" />
     </>
   ),
+  mouse: (
+    <>
+      <rect x="6.5" y="3" width="11" height="18" rx="5.5" />
+      <path d="M12 3 V9.5 M6.5 9.5 H17.5" />
+    </>
+  ),
+  impressora: (
+    <>
+      <path d="M7 8 V3 H17 V8" />
+      <rect x="3" y="8" width="18" height="9" rx="1.5" />
+      <path d="M7 14 H17 V21 H7 Z" />
+    </>
+  ),
   teclado: (
     <>
       <rect x="2.5" y="6" width="19" height="12" rx="2" />

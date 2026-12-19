@@ -122,6 +122,16 @@ select {
 .top-nav {
   display: flex;
   gap: 2px;
+  /* Muitas abas (disciplina Geral): rolam dentro da barra em vez de alargar a janela. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.top-nav::-webkit-scrollbar {
+  display: none;
+}
+.top-nav .top-tab {
+  flex-shrink: 0;
 }
 .top-tab {
   background: none;
@@ -3512,6 +3522,9 @@ h3 {
 .model-display .num { min-width: 30px; text-align: right; }
 
 /* ---- Configurações › Atalhos do teclado --------------------------------------- */
+.dlg-backdrop.fixed {
+  position: fixed;
+}
 .atalhos-dlg {
   width: min(720px, 100%);
   max-height: calc(100vh - 80px);
@@ -3580,4 +3593,97 @@ h3 {
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.2);
   font-family: ui-monospace, monospace;
   pointer-events: none;
+}
+
+/* ---- Configurações ------------------------------------------------------------- */
+.cfg-dlg {
+  width: min(820px, 100%);
+}
+.cfg-body {
+  display: flex;
+  gap: 16px;
+  min-height: 360px;
+}
+.cfg-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  border-right: 1px solid var(--border);
+  padding-right: 10px;
+}
+.cfg-nav-btn {
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.cfg-nav-btn:hover {
+  background: var(--input-bg);
+}
+.cfg-nav-btn.on {
+  background: var(--accent, #2563eb);
+  color: #fff;
+}
+.cfg-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cfg-content h4 {
+  margin: 6px 0 0;
+}
+.cfg-radios,
+.cfg-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.cfg-checks {
+  flex-direction: column;
+}
+.cfg-checks.cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cfg-radios label,
+.cfg-checks label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  max-width: 460px;
+}
+.cfg-row select,
+.cfg-row input {
+  min-width: 200px;
+}
+.cfg-list {
+  margin: 0;
+  padding-left: 18px;
+}
+@media (max-width: 640px) {
+  .cfg-body {
+    flex-direction: column;
+  }
+  .cfg-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 0 0 8px;
+  }
+  .cfg-checks.cols {
+    grid-template-columns: 1fr 1fr;
+  }
 }

@@ -70,6 +70,8 @@ import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navig
 import { Ribbon } from "./shell/Ribbon";
 import { DrawAidsBar, STEP_EVENT } from "./shell/DrawAidsBar";
 import { AtalhosDialog, TypedShortcut } from "./shell/AtalhosDialog";
+import { ConfiguracoesDialog, type ConfigSection } from "./shell/ConfiguracoesDialog";
+import { usePrefs } from "./shell/prefs";
 import type { ShortcutCommand } from "./shell/atalhosConfig";
 import { useAtalhos } from "./shell/useAtalhos";
 import { setDrawAids } from "./desenho/drawAids";
@@ -197,6 +199,10 @@ export function App() {
   const [pecasArq, setPecasArq] = useState(false);
   /** Configurações › Atalhos do teclado aberto. */
   const [atalhosOpen, setAtalhosOpen] = useState(false);
+  /** Configurações abertas na seção indicada. */
+  const [cfgSection, setCfgSection] = useState<ConfigSection | null>(null);
+  /** Preferências (unidade de desenho, mouse, impressão). */
+  const appPrefs = usePrefs();
   const [progress, setProgress] = useState<string | null>(null);
   const [progressFrac, setProgressFrac] = useState<number | null>(null);
   /** Como o último modelo foi aberto (do cache ou processado, e o tempo). */
@@ -724,7 +730,7 @@ export function App() {
     };
     const result = renderSheetViews(vps, sheet.format, { ...info, stamp }, titleBlocks.find((t) => t.id === sheet.titleBlockId) ?? DEFAULT_TITLE_BLOCK, sheetAngle ? (georef.trueNorthDeg ?? 0) + (sheetAngle * 180) / Math.PI : georef.trueNorthDeg, { folds: sheet.folds, caption: sheet.caption, legend: sheet.legend, legendCols: sheet.legendCols, legendAlign: sheet.legendAlign });
     return { result, drawings };
-  }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo]);
+  }, [model, sheetCtx, resolveView, snapshots, titleBlocks, georef.trueNorthDeg, store.cde, store.sheets, sheetDefaults, store.stamp, officeLogo, appPrefs.unit, appPrefs.dimDecimals]); // eslint-disable-line react-hooks/exhaustive-deps
   const sheetRender = useMemo(() => (view === "prancha" && activeSheet ? renderSheet(activeSheet) : null), [view, activeSheet, renderSheet]);
   // Plantas prontas em segundo plano: depois de abrir o modelo, quando o usuário para de mexer, o
   // modelo cortado de cada planta (pavimentos, vistas das folhas e de documentação) é desenhado uma
@@ -1595,6 +1601,18 @@ export function App() {
           return newFlowRef.current("agua-fria");
         case "atalhosTeclado":
           return setAtalhosOpen(true);
+        case "cfgUnidades":
+          return setCfgSection("unidades");
+        case "cfgExibicao":
+          return setCfgSection("exibicao");
+        case "cfgDesenho":
+          return setCfgSection("desenho");
+        case "cfgMouse":
+          return setCfgSection("mouse");
+        case "cfgImpressao":
+          return setCfgSection("impressao");
+        case "cfgDesempenho":
+          return setCfgSection("desempenho");
         case "pecasArquitetura":
           return setPecasArq(true);
         case "novoElemento":
@@ -2309,8 +2327,13 @@ export function App() {
   const designingRef = useRef(designing);
   designingRef.current = designing;
   const atalhosOpenRef = useRef(atalhosOpen);
-  atalhosOpenRef.current = atalhosOpen;
+  atalhosOpenRef.current = atalhosOpen || !!cfgSection;
   const typedShortcut = useAtalhos({ run: (c) => shortcutRef.current(c), paused: () => !!designingRef.current || atalhosOpenRef.current });
+  // Configurações › Mouse no 3D (botão que gira, rolagem, duplo clique do meio).
+  const mousePrefs = appPrefs.mouse;
+  useEffect(() => {
+    viewerRef.current?.setMousePrefs(mousePrefs);
+  }, [mousePrefs, model]);
   const drawAids = useDrawAids();
 
   // Teclado em todo o app: Ctrl+Z desfaz, Ctrl+Y (ou Ctrl+Shift+Z) refaz e Delete apaga a
@@ -3611,6 +3634,23 @@ export function App() {
                   </button>
                 </div>
               </div>
+            )}
+            {cfgSection && !atalhosOpen && (
+              <ConfiguracoesDialog
+                section={cfgSection}
+                onSection={setCfgSection}
+                onClose={() => setCfgSection(null)}
+                theme={theme}
+                onTheme={setTheme}
+                colorByDiscipline={colorMode === "disciplina"}
+                onColorByDiscipline={(on) => setColorMode(on ? "disciplina" : "ifc")}
+                onChangeWorkspace={() => {
+                  setCfgSection(null);
+                  setPickingWorkspace(true);
+                }}
+                onClearCache={() => onAction("limparCache")}
+                onShortcuts={() => setAtalhosOpen(true)}
+              />
             )}
             {atalhosOpen && <AtalhosDialog onClose={() => setAtalhosOpen(false)} />}
             {typedShortcut && <TypedShortcut typed={typedShortcut} />}
