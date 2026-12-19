@@ -1,6 +1,6 @@
 // Botão ORTO (movimentos livres ou só em X, Y e Z) e menu de encaixe a objetos, na barra de
-// status e no editor de elementos. F8 liga/desliga o ortogonal; F3, o encaixe; F9, o passo;
-// F10, o rastreamento polar; F11, o rastreamento de objeto.
+// status e no editor de elementos. As teclas (F8 ortogonal, F3 encaixe, F9 passo, F10 polar,
+// F11 rastreamento) são atalhos configuráveis (shell/atalhosConfig.ts).
 import { useEffect, useRef, useState } from "react";
 import { SNAP_LABEL, SNAP_MODES, type SnapMode } from "../../../core/osnap";
 import { POLAR_PRESETS, STEP_PRESETS, setDrawAids, useDrawAids } from "../desenho/drawAids";
@@ -16,32 +16,6 @@ const SNAP_ICON: Record<SnapMode, string> = {
   proximo: "⧗",
   insercao: "⊞",
 };
-
-/** Atalhos F8/F3/F9/F10/F11 (uma vez no app). Ortogonal e polar se excluem, como no CAD. */
-export function useDrawAidsKeys() {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F8") {
-        e.preventDefault();
-        setDrawAids((s) => ({ ...s, ortho: !s.ortho, polar: s.ortho ? s.polar : false }));
-      } else if (e.key === "F3") {
-        e.preventDefault();
-        setDrawAids((s) => ({ ...s, snapOn: !s.snapOn }));
-      } else if (e.key === "F9") {
-        e.preventDefault();
-        setDrawAids((s) => ({ ...s, stepOn: !s.stepOn }));
-      } else if (e.key === "F10") {
-        e.preventDefault();
-        setDrawAids((s) => ({ ...s, polar: !s.polar, ortho: s.polar ? s.ortho : false }));
-      } else if (e.key === "F11") {
-        e.preventDefault();
-        setDrawAids((s) => ({ ...s, track: !s.track }));
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-}
 
 /** Pedido para abrir a escolha do passo (comando Modificar › Passo). */
 export const STEP_EVENT = "smarteasybim:passo";

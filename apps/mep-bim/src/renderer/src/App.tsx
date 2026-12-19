@@ -68,7 +68,11 @@ import { DEFAULT_TITLE_BLOCK, stampValues } from "../../core/plan/titleLayout";
 import { setHostLoader, setProjectFile, useProjectFile, useProjectFiles } from "./locacao/useProjectFiles";
 import { EMPTY_FILTERS, Navigator, NO_STOREY, type Filters } from "./shell/Navigator";
 import { Ribbon } from "./shell/Ribbon";
-import { DrawAidsBar, STEP_EVENT, useDrawAidsKeys } from "./shell/DrawAidsBar";
+import { DrawAidsBar, STEP_EVENT } from "./shell/DrawAidsBar";
+import { AtalhosDialog, TypedShortcut } from "./shell/AtalhosDialog";
+import type { ShortcutCommand } from "./shell/atalhosConfig";
+import { useAtalhos } from "./shell/useAtalhos";
+import { setDrawAids } from "./desenho/drawAids";
 import { getDrawAids, useDrawAids } from "./desenho/drawAids";
 import { FlowCanvas, FlowPanel, FlowSidebar, type FlowMode, type FlowSel } from "./fluxo/FlowEditor";
 import { applyProfile, blockStorey as blockStoreyOf, checkFlow, flowPrims, flowSystem, newFlow, newFlowId, type FlowContext, type FlowData, type FlowSystem } from "../../core/flow";
@@ -191,6 +195,8 @@ export function App() {
   /** Janela "Novo projeto a partir de DWG/DXF". */
   const [dwgDialog, setDwgDialog] = useState(false);
   const [pecasArq, setPecasArq] = useState(false);
+  /** Configurações › Atalhos do teclado aberto. */
+  const [atalhosOpen, setAtalhosOpen] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [progressFrac, setProgressFrac] = useState<number | null>(null);
   /** Como o último modelo foi aberto (do cache ou processado, e o tempo). */
@@ -1587,6 +1593,8 @@ export function App() {
           return openFlowsRef.current("agua-fria");
         case "novoFluxogramaAgua":
           return newFlowRef.current("agua-fria");
+        case "atalhosTeclado":
+          return setAtalhosOpen(true);
         case "pecasArquitetura":
           return setPecasArq(true);
         case "novoElemento":
@@ -2278,8 +2286,31 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [planDeltaToScene]);
-  // Ortogonal (botão ORTO / F8) e encaixes (F3): valem para a planta, o 3D e o editor de elementos.
-  useDrawAidsKeys();
+  // Atalhos do teclado (Configurações › Atalhos do teclado): letras digitadas (L, MV, VG…),
+  // combinações (Ctrl+S, Ctrl+Z…) e teclas F dos auxílios de desenho (F3, F8…).
+  const shortcutRef = useRef<(c: ShortcutCommand) => void>(() => {});
+  shortcutRef.current = (c) => {
+    const t = c.target;
+    if ("special" in t) return setAtalhosOpen(true);
+    if ("aid" in t) {
+      const k = t.aid;
+      return setDrawAids((s) =>
+        k === "ortho" ? { ...s, ortho: !s.ortho, polar: s.ortho ? s.polar : false } : k === "polar" ? { ...s, polar: !s.polar, ortho: s.polar ? s.ortho : false } : { ...s, [k]: !s[k] },
+      );
+    }
+    if ("action" in t) return onAction(t.action);
+    if (!model) return files.setMessage(`${c.label}: abra um modelo primeiro.`);
+    if ("vis" in t) {
+      if (t.vis.op !== "show-all" && !selection.length) return files.setMessage(`${c.label}: selecione um elemento primeiro.`);
+      return applyVisibility(t.vis, selection);
+    }
+    chooseTool(t.tool, t.tool.kind === "propriedades" ? null : toolDisc);
+  };
+  const designingRef = useRef(designing);
+  designingRef.current = designing;
+  const atalhosOpenRef = useRef(atalhosOpen);
+  atalhosOpenRef.current = atalhosOpen;
+  const typedShortcut = useAtalhos({ run: (c) => shortcutRef.current(c), paused: () => !!designingRef.current || atalhosOpenRef.current });
   const drawAids = useDrawAids();
 
   // Teclado em todo o app: Ctrl+Z desfaz, Ctrl+Y (ou Ctrl+Shift+Z) refaz e Delete apaga a
@@ -2292,14 +2323,8 @@ export function App() {
       const k = keysRef.current;
       if (e.defaultPrevented || typing(e.target) || k.designing) return;
       const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
-      if (mod && key === "z" && !e.shiftKey) {
-        e.preventDefault();
-        k.store.undo();
-      } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
-        e.preventDefault();
-        k.store.redo();
-      } else if (e.key === "Delete" && !mod && k.view !== "fluxograma" && k.selection.length) {
+      // Ctrl+Z / Ctrl+Y são atalhos configuráveis (useAtalhos).
+      if (e.key === "Delete" && !mod && k.view !== "fluxograma" && k.selection.length) {
         e.preventDefault();
         const n = deleteSelection(k.store, k.selection);
         if (n) {
@@ -3587,6 +3612,8 @@ export function App() {
                 </div>
               </div>
             )}
+            {atalhosOpen && <AtalhosDialog onClose={() => setAtalhosOpen(false)} />}
+            {typedShortcut && <TypedShortcut typed={typedShortcut} />}
             {pecasArq && model && <PecasArquitetura model={model} store={store} onClose={() => setPecasArq(false)} onSelect={selectPoints} onMessage={files.setMessage} />}
             {dwgDialog && <NovoProjetoDwg onCancel={() => setDwgDialog(false)} onCreate={createDwgProject} />}
             {pickingWorkspace && <WorkspacePicker current={workspace ?? lastWorkspace} onChoose={chooseWorkspace} onCancel={workspace ? () => setPickingWorkspace(false) : null} />}

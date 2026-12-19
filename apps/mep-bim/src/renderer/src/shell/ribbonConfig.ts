@@ -17,7 +17,8 @@ export type TopTab =
   | "incendio"
   | "climatizacao"
   | "coordenacao"
-  | "pranchas";
+  | "pranchas"
+  | "configuracoes";
 export type DisciplineTab = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "climatizacao";
 
 export const TOP_TABS: { id: TopTab; label: string }[] = [
@@ -36,6 +37,7 @@ export const TOP_TABS: { id: TopTab; label: string }[] = [
   { id: "climatizacao", label: "Climatização" },
   { id: "coordenacao", label: "Coordenação" },
   { id: "pranchas", label: "Pranchas" },
+  { id: "configuracoes", label: "Configurações" },
 ];
 
 // ---- Disciplina de trabalho (escolhida ao entrar no aplicativo) ------------------------------
@@ -43,7 +45,7 @@ export const TOP_TABS: { id: TopTab; label: string }[] = [
 export type Workspace = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "hvac" | "coordenacao" | "geral";
 
 /** Menus de qualquer disciplina. */
-export const COMMON_TABS: TopTab[] = ["arquivo", "criar", "modificar", "geral", "modelo", "pranchas"];
+export const COMMON_TABS: TopTab[] = ["arquivo", "criar", "modificar", "geral", "modelo", "pranchas", "configuracoes"];
 
 export const WORKSPACES: { id: Workspace; label: string; hint: string; tab: TopTab | null }[] = [
   { id: "eletrica", label: "Elétrica", hint: "Pontos, entrada de energia, infraestrutura e circuitos", tab: "eletrica" },
@@ -126,7 +128,8 @@ export type ActionId =
   | "novoFluxograma"
   | "fluxogramasAgua"
   | "novoFluxogramaAgua"
-  | "pecasArquitetura";
+  | "pecasArquitetura"
+  | "atalhosTeclado";
 
 export interface RibbonButton {
   key: string;
@@ -718,6 +721,12 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     {
       label: "Gestão (ISO 19650)",
       buttons: [{ key: "gestao", label: "Documentos e emissões", icon: "quantitativos", tool: { kind: "gestao" }, needsModel: true }],
+    },
+  ],
+  configuracoes: [
+    {
+      label: "Teclado",
+      buttons: [{ key: "atalhos", label: "Atalhos do teclado", icon: "teclado", action: "atalhosTeclado" }],
     },
   ],
 };

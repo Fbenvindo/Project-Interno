@@ -3510,3 +3510,74 @@ h3 {
 .model-display label { display: inline-flex; align-items: center; gap: 4px; }
 .model-display input[type="range"] { width: 80px; }
 .model-display .num { min-width: 30px; text-align: right; }
+
+/* ---- Configurações › Atalhos do teclado --------------------------------------- */
+.atalhos-dlg {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 80px);
+}
+.atalhos-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.atalhos-bar input {
+  flex: 1;
+}
+.atalhos-list {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.atalhos-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.atalhos-table td {
+  padding: 4px 8px;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+}
+.atalhos-table td:first-child {
+  width: 50%;
+  padding-top: 8px;
+}
+.atalhos-group th {
+  text-align: left;
+  padding: 8px 8px 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #64748b);
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.atalhos-input {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+}
+.atalhos-input.warn {
+  border-color: var(--warn);
+}
+.dlg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.atalhos-typed {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.2);
+  font-family: ui-monospace, monospace;
+  pointer-events: none;
+}

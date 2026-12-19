@@ -516,6 +516,12 @@ const P: Record<string, ReactNode> = {
       <rect x="7" y="7.5" width="6" height="5" strokeDasharray="2 1.5" />
     </>
   ),
+  teclado: (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2" />
+      <path d="M6 10 H6.5 M9 10 H9.5 M12 10 H12.5 M15 10 H15.5 M18 10 H18.5 M6 13 H6.5 M18 13 H18.5 M8.5 15 H15.5" />
+    </>
+  ),
   olho: (
     <>
       <path d="M2 12 C5 6 9 4 12 4 C15 4 19 6 22 12 C19 18 15 20 12 20 C9 20 5 18 2 12 Z" />

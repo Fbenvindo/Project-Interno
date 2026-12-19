@@ -154,6 +154,7 @@ export function GruposPanel({ store, viewer, selection, onSelect, storeyLevels, 
       else if (e.key === "r" || e.key === "R") setPlacing((p) => p && { ...p, rotation: (p.rotation + Math.PI / 2) % (2 * Math.PI) });
       else if (e.key === "m" || e.key === "M") setPlacing((p) => p && { ...p, mirror: !p.mirror });
       else return;
+      e.preventDefault(); // a letra é da inserção do grupo, não um atalho
       viewer.refreshPlacement();
     };
     window.addEventListener("keydown", key);

@@ -994,7 +994,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       if (e.key === "Enter" && L.draft.length >= 2) finishRun(L.draft);
       else if (e.key === "Backspace" && L.arcMid) setArcMid(null);
       else if (e.key === "Backspace" && L.draft.length) setDraft(L.draft.slice(0, -1));
-      else if (e.key.toLowerCase() === "a" && !mod && L.type.flexible && isConduitType(L.type)) setArc((v) => !v);
+      else if (e.key.toLowerCase() === "a" && !mod && L.type.flexible && isConduitType(L.type)) {
+        e.preventDefault(); // a letra é do traçado, não um atalho
+        setArc((v) => !v);
+      }
       else if (e.key.toLowerCase() === "e" && !mod && L.draft.length) goToWorkElevation();
       // Ctrl+Z / Ctrl+Y e Delete são tratados no app inteiro (App.tsx).
     };
