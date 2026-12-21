@@ -210,8 +210,10 @@ describe("planta: curvas, reduções e derivações com linhas de junta", () => 
     const d = plan([host, br]);
     const js = joints(d);
     expect(js.every((p) => p.id !== undefined)).toBe(true);
-    // Só a junta do ramal (atravessa o ramal, horizontal em planta).
-    expect(js).toHaveLength(1);
+    // A junta do ramal e a da boca no principal (pela borda dele, do início do chanfro à outra parede do ramal).
+    expect(js).toHaveLength(2);
+    const mouth = js.find((p) => p.t === "line" && Math.abs(p.a[1] - 0.25) < 1e-6 && Math.abs(p.b[1] - 0.25) < 1e-6);
+    expect(mouth && mouth.t === "line" ? [Math.min(mouth.a[0], mouth.b[0]), Math.max(mouth.a[0], mouth.b[0])] : null).toEqual([expect.closeTo(1.7, 6), expect.closeTo(2.15, 6)]);
     const pts = d.prims
       .filter((p) => p.t === "poly" && p.layer.endsWith("-TRECHOS"))
       .flatMap((p) => (p.t === "poly" ? p.pts : []));

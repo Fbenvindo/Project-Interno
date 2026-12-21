@@ -615,6 +615,9 @@ export function trayPlan(input: TrayPlanInput): {
       if (m.derivacao !== "boca-de-lobo") {
         jointAcross(host, add(X, mul(dh, along(Eup) - up)), dh, wh);
         jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
+      } else {
+        // Boca de lobo: a junta da peça no principal, pela borda dele, do início do chanfro à outra parede do ramal.
+        marks.push({ run: br, a: sub(Eup, mul(dh, up)), b: Edown });
       }
     } else {
       // Bandejas: o canto arredondado vem do encontro das faixas (raio da peça); barramento: a peça do tê.
