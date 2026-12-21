@@ -739,7 +739,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
       <section>
         <div className="section-title">Pontos locados ({points.length})</div>
         {summary.length === 0 ? (
-          <p className="muted small">Escolha um componente na biblioteca e clique no modelo para locar.</p>
+          <p className="muted small">Escolha o elemento na faixa de opções e clique no modelo para locar.</p>
         ) : (
           <table className="grid-table">
             <tbody>
