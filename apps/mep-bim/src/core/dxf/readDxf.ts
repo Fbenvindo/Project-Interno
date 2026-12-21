@@ -20,12 +20,30 @@ export type DxfItem =
   | { k: "pl"; layer: string; color: number; pts: V2[]; closed: boolean }
   | { k: "tx"; layer: string; color: number; p: V2; text: string; h: number; rot: number; align: "start" | "middle" | "end" };
 
+/** Bloco inserido no espaço do modelo (1º nível): símbolos de tomadas, interruptores etc. */
+export interface DxfInsert {
+  name: string;
+  layer: string;
+  /** Ponto de inserção e rotação (rad), no sistema do desenho. */
+  p: V2;
+  rot: number;
+  /** Escala X (negativa = espelhado). */
+  sx: number;
+  /** Atributos visíveis e invisíveis (etiqueta → valor). */
+  attribs: Record<string, string>;
+  /** Itens gerados pelo bloco em `items` (índices [início, fim)). */
+  from: number;
+  to: number;
+}
+
 export interface DxfDrawing {
   /** Fator da unidade do desenho para metros (null = não informada). */
   unitToM: number | null;
   insunits: number;
   layers: DxfLayer[];
   items: DxfItem[];
+  /** Blocos inseridos no espaço do modelo (1º nível). */
+  inserts?: DxfInsert[];
   /** Entidades ignoradas, por tipo (hachuras, imagens, sólidos 3D…). */
   ignored: Record<string, number>;
 }
@@ -388,6 +406,7 @@ export function readDxf(input: Uint8Array | string): DxfDrawing {
   }
 
   const items: DxfItem[] = [];
+  const inserts: DxfInsert[] = [];
   const ignored: Record<string, number> = {};
   const skip = (t: string) => (ignored[t] = (ignored[t] ?? 0) + 1);
 
@@ -549,6 +568,7 @@ export function readDxf(input: Uint8Array | string): DxfDrawing {
           const ins: V2 = e.type === "DIMENSION" ? [0, 0] : [num(e, 10), num(e, 20)];
           const cols = Math.max(1, Math.min(100, num(e, 70, 1)));
           const rows = Math.max(1, Math.min(100, num(e, 71, 1)));
+          const from = items.length;
           const cs = num(e, 44, 0);
           const rs = num(e, 45, 0);
           for (let r = 0; r < rows; r++)
@@ -561,6 +581,11 @@ export function readDxf(input: Uint8Array | string): DxfDrawing {
           for (const a of (e as { attribs?: RawEnt[] }).attribs ?? []) {
             if ((num(a, 70, 0) & 1) === 1) continue; // atributo invisível
             emit([a], em, layer, color, depth + 1);
+          }
+          if (depth === 0 && e.type === "INSERT") {
+            const attribs: Record<string, string> = {};
+            for (const a of (e as { attribs?: RawEnt[] }).attribs ?? []) attribs[str(a, 2)] = str(a, 1);
+            inserts.push({ name, layer, p: ap(em, ins), rot: rot + angleOf(em), sx, attribs, from, to: items.length });
           }
           break;
         }
@@ -577,7 +602,7 @@ export function readDxf(input: Uint8Array | string): DxfDrawing {
   emit(withVertices(sec.ENTITIES ?? []), I, "", 7, 0);
   // Camadas usadas que não estão na tabela.
   for (const it of items) if (!layers.has(it.layer)) layers.set(it.layer, { name: it.layer, color: 7, off: false, frozen: false });
-  return { unitToM: UNITS[insunits] ?? null, insunits, layers: [...layers.values()], items, ignored };
+  return { unitToM: UNITS[insunits] ?? null, insunits, layers: [...layers.values()], items, inserts, ignored };
 }
 
 /** Cor ACI básica → hex (1–9 e cinzas; as demais, aproximadas pela roda de cores). */

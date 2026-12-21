@@ -26,6 +26,7 @@ import type { Discipline, ElementInfo } from "./types";
 import { applyHalftone, beamOptions, clipPrims, DEFAULT_LABELS, filterLegend, viewFilter, viewMarkers, type ViewDef } from "./views";
 import { planRangeOf } from "./plan/levels";
 import { underlayHidesModel, underlayPrims, type Underlay } from "./dxf/underlay";
+import { baseMarker, type BasePoint } from "./dxf/basePoint";
 
 export interface ModelContext {
   elements: ElementInfo[];
@@ -50,6 +51,8 @@ export interface ModelContext {
   doors?: Record<string, DoorOverride>;
   /** Fundos DWG/DXF por pavimento. */
   underlays?: Underlay[];
+  /** Ponto base do projeto (desenhado quando ligado na visibilidade). */
+  basePoint?: BasePoint | null;
   /** Eixos do projeto (IfcGrid). */
   grids?: GridAxis[];
   /** Visibilidade geral do projeto (indicações: eixos, cortes, ambientes). */
@@ -194,6 +197,7 @@ function rawViewDrawing(view: ViewDef, full: ModelContext): PlanDrawing | null {
     const d = mergePlanLayers(base, mep);
     let prims = applyGhost(applyHalftone(d.prims, f), ctx.ghost?.(view));
     if (ctx.underlays?.length) prims = [...underlayPrims(ctx.underlays, view.storey, view.scale), ...prims];
+    if (ctx.basePoint && show("ponto-base")) prims = [...prims, ...baseMarker(ctx.basePoint, view.scale)];
     if (view.section === "documentacao" && view.workNotes)
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(ctx.storeyLevels, x.storey, view.storey)).flatMap((x) => draftPrims(x, view.scale))];
     if ((view.kind === "planta" || view.kind === "ampliacao") && show("cortes")) prims = [...prims, ...viewMarkers(ctx.views, view.storey, view.scale, { all: view.section !== "documentacao", same: (x, y) => sameFloor(ctx.storeyLevels, x, y), exclude: view.id })];

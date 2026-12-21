@@ -6,6 +6,7 @@ import type { P2 } from "../plan/section";
 import { newGuid } from "../points";
 import { num, str } from "../ifcExport";
 import { aciHex, type DxfDrawing } from "./readDxf";
+import type { UnderlayRef } from "./basePoint";
 
 export interface UnderlayLayer {
   name: string;
@@ -27,6 +28,8 @@ export interface Underlay {
   /** Posição no projeto: p' = R(rotação)·p + deslocamento (m, rad). */
   offset: P2;
   rotation: number;
+  /** Ponto base e ponto de direção no desenho: com eles a posição segue o ponto base do projeto. */
+  ref?: UnderlayRef;
   /** Mostra com as cores do DWG; senão, em cinza (meio-tom). */
   colored: boolean;
   /**
@@ -38,6 +41,24 @@ export interface Underlay {
   /** Polilinhas: camada (índice) e coordenadas x,y em metros (no sistema do desenho). */
   lines: { l: number; p: number[] }[];
   texts: { l: number; p: P2; t: string; h: number; r: number; a: 0 | 1 | 2 }[];
+  /** Blocos inseridos (símbolos): nome, posição no desenho (m) e as linhas/textos que geram. */
+  inserts?: UnderlayInsert[];
+  /** Linhas e textos ocultos (símbolos substituídos por pontos do app). */
+  hiddenLines?: number[];
+  hiddenTexts?: number[];
+}
+
+export interface UnderlayInsert {
+  name: string;
+  /** Camada (índice em `layers`). */
+  l: number;
+  p: P2;
+  r: number;
+  /** Espelhado (escala X negativa). */
+  m?: boolean;
+  attribs?: Record<string, string>;
+  lines: number[];
+  texts: number[];
 }
 
 /** Camadas que costumam ser paredes (padrões AIA/Revit e nomes em português). */
@@ -67,7 +88,9 @@ export function underlayFromDxf(d: DxfDrawing, opts: { name: string; storey: str
   }));
   const lines: Underlay["lines"] = [];
   const texts: Underlay["texts"] = [];
-  for (const it of d.items) {
+  const lineOf = new Map<number, number>();
+  const textOf = new Map<number, number>();
+  for (const [ii, it] of d.items.entries()) {
     const l = index.get(it.layer) ?? 0;
     if (it.k === "pl") {
       const p: number[] = [];
@@ -81,13 +104,49 @@ export function underlayFromDxf(d: DxfDrawing, opts: { name: string; storey: str
         lx = X;
         ly = Y;
       }
-      if (p.length >= 4) lines.push({ l, p });
+      if (p.length >= 4) {
+        lineOf.set(ii, lines.length);
+        lines.push({ l, p });
+      }
     } else {
       const h = it.h * k;
+      if (h > 0) textOf.set(ii, texts.length);
       if (h > 0) texts.push({ l, p: [r3(it.p[0] * k), r3(it.p[1] * k)], t: it.text, h: r3(h), r: Math.round(it.rot * 1e4) / 1e4, a: it.align === "middle" ? 1 : it.align === "end" ? 2 : 0 });
     }
   }
-  return { id: `fd-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, storey: opts.storey, name: opts.name, unitToM: k, offset: [0, 0], rotation: 0, colored: false, layers, lines, texts };
+  const inserts: UnderlayInsert[] = [];
+  for (const ins of d.inserts ?? []) {
+    const ls: number[] = [];
+    const ts: number[] = [];
+    for (let i = ins.from; i < ins.to; i++) {
+      if (lineOf.has(i)) ls.push(lineOf.get(i)!);
+      if (textOf.has(i)) ts.push(textOf.get(i)!);
+    }
+    if (!ls.length && !ts.length) continue;
+    inserts.push({
+      name: ins.name,
+      l: index.get(ins.layer) ?? 0,
+      p: [r3(ins.p[0] * k), r3(ins.p[1] * k)],
+      r: Math.round(ins.rot * 1e4) / 1e4,
+      ...(ins.sx < 0 ? { m: true } : {}),
+      ...(Object.keys(ins.attribs).length ? { attribs: ins.attribs } : {}),
+      lines: ls,
+      texts: ts,
+    });
+  }
+  return {
+    id: `fd-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    storey: opts.storey,
+    name: opts.name,
+    unitToM: k,
+    offset: [0, 0],
+    rotation: 0,
+    colored: false,
+    layers,
+    lines,
+    texts,
+    ...(inserts.length ? { inserts } : {}),
+  };
 }
 
 /** Transformação do desenho para o projeto. */
@@ -129,18 +188,20 @@ export function underlayPrims(list: Underlay[], storey: string, _scale = 50): Pr
     if (u.storey !== storey) continue;
     const T = underlayTransform(u);
     const lay = u.layers;
-    for (const ln of u.lines) {
+    const hl = u.hiddenLines?.length ? new Set(u.hiddenLines) : null;
+    const ht = u.hiddenTexts?.length ? new Set(u.hiddenTexts) : null;
+    for (const [li, ln] of u.lines.entries()) {
       const L = lay[ln.l];
-      if (!L?.visible) continue;
+      if (!L?.visible || hl?.has(li)) continue;
       const pts: P2[] = [];
       for (let i = 0; i < ln.p.length; i += 2) pts.push(T(ln.p[i], ln.p[i + 1]));
       const layer = (L.wall ? UNDERLAY_WALL_LAYER : UNDERLAY_LAYER) + L.name;
       const color = u.colored ? L.color : L.wall ? "#6b7580" : UNDERLAY_GRAY;
       out.push(pts.length === 2 ? { t: "line", a: pts[0], b: pts[1], weight: L.wall ? PEN.porta : PEN.fino, color, layer } : { t: "poly", pts, closed: false, weight: L.wall ? PEN.porta : PEN.fino, color, layer });
     }
-    for (const tx of u.texts) {
+    for (const [ti, tx] of u.texts.entries()) {
       const L = lay[tx.l];
-      if (!L?.visible) continue;
+      if (!L?.visible || ht?.has(ti)) continue;
       out.push({
         t: "text",
         p: T(tx.p[0], tx.p[1]),

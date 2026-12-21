@@ -9,8 +9,11 @@ import { meshesOfChunks } from "../../ifc/meshChunks";
 import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from "./ifc/ifcLoader";
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
+import { ifcSubstituidos } from "../../core/eletricaExterna";
+import { ExternosPanel } from "./externos/ExternosPanel";
+import type { PlanTool } from "./planta/planTool";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
-import { addToRule, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
+import { addToRule, annotationOn, setAnnotation, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { VisibilityMenu, type VisibilityAction } from "./shell/VisibilityMenu";
 import { ViewCube } from "./viewer/ViewCube";
@@ -104,6 +107,7 @@ import { Icon, LogoMark } from "./shell/icons";
 import { baseIfc, baseIfcName, underlayFromDxf, type DwgBase, type Underlay } from "../../core/dxf/underlay";
 import { NovoProjetoDwg, type DwgFloorInput } from "./fundos/NovoProjetoDwg";
 import { FundosPanel } from "./fundos/FundosPanel";
+import { useBaseTool, type FundoPick } from "./fundos/useBaseTool";
 import { guessUnitToM, readDrawingFile } from "./fundos/readDrawing";
 import { openDrawings } from "./platform";
 import { GruposPanel, type GroupEdit } from "./grupos/GruposPanel";
@@ -179,6 +183,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
+  externos: "Tomadas, interruptores e força de IFC e DWG externos trocados pelos elementos do app",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
 
@@ -476,9 +481,9 @@ export function App() {
   }, [allElements, fedLinks, modelOf, fileName, planModel?.grids, model?.grids]);
   /** Ids ocultos numa vista (regras da vista e gerais). */
   const fixtureRule = useMemo<HideRules | null>(() => {
-    const ids = idsSubstituidos(allElements, store.archFixtures, store.points);
+    const ids = [...idsSubstituidos(allElements, store.archFixtures, store.points), ...ifcSubstituidos(allElements, store.eletricaExterna, store.points)];
     return ids.length ? { elements: ids.map(elementKey) } : null;
-  }, [allElements, store.archFixtures, store.points]);
+  }, [allElements, store.archFixtures, store.eletricaExterna, store.points]);
   const hiddenFor = useCallback((v: ViewDef | null) => hiddenIds(allElements, modelOf, store.visibility, v?.hidden, fixtureRule), [allElements, modelOf, store.visibility, fixtureRule]);
   /** Ids transparentes numa vista (regras da vista e gerais). */
   const ghostFor = useCallback((v: ViewDef | null) => ghostIds(allElements, store.visibility, v?.hidden), [allElements, store.visibility]);
@@ -649,10 +654,11 @@ export function App() {
       ghost: ghostFor,
       doors: store.doors,
       underlays: store.underlays,
+      basePoint: store.basePoint,
       grids: model.grids,
       visibility: store.visibility,
     };
-  }, [model, planModel, meshById, store.points, store.runs, boxes, store.installSettings, store.drafts, store.views, store.disciplines, hiddenFor, ghostFor, store.doors, store.underlays, store.visibility]);
+  }, [model, planModel, meshById, store.points, store.runs, boxes, store.installSettings, store.drafts, store.views, store.disciplines, hiddenFor, ghostFor, store.doors, store.underlays, store.basePoint, store.visibility]);
   /** Desenhos das vistas já montados: editar o carimbo ou mover a vista na folha não refaz a planta. */
   const sheetDrawingCache = useRef<{ ctx: ModelContext | null; byView: Map<string, { view: ViewDef; d: PlanDrawing | null; angle: number | null }> }>({ ctx: null, byView: new Map() });
   const renderSheet = useCallback((sheet: SheetDef) => {
@@ -1423,12 +1429,12 @@ export function App() {
       const u = underlayFromDxf(d, { name: f.name, storey: storeyName, unitToM: old?.unitToM ?? guessUnitToM(d) });
       if (old) {
         const prev = new Map(old.layers.map((l) => [l.name, l]));
-        const next: Underlay = { ...u, id: old.id, offset: old.offset, rotation: old.rotation, colored: old.colored, layers: u.layers.map((l) => (prev.has(l.name) ? { ...l, visible: prev.get(l.name)!.visible, wall: prev.get(l.name)!.wall } : l)) };
+        const next: Underlay = { ...u, id: old.id, offset: old.offset, rotation: old.rotation, ...(old.ref ? { ref: old.ref } : {}), colored: old.colored, layers: u.layers.map((l) => (prev.has(l.name) ? { ...l, visible: prev.get(l.name)!.visible, wall: prev.get(l.name)!.wall } : l)) };
         store.setUnderlays((list) => list.map((x) => (x.id === old.id ? next : x)));
         return `${f.name} substituiu ${old.name}.`;
       }
       store.setUnderlays((list) => [...list, u]);
-      return `${f.name} no pavimento ${storeyName}: ${u.lines.length.toLocaleString("pt-BR")} linhas, ${u.layers.filter((l) => l.wall).length} camada(s) de parede reconhecida(s).`;
+      return `${f.name} no pavimento ${storeyName}: ${u.lines.length.toLocaleString("pt-BR")} linhas, ${u.layers.filter((l) => l.wall).length} camada(s) de parede reconhecida(s).${store.basePoint ? " Alinhe-o ao ponto base." : ""}`;
     },
     [store],
   );
@@ -1439,7 +1445,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, basePoint: store.basePoint, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures, eletricaExterna: store.eletricaExterna }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2174,7 +2180,40 @@ export function App() {
     nextZ: archLevels.nextZ,
     onNotice: (msg) => files.setMessage(msg),
   });
-  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : null;
+  // Ponto base do projeto e alinhamento dos fundos DWG (dois cliques na planta).
+  const [fundoPick, setFundoPick] = useState<FundoPick | null>(null);
+  const [fundoMsg, setFundoMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const onFundoDone = useCallback((text: string, ok = true) => {
+    setFundoPick(null);
+    setFundoMsg(text ? { ok, text } : null);
+    setTimeout(() => setFitSignal((n) => n + 1), 120);
+  }, []);
+  const baseTool = useBaseTool({ pick: tool.kind === "fundos" ? fundoPick : null, store, onDone: onFundoDone });
+  /** Limites do modelo IFC na planta (para avisar quando o DWG cai longe dele). Projeto só DWG: nenhum. */
+  const modelPlanBounds = useMemo(() => {
+    if (tool.kind !== "fundos" || !model || store.base) return null;
+    const bb = viewerRef.current?.getModelBounds();
+    if (!bb) return null;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const x of [bb.min[0], bb.max[0]]) for (const y of [bb.min[1], bb.max[1]]) for (const z of [bb.min[2], bb.max[2]]) {
+      const q = model.coordinates.worldToIfc([x, y, z]);
+      xs.push(q[0]);
+      ys.push(q[1]);
+    }
+    return { min: [Math.min(...xs), Math.min(...ys)] as [number, number], max: [Math.max(...xs), Math.max(...ys)] as [number, number] };
+  }, [tool.kind, model, store.base]);
+  const startFundoPick = useCallback((p: FundoPick, storeyName?: string) => {
+    if (storeyName) setStorey(storeyName);
+    setPlanKey((k) => (k.startsWith("view:") ? DEFAULT_PLAN_KEY : k));
+    setView("planta");
+    setFundoMsg(null);
+    setFundoPick(p);
+    // Enquadra o que se vai indicar: o modelo (ponto base) ou o DWG (alinhamento).
+    setTimeout(() => setFitSignal((n) => n + 1), 120);
+  }, []);
+  const [extTool, setExtTool] = useState<PlanTool | null>(null);
+  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" ? extTool : null;
 
   // Medição no 3D: cliques no modelo (com encaixe), Enter ou duplo clique encerra.
   const measuring3d = tool.kind === "desenho" && isMeasureCmd(tool.cmd) && view === "3d";
@@ -2764,6 +2803,18 @@ export function App() {
             onMessage={files.setMessage}
           />
         );
+      case "externos":
+        return (
+          <ExternosPanel
+            model={model}
+            elements={allElements}
+            store={store}
+            storey={activeViewDef?.storey ?? storey}
+            onTool={setExtTool}
+            onMessage={files.setMessage}
+            onSelectPoints={selectPoints}
+          />
+        );
       case "fundos":
         return (
           <FundosPanel
@@ -2773,6 +2824,16 @@ export function App() {
             onChange={store.setUnderlays}
             onAdd={addUnderlay}
             onAddFloor={store.base ? addBaseFloor : undefined}
+            basePoint={store.basePoint ?? null}
+            showBase={annotationOn(store.visibility, "ponto-base")}
+            onShowBase={(v) => store.setVisibility((r) => setAnnotation(r, "ponto-base", v))}
+            modelBounds={modelPlanBounds}
+            picking={fundoPick}
+            notice={fundoMsg}
+            onPickBase={() => startFundoPick({ mode: "base" })}
+            onAlign={(u) => startFundoPick({ mode: "align", id: u.id }, u.storey)}
+            onCancelPick={() => onFundoDone("")}
+            onClearBase={() => store.setBasePoint(null, (l) => l)}
           />
         );
       case "propriedades":
@@ -3589,6 +3650,7 @@ export function App() {
                 dark={theme === "escuro"}
                 fitSignal={fitSignal}
                 planTool={planTool}
+                forceModel={tool.kind === "fundos" && fundoPick?.mode === "base"}
                 viewDef={activeViewDef}
                 projectDisciplines={store.disciplines}
                 beams={beamOptions(activeViewDef ?? { ...workDisplay, planType: planTypeOpen })}

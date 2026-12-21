@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
 import type { ElementInfo } from "../../../core/types";
-import { ANNOTATIONS, clearIsolate, elementKey, hasIsolate, LOCK_FIELD, toggleRule, type HideRules } from "../../../core/visibility";
+import { annotationOn, ANNOTATIONS, setAnnotation, clearIsolate, elementKey, hasIsolate, LOCK_FIELD, toggleRule, type HideRules } from "../../../core/visibility";
 
 export interface VisibilityCatalog {
   models: { key: string; label: string; count: number }[];
@@ -156,7 +156,7 @@ export function VisibilityEditor({ title, hint, rules, onChange, catalog, locks,
           {ANNOTATIONS.map((a) => (
             <li key={a.key}>
               <label>
-                <input type="checkbox" checked={!r.annotations?.includes(a.key)} onChange={(e) => onChange(toggleRule(r, "annotations", a.key, !e.target.checked))} />
+                <input type="checkbox" checked={annotationOn(r, a.key)} onChange={(e) => onChange(setAnnotation(r, a.key, e.target.checked))} />
                 <span className="grow">{a.label}</span>
               </label>
             </li>

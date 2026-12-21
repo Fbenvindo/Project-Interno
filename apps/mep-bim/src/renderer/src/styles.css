@@ -3734,3 +3734,49 @@ h3 {
   align-items: center;
   gap: 8px;
 }
+
+/* Pontos elétricos externos */
+.ext-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border, #d0d5db);
+  border-radius: 4px;
+  background: var(--panel, transparent);
+  color: var(--text, currentColor);
+}
+.ext-table tr.on td {
+  background: color-mix(in srgb, #e8590c 12%, transparent);
+}
+.ext-table select,
+.ext-table input {
+  max-width: 100%;
+}
+.ext-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.ext-table th:nth-child(1) {
+  width: 46px;
+}
+.ext-table th:nth-child(3) {
+  width: 34px;
+}
+.ext-table th:nth-child(4) {
+  width: 38%;
+}
+.ext-table th:nth-child(5) {
+  width: 58px;
+}
+.ext-table th:nth-child(6) {
+  width: 22px;
+}
+.ext-table td {
+  overflow-wrap: anywhere;
+}
+.ext-table select,
+.ext-table td input {
+  width: 100%;
+}
