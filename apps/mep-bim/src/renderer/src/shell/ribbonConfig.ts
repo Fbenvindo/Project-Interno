@@ -198,7 +198,7 @@ export const DISCIPLINE_TABS: Record<DisciplineTab, DisciplineCfg> = {
     color: "#0D9488",
     text: "#0F766E",
     groups: ["Climatização"],
-    runs: ["duto-retangular", "frigorifica-cobre", "dreno-condensado"],
+    runs: ["duto-retangular", "duto-soldado", "duto-circular", "duto-oval", "duto-mpu", "frigorifica-cobre", "dreno-condensado"],
   },
 };
 
@@ -686,6 +686,9 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         loc("difusor", "Difusor", "difusor", "difusor-6060"),
         loc("grelha", "Grelha", "grelha", "grelha-retorno"),
         run("duto", "Duto", "duto", "duto-retangular"),
+        run("duto-circ", "Duto circular", "duto", "duto-circular"),
+        run("duto-oval", "Duto oval", "duto", "duto-oval"),
+        run("duto-mpu", "Duto MPU", "duto", "duto-mpu"),
       ],
     },
     {

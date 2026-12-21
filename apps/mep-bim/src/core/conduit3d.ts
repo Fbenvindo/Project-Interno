@@ -1,6 +1,8 @@
 // Modelo 3D dos eletrodutos como ficam na obra: trechos retos, curvas com raio nas mudanças de
 // direção, luvas (rígidos: nas emendas das barras de 3 m e nas pontas das curvas) e superfície
 // corrugada nos flexíveis. Geometria própria em mm, relativa à posição de cada peça (m).
+import { DUCT_MATERIAL_COLOR } from "./dutos";
+import { pipeBendFactor } from "./juntas";
 import type { ComponentMesh } from "./library";
 import { MeshBuilder } from "./boxModels";
 import { RUN_TYPE_BY_ID, type Run } from "./runs";
@@ -24,6 +26,7 @@ export const RUN_MATERIAL_COLOR: Record<string, string> = {
   leito: "#b9bec2",
   "barramento-cobre": "#c9cdc8",
   "barramento-aluminio": "#c9cdc8",
+  ...DUCT_MATERIAL_COLOR,
   // Tubulações (cor do tubo do fabricante).
   "agua-fria": "#c9a46b",
   "agua-fria-roscavel": "#f0f0ee",
@@ -206,11 +209,22 @@ export interface ConduitPiece {
   mesh: ComponentMesh;
 }
 
-/** É um eletroduto circular (com modelo 3D próprio)? */
+/** É um eletroduto ou tubo circular (com modelo 3D próprio: curvas com raio e luvas/bolsas)? */
 export const hasConduitModel = (run: Pick<Run, "typeId">) => {
   const t = RUN_TYPE_BY_ID[run.typeId];
-  return !!t && t.profile === "circular" && !!t.conduitMaterial;
+  return !!t && t.profile === "circular" && (!!t.conduitMaterial || (t.segmentType === "IFCPIPESEGMENT" && !t.refnet));
 };
+
+/** Raio da curva em diâmetros: eletroduto (rígido e flexível) ou a conexão do tubo (fabricante). */
+export function bendFactor(run: Pick<Run, "typeId">): number {
+  const t = RUN_TYPE_BY_ID[run.typeId];
+  if (t?.flexible) return BEND_RADIUS.flexivel;
+  if (t?.conduitMaterial) return BEND_RADIUS.rigido;
+  return pipeBendFactor(run);
+}
+
+/** Barra comercial (m): eletroduto 3 m; tubos de PVC, CPVC, PPR, cobre e aço, 6 m. */
+const barLength = (run: Pick<Run, "typeId">) => (RUN_TYPE_BY_ID[run.typeId]?.conduitMaterial ? BAR_LENGTH : 6);
 
 /**
  * Curvas do eletroduto (mm): direção de cada trecho e, em cada vértice interno, o recuo das
@@ -236,7 +250,7 @@ export function conduitBends(run: Pick<Run, "typeId" | "vertices" | "size">) {
     const c = dot(dirs[i - 1], dirs[i]);
     const theta = Math.acos(Math.max(-1, Math.min(1, c)));
     if (theta < Math.PI / 180) continue;
-    let R = (flexible ? BEND_RADIUS.flexivel : BEND_RADIUS.rigido) * D;
+    let R = bendFactor(run) * D;
     let tr = R * Math.tan(theta / 2);
     // Cada trecho cede até metade do comprimento a cada curva; o da ponta pode ceder quase tudo.
     const cap = Math.min(
@@ -316,11 +330,12 @@ export function conduitPieces(run: Run): ConduitPiece[] {
         k === n - 2 && !trim[k + 1],
       );
     if (!flexible) {
-      // Luvas: nas pontas junto às curvas e a cada barra de 3 m.
+      // Luvas (bolsas, nos tubos): nas pontas junto às curvas e a cada barra.
       const L = len(sub(b, a));
+      const bar = barLength(run) * 1000;
       if (trim[k] > 0) coupling(m, [0, 0, 0], d, D, color);
       if (trim[k + 1] > 0) coupling(m, rel(b), d, D, color);
-      for (let s = BAR_LENGTH * 1000; s < L - 100; s += BAR_LENGTH * 1000)
+      for (let s = bar; s < L - 100; s += bar)
         coupling(m, mul(d, s), d, D, color);
     }
     // Curva livre (flexível) no fim do trecho: na mesma peça.

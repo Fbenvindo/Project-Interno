@@ -1,6 +1,7 @@
 // Traçado de tubulações, eletrodutos e eletrocalhas: tipos, geometria
 // ortogonal, conexões (curvas e tês) e conversão para ElementInfo.
 // Coordenadas da cena: metros, Y para cima.
+import { isDuctRun } from "./dutos";
 import { getCategory } from "./disciplines";
 import type { OBB } from "./obb";
 import { COMPONENT_BY_ID } from "./library";
@@ -82,6 +83,8 @@ const BUSWAY_TYPES: RunType[] = BUSWAY_LINES.filter((l) => l.runTypeId).map((l) 
 }));
 /** Corrente nominal (A) de um tamanho de barramento ("800 A"). */
 export const buswayCurrent = (s: Pick<RunSize, "label">) => Number.parseFloat(s.label) || 0;
+const DUCT = { segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
+const DUCT_RECT = rect([[150, 100], [200, 150], [250, 150], [250, 200], [300, 200], [300, 250], [400, 200], [400, 250], [400, 300], [500, 250], [500, 300], [500, 400], [600, 300], [600, 400], [700, 400], [800, 400], [800, 500], [1000, 400], [1000, 500], [1200, 500], [1200, 600], [1500, 600], [1500, 750]]);
 const PIPE = { segmentType: "IFCPIPESEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCPIPEFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
 const STEEL_INCH: [string, number][] = [
   ['3/4"', 26.7],
@@ -125,7 +128,12 @@ export const RUN_TYPES: RunType[] = [
   { id: "esgoto-reforcado", group: "Hidráulica", label: "Esgoto — PVC série reforçada Tigre", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100, 150]), defaultSize: "Ø100", system: "Esgoto", systemType: "SEWAGE", material: "PVC esgoto série reforçada", tagPrefix: "ES", slopeFor: (s) => (s.width <= 75 ? 2 : 1), ...PIPE },
   { id: "ventilacao", group: "Hidráulica", label: "Ventilação sanitária — PVC", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100]), defaultSize: "Ø50", system: "Ventilação", systemType: "VENT", material: "PVC esgoto", tagPrefix: "VE", ...PIPE },
   // Climatização (duto de ar)
-  { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada", discipline: "hvac", profile: "retangular", sizes: rect([[200, 150], [250, 200], [300, 200], [400, 200], [400, 300], [500, 300], [600, 300], [600, 400], [800, 400], [1000, 500]]), defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" },
+  // Dutos de ar: construção e bitola da chapa em core/dutos.ts (Refrin TDC, soldado, Girotubo, Giroval; MPU).
+  { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada, flange TDC (Refrin)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-soldado", group: "Climatização", label: "Duto retangular — chapa #18 soldada (exaustão de cozinha, pressurização)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Exaustão", systemType: "EXHAUST", material: "Chapa preta #18 soldada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-circular", group: "Climatização", label: "Duto circular — espiralado (Refrin Girotubo)", discipline: "hvac", profile: "circular", sizes: mm([100, 125, 150, 160, 200, 250, 300, 315, 355, 400, 450, 500, 560, 630, 710, 800, 900, 1000, 1250]), defaultSize: "Ø300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada espiralada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-oval", group: "Climatização", label: "Duto oval — espiralado (Refrin Giroval)", discipline: "hvac", profile: "retangular", sizes: rect([[300, 150], [400, 200], [500, 200], [500, 250], [600, 250], [600, 300], [800, 300], [800, 400], [1000, 400], [1200, 500]]), defaultSize: "500x250", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada espiralada (oval)", tagPrefix: "DT", ...DUCT },
+  { id: "duto-mpu", group: "Climatização", label: "Duto em painel MPU — PU com alumínio (Multivac, Isolamax)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Painel PU com alumínio", tagPrefix: "DT", ...DUCT },
   // Climatização (rede frigorífica VRF e dreno)
   { id: FRIGO_RUN_TYPE, group: "Climatização", label: "Linha frigorífica — par de cobre isolado (líquido × gás)", discipline: "hvac", profile: "retangular", sizes: FRIGO_SIZES, defaultSize: parSize({ liq: 9.5, gas: 15.9 }).label, system: "Refrigerante", systemType: "REFRIGERATION", material: "Cobre (R-410A) com isolamento elastomérico", tagPrefix: "FR", refnet: true, ...PIPE },
   { id: "dreno-condensado", group: "Climatização", label: "Dreno de condensado — PVC", discipline: "hvac", profile: "circular", sizes: mm([25, 32, 40, 50]), defaultSize: "Ø25", system: "Dreno", systemType: "DRAINAGE", material: "PVC", tagPrefix: "DR", slopeFor: () => 1, ...PIPE },
@@ -647,7 +655,7 @@ export interface Fitting {
   runId: number;
   /** Índice da conexão dentro do trecho. */
   index: number;
-  /** Redução e terminal só existem nas bandejas (eletrocalha, perfilado, leito). */
+  /** Redução: bandejas, dutos e tubulações; terminal só nas bandejas (eletrocalha, perfilado, leito). */
   kind: "curva" | "te" | "reducao" | "terminal";
   position: Vec3;
   /** Ângulo da curva em graus (curvas). */
@@ -658,7 +666,7 @@ export interface Fitting {
   label: string;
   /** Bandejas: forma da conexão (nome do catálogo). */
   tray?: TrayFittingShape;
-  /** Tê: trecho principal. */
+  /** Tê: trecho principal; redução: o trecho maior. */
   hostId?: number;
   /** Segunda metade de uma cruzeta: a peça já foi contada no outro ramal. */
   secondary?: boolean;
@@ -680,6 +688,15 @@ export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">):
  * extremidade de um trecho chega ao meio de outro do mesmo tipo de rede.
  */
 const fittingCache = new WeakMap<Run[], Fitting[]>();
+
+/** Dutos (qualquer construção) e tubulações do mesmo tipo levam redução entre bitolas diferentes. */
+export function reducibleWith(a: Pick<Run, "typeId" | "size">, b: Pick<Run, "typeId" | "size">): boolean {
+  if (a.size.label === b.size.label && a.typeId === b.typeId) return false;
+  if (isDuctRun(a) && isDuctRun(b)) return true;
+  const t = RUN_TYPE_BY_ID[a.typeId];
+  if (!t || a.typeId !== b.typeId || t.refnet || t.segmentType !== "IFCPIPESEGMENT") return false;
+  return a.size.width !== b.size.width || a.size.height !== b.size.height;
+}
 
 export function runFittings(runs: Run[]): Fitting[] {
   const cached = fittingCache.get(runs);
@@ -744,6 +761,14 @@ export function runFittings(runs: Run[]): Fitting[] {
           if (big) {
             const tray: TrayFittingShape = { kind: "reducao" };
             out.push({ runId: r.id, index: j++, kind: "reducao", position: end, angle: 0, size: { ...host.size, label: `${host.size.label} → ${r.size.label}` }, typeId: r.typeId, system: r.system, label: trayFittingLabel(r, tray), tray });
+          }
+        } else if (reducibleWith(r, host)) {
+          // Dutos e tubulações: redução concêntrica do lado do trecho menor.
+          const a = r.size.width * r.size.height;
+          const b = host.size.width * host.size.height;
+          if (b > a || (b === a && host.size.width > r.size.width)) {
+            const kind = isDuctRun(r) && (RUN_TYPE_BY_ID[r.typeId].profile !== hostType.profile || r.typeId !== host.typeId) ? "Transição" : "Redução";
+            out.push({ runId: r.id, index: j++, kind: "reducao", position: end, angle: 0, size: { ...host.size, label: `${host.size.label} → ${r.size.label}` }, typeId: r.typeId, system: r.system, label: `${kind} ${host.size.label} → ${r.size.label}`, hostId: host.id });
           }
         }
         continue;

@@ -1,6 +1,8 @@
 // Paleta de propriedades no estilo do Revit: seletor de tipo, grupos de parâmetros
 // (Restrições, disciplina, Dimensões, Identidade, Dados IFC) editáveis para os
 // objetos criados no app e somente leitura para os elementos do IFC.
+import { JOINT_PARAM, PIPE_JOINT_LABEL, isPipeRun, pipeJoint, type PipeJoint } from "../../../core/juntas";
+import { DUCT_BRANCH_LABEL, DUCT_CURVE_LABEL, DUCT_KIND_LABEL, DUCT_MODULE, DUCT_PARAM, DUCT_PRESSURES, MPU_PANELS, ductBendRadius, ductKindOf, ductModelOf, ductSheet } from "../../../core/dutos";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { allowedModes, applyInstall, boxIndexOf, defaultInstallFor, DEFAULT_INSTALL, isConduitRun, isConduitType, modeLabel, runFloorProbeY, typeAllowed, withCeilingClearance, type ConduitInstall, type InstallMode } from "../../../core/conduits";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
@@ -679,6 +681,54 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
   );
 }
 
+function JointRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v: string) => void }) {
+  const c = common(runs, (r) => pipeJoint(r));
+  const opts = (Object.keys(PIPE_JOINT_LABEL) as PipeJoint[]).map((k): [string, string] => [k, PIPE_JOINT_LABEL[k]]);
+  return (
+    <Group title="Conexões">
+      <Row label="Junta">
+        <SelectCell value={c.value ?? ""} varies={c.varies} options={opts} onChange={(v) => setParam(JOINT_PARAM, v)} />
+      </Row>
+    </Group>
+  );
+}
+
+function DuctRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v: string) => void }) {
+  const models = runs.map((r) => ductModelOf(r)!);
+  const kind = models[0].kind;
+  const round = kind === "girotubo";
+  const opts = <T extends string>(labels: Record<T, string>, skip: T[] = []) => (Object.keys(labels) as T[]).filter((k) => !skip.includes(k)).map((k): [string, string] => [k, labels[k]]);
+  const cell = (key: "pressao" | "curva" | "derivacao" | "painel", options: [string, string][]) => {
+    const c = common(models, (m) => String(m[key]));
+    return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(DUCT_PARAM[key], v)} />;
+  };
+  const sheet = common(runs, (r) => ductSheet(r));
+  const radius = common(runs, (r) => {
+    const rc = ductBendRadius(r, r.size.width);
+    return rc ? `${Math.round(rc)} mm no eixo` : "cotovelo reto com veios";
+  });
+  return (
+    <Group title="Duto">
+      <Row label="Construção">
+        <RO>{DUCT_KIND_LABEL[kind]}</RO>
+      </Row>
+      {kind !== "mpu" && kind !== "soldado" && kind !== "girotubo" && <Row label="Pressão (Pa)">{cell("pressao", DUCT_PRESSURES.map((p): [string, string] => [String(p), `${p} Pa`]))}</Row>}
+      {kind === "mpu" && <Row label="Painel">{cell("painel", MPU_PANELS.map((p): [string, string] => [String(p), `${p} mm`]))}</Row>}
+      <Row label="Curva">{cell("curva", opts(DUCT_CURVE_LABEL, round || kind === "giroval" ? ["veios"] : []))}</Row>
+      <Row label="Raio da curva">
+        <RO>{radius.varies ? VARIES : radius.value}</RO>
+      </Row>
+      <Row label="Derivação">{cell("derivacao", opts(DUCT_BRANCH_LABEL))}</Row>
+      <Row label="Módulo (m)">
+        <RO>{DUCT_MODULE[kind].toFixed(2).replace(".", ",")}</RO>
+      </Row>
+      <Row label={kind === "mpu" ? "Painel" : "Chapa"}>
+        <RO>{sheet.varies ? VARIES : sheet.value}</RO>
+      </Row>
+    </Group>
+  );
+}
+
 function RunRows({
   runs,
   store,
@@ -898,6 +948,8 @@ function RunRows({
       </Group>
 
       {sameType && trayKindOf(t0.id) && <TrayRows runs={runs} setParam={setParam} />}
+      {sameType && ductKindOf({ typeId: t0.id }) && <DuctRows runs={runs} setParam={setParam} />}
+      {sameType && isPipeRun({ typeId: t0.id }) && <JointRows runs={runs} setParam={setParam} />}
 
       {types.every((t) => t.circuit) && (
         <Group title="Elétrica">

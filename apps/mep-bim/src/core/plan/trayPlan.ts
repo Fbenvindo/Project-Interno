@@ -1,12 +1,14 @@
-// Eletrocalhas e perfilados em planta: o contorno de todas as bandejas juntas (curvas, tês,
-// cruzetas e cruzamentos saem do próprio encontro das faixas), com os cantos internos
-// arredondados na eletrocalha (raio da peça, como no 3D) e em meia-esquadria no perfilado.
-// Simbólica e real usam o mesmo desenho: a simbólica leva a linha de centro e a cor da
-// disciplina; a real, a cor do material. Eletrodutos que chegam na bandeja param na parede
-// dela, com a saída lateral.
+// Eletrocalhas, perfilados, dutos de ar e barramentos em planta (desenho em linha dupla): o
+// contorno de todas as peças juntas (curvas, tês, cruzetas e cruzamentos saem do próprio encontro
+// das faixas), com as curvas no raio do fabricante (como no 3D), as reduções em cone e, nos dutos,
+// a derivação desenhada (boca de lobo, tê com raio ou divisão). Cada conexão leva as linhas de
+// junta nas pontas (onde a peça encontra o trecho reto). Simbólica e real usam o mesmo desenho: a
+// simbólica leva a linha de centro e a cor da disciplina; a real, a cor do material. Eletrodutos
+// que chegam na bandeja param na parede dela, com a saída lateral.
 
-import { RUN_TYPE_BY_ID, segmentElementId, type Run } from "../runs";
+import { RUN_TYPE_BY_ID, segmentElementId, type Fitting, type Run } from "../runs";
 import { trayBendRadius } from "../bandejamento";
+import { ductBendRadius, ductBranchShape, ductModelOf, ductReducerLength, isDuctRun } from "../dutos";
 import type { Vec3 } from "../types";
 import { chainSegments, type P2 } from "./section";
 import { pointInPolygon } from "../spaces";
@@ -19,6 +21,16 @@ export const TRAY_FILL_OPACITY = 0.5;
 
 export const isTray = (r: Pick<Run, "typeId">) =>
   RUN_TYPE_BY_ID[r.typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
+export const isBusway = (r: Pick<Run, "typeId">) =>
+  RUN_TYPE_BY_ID[r.typeId]?.segmentPredefined === "BUSBARSEGMENT";
+
+type Family = "tray" | "duct" | "busway";
+const familyOf = (r: Pick<Run, "typeId">): Family =>
+  isDuctRun(r) ? "duct" : isBusway(r) ? "busway" : "tray";
+
+/** Trecho desenhado em linha dupla pelo contorno das faixas (bandejas, dutos e, na simbólica, barramentos). */
+export const isBandRun = (r: Pick<Run, "typeId">, real: boolean) =>
+  isTray(r) || isDuctRun(r) || (!real && isBusway(r));
 
 export interface TrayBand {
   poly: P2[];
@@ -29,6 +41,8 @@ export interface TrayBand {
   /** Raio dos cantos internos (m); 0: meia-esquadria. */
   radius: number;
   box: [number, number, number, number];
+  /** Só faixas da mesma família se juntam (duto não se une à eletrocalha que cruza). */
+  family?: Family;
 }
 
 const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
@@ -49,19 +63,49 @@ const bbox = (pts: P2[]): [number, number, number, number] => {
   return [x0, y0, x1, y1];
 };
 
-/** Eixo em planta com as curvas da eletrocalha (raio no eixo = raio interno + meia largura). */
-export function trayAxis(pts: P2[], rc: number): P2[] {
-  if (pts.length < 3 || rc <= 0) return pts;
+/** Linha de junta: ponto no eixo e direção do eixo ali (a linha atravessa a largura da peça). */
+export interface AxisJoint {
+  p: P2;
+  d: P2;
+}
+
+/**
+ * Eixo em planta com as curvas (raio no eixo `rc`; 0 = cotovelo em meia-esquadria) e as juntas
+ * das curvas: nas tangentes do arco ou, no cotovelo reto, a `collar` além do canto interno.
+ */
+export function axisWithJoints(
+  pts: P2[],
+  rc: number,
+  w = 0,
+  collar = 0,
+): { axis: P2[]; joints: AxisJoint[]; miters: { p: P2; d1: P2; d2: P2 }[] } {
+  const joints: AxisJoint[] = [];
+  const miters: { p: P2; d1: P2; d2: P2 }[] = [];
+  if (pts.length < 3) return { axis: pts, joints, miters };
   const out: P2[] = [pts[0]];
   for (let i = 1; i < pts.length - 1; i++) {
     const d1 = norm(sub(pts[i], pts[i - 1]));
     const d2 = norm(sub(pts[i + 1], pts[i]));
     const cos = Math.max(-1, Math.min(1, d1[0] * d2[0] + d1[1] * d2[1]));
     const theta = Math.acos(cos);
-    if (theta < 1e-3) continue;
+    if (theta < 1e-3) {
+      out.push(pts[i]);
+      continue;
+    }
     const l1 = len(sub(pts[i], pts[i - 1])) * (i - 1 === 0 ? 0.9 : 0.5);
     const l2 =
       len(sub(pts[i + 1], pts[i])) * (i + 1 === pts.length - 1 ? 0.9 : 0.5);
+    if (rc <= 0) {
+      out.push(pts[i]);
+      miters.push({ p: pts[i], d1, d2 });
+      const leg = Math.min((w / 2) * Math.tan(theta / 2) + collar, l1, l2);
+      if (w > 0 && leg > 1e-4)
+        joints.push(
+          { p: sub(pts[i], mul(d1, leg)), d: d1 },
+          { p: add(pts[i], mul(d2, leg)), d: d2 },
+        );
+      continue;
+    }
     let R = rc;
     let t = R * Math.tan(theta / 2);
     if (t > Math.min(l1, l2)) {
@@ -78,17 +122,24 @@ export function trayAxis(pts: P2[], rc: number): P2[] {
       const ang = a0 + turn * theta * (k / steps);
       out.push([c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang)]);
     }
+    joints.push({ p: a, d: d1 }, { p: add(pts[i], mul(d2, t)), d: d2 });
   }
   out.push(pts[pts.length - 1]);
-  return out;
+  return { axis: out, joints, miters };
 }
 
-/** Faixa de largura `w` em volta do eixo (cantos em meia-esquadria). */
-function band(axis: P2[], w: number): P2[] {
-  const h = w / 2;
+/** Eixo em planta com as curvas da eletrocalha (raio no eixo = raio interno + meia largura). */
+export function trayAxis(pts: P2[], rc: number): P2[] {
+  if (rc <= 0) return pts;
+  return axisWithJoints(pts, rc).axis;
+}
+
+/** Faixa de largura `w` (ou uma largura por ponto do eixo) em volta do eixo (cantos em meia-esquadria). */
+function band(axis: P2[], w: number | number[]): P2[] {
   const left: P2[] = [];
   const right: P2[] = [];
   for (let i = 0; i < axis.length; i++) {
+    const h = (typeof w === "number" ? w : w[i]) / 2;
     const dIn = i > 0 ? norm(sub(axis[i], axis[i - 1])) : null;
     const dOut = i < axis.length - 1 ? norm(sub(axis[i + 1], axis[i])) : null;
     const n1: P2 | null = dIn ? [-dIn[1], dIn[0]] : null;
@@ -130,6 +181,7 @@ function strictlyInside(p: P2, b: TrayBand): boolean {
 }
 
 const sameLevel = (a: TrayBand, b: TrayBand) =>
+  (a.family ?? "tray") === (b.family ?? "tray") &&
   Math.abs(a.y - b.y) < a.half + b.half + 0.01;
 const overlap = (a: TrayBand, b: TrayBand) =>
   a.box[0] <= b.box[2] + EPS &&
@@ -161,10 +213,22 @@ function unionOutline(bands: TrayBand[]): { a: P2; b: P2; owner: number }[] {
       const b = P.poly[(k + 1) % P.poly.length];
       if (len(sub(b, a)) < 1e-9) continue;
       const ts = [0, 1];
+      const ab = sub(b, a);
+      const L2 = ab[0] * ab[0] + ab[1] * ab[1];
+      const nAB: P2 = mul([-ab[1], ab[0]], 1 / Math.sqrt(L2));
       for (const Q of others)
         for (let j = 0; j < Q.poly.length; j++) {
-          const t = segX(a, b, Q.poly[j], Q.poly[(j + 1) % Q.poly.length]);
+          const c = Q.poly[j];
+          const d = Q.poly[(j + 1) % Q.poly.length];
+          const t = segX(a, b, c, d);
           if (t != null) ts.push(t);
+          // Bordas colineares (pontas que se encostam): corta nas pontas da outra.
+          for (const q of [c, d]) {
+            const off = (q[0] - a[0]) * nAB[0] + (q[1] - a[1]) * nAB[1];
+            if (Math.abs(off) > 1e-6) continue;
+            const tq = ((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / L2;
+            if (tq > 1e-9 && tq < 1 - 1e-9) ts.push(tq);
+          }
         }
       ts.sort((x, y) => x - y);
       for (let i = 0; i + 1 < ts.length; i++) {
@@ -173,6 +237,10 @@ function unionOutline(bands: TrayBand[]): { a: P2; b: P2; owner: number }[] {
         const p1 = add(a, mul(sub(b, a), ts[i + 1]));
         const mid = mul(add(p0, p1), 0.5);
         if (others.some((Q) => strictlyInside(mid, Q))) continue;
+        // Borda compartilhada (as duas faixas se encostam por ela): fica por dentro do contorno.
+        const dl = 1e-4;
+        const covered = (q: P2) => pointInPolygon(q, P.poly) || others.some((Q) => pointInPolygon(q, Q.poly));
+        if (covered(add(mid, mul(nAB, dl))) && covered(sub(mid, mul(nAB, dl)))) continue;
         const k0 = key(p0);
         const k1 = key(p1);
         const kk = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
@@ -277,7 +345,7 @@ function filletPatches(bands: TrayBand[]): TrayBand[] {
 }
 
 export interface TrayPlanInput {
-  /** Bandejas visíveis nesta planta (posição de exibição). */
+  /** Trechos em linha dupla visíveis nesta planta (bandejas, dutos, barramentos; posição de exibição). */
   trays: Run[];
   /** Eletrodutos desenhados (para as saídas laterais). */
   conduits: Run[];
@@ -287,6 +355,67 @@ export interface TrayPlanInput {
   layerOf: (r: Run) => string;
   /** Tamanho de 1 mm no papel, em metros do modelo (escala). */
   m: number;
+  /** Conexões de todos os trechos (reduções e tês desenhados com as juntas). */
+  fittings?: Fitting[];
+}
+
+/** Medidas de desenho de um trecho em linha dupla (m). */
+function bandSpec(r: Run) {
+  const w = r.size.width / 1000;
+  const fam = familyOf(r);
+  if (fam === "duct") {
+    // Raio do fabricante no eixo (Refrin: R = largura; espiralado 1,5 D); veios: cotovelo reto.
+    const rc = ductBendRadius(r, r.size.width) / 1000;
+    return { w, fam, rc, fillet: 0, collar: 0.1 };
+  }
+  if (fam === "busway") return { w, fam, rc: 0, fillet: 0, collar: 0.25 };
+  // Raio interno da curva horizontal pela largura (catálogo); perfilado em meia-esquadria.
+  const fillet = (trayBendRadius(r.typeId, r.size.width) ?? 0) / 1000;
+  return { w, fam, rc: fillet > 0 ? fillet + w / 2 : 0, fillet, collar: 0.05 };
+}
+
+const near2 = (a: P2, b: P2, tol = 2e-3) => len(sub(a, b)) < tol;
+
+/** Ponto de cruzamento de duas retas (p + t·u, q + s·v). */
+function lineX(p: P2, u: P2, q: P2, v: P2): P2 | null {
+  const den = u[0] * v[1] - u[1] * v[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den;
+  return add(p, mul(u, t));
+}
+
+/**
+ * Remendo de canto côncavo entre duas faixas, no canto K com as bordas seguindo `a1` e `a2`:
+ * arco de raio `size` tangente às duas ou chanfro com as pernas `size` (boca de lobo).
+ */
+function cornerPatch(K: P2, a1: P2, a2: P2, size: number, shape: "arc" | "chamfer"): P2[] | null {
+  const cos = a1[0] * a2[0] + a1[1] * a2[1];
+  const phi = Math.acos(Math.max(-1, Math.min(1, cos)));
+  if (phi < 0.2 || phi > Math.PI - 0.2 || size <= 0) return null;
+  const eps = 5e-4;
+  let A: P2;
+  let B: P2;
+  let mid: P2[] = [];
+  if (shape === "chamfer") {
+    A = add(K, mul(a1, size));
+    B = add(K, mul(a2, size));
+  } else {
+    const tl = size / Math.tan(phi / 2);
+    A = add(K, mul(a1, tl));
+    B = add(K, mul(a2, tl));
+    const bis = norm(add(a1, a2));
+    const C = add(K, mul(bis, size / Math.sin(phi / 2)));
+    const a0 = Math.atan2(A[1] - C[1], A[0] - C[0]);
+    let da = Math.atan2(B[1] - C[1], B[0] - C[0]) - a0;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    const steps = 12;
+    mid = Array.from({ length: steps - 1 }, (_, k) => {
+      const ang = a0 + (da * (k + 1)) / steps;
+      return [C[0] + size * Math.cos(ang), C[1] + size * Math.sin(ang)] as P2;
+    });
+  }
+  return [add(K, mul(add(a1, a2), -eps)), add(A, mul(a2, -eps)), A, ...mid, B, add(B, mul(a1, -eps))];
 }
 
 /** Desenho das bandejas e as faixas (para recortar o que passa por dentro delas). */
@@ -298,12 +427,21 @@ export function trayPlan(input: TrayPlanInput): {
   const { plan } = input;
   const bands: TrayBand[] = [];
   const axes: { run: Run; axis: P2[] }[] = [];
+  /** Linhas de junta (atravessam a peça) e os detalhes do cotovelo com veios. */
+  const marks: { run: Run; a: P2; b: P2 }[] = [];
+  const jointAcross = (run: Run, p: P2, d: P2, w: number) => {
+    const n: P2 = [-d[1] * (w / 2), d[0] * (w / 2)];
+    marks.push({ run, a: add(p, n), b: sub(p, n) });
+  };
+  const fittings = input.fittings ?? [];
+  const byRun = new Map(input.trays.map((r) => [r.id, r]));
+  /** Eixos horizontais de cada trecho (para achar o principal de um tê). */
+  const chainsOf = new Map<number, { axis: P2[]; y: number }[]>();
   for (const r of input.trays) {
-    const w = r.size.width / 1000;
+    const spec = bandSpec(r);
+    const { w } = spec;
     const hh = r.size.height / 2000;
-    // Raio interno da curva horizontal pela largura (catálogo); perfilado em meia-esquadria.
-    const radius = (trayBendRadius(r.typeId, r.size.width) ?? 0) / 1000;
-    // Trechos horizontais contínuos; os verticais aparecem como a seção da bandeja.
+    // Trechos horizontais contínuos; os verticais aparecem como a seção da peça.
     const runs: { pts: P2[]; y: number }[] = [];
     let cur: { pts: P2[]; ys: number[] } | null = null;
     const flush = () => {
@@ -338,6 +476,7 @@ export function trayPlan(input: TrayPlanInput): {
           half: Math.abs(B[1] - A[1]) / 2 + hh,
           radius: 0,
           box: bbox(poly),
+          family: spec.fam,
         });
         continue;
       }
@@ -347,33 +486,167 @@ export function trayPlan(input: TrayPlanInput): {
     }
     flush();
     for (const h of runs) {
-      const axis = trayAxis(h.pts, radius > 0 ? radius + w / 2 : 0);
+      const { axis: ax0, joints, miters } = axisWithJoints(h.pts, spec.rc, w, spec.collar);
+      let axis = ax0;
+      for (const j of joints) jointAcross(r, j.p, j.d, w);
+      // Cotovelo reto do duto: a diagonal da meia-esquadria e os veios defletores.
+      if (spec.fam === "duct")
+        for (const mt of miters) {
+          const n1: P2 = [-mt.d1[1], mt.d1[0]];
+          const n2: P2 = [-mt.d2[1], mt.d2[0]];
+          const c = Math.max(0.25, n1[0] * norm(add(n1, n2))[0] + n1[1] * norm(add(n1, n2))[1]);
+          const nv = mul(norm(add(n1, n2)), w / 2 / c);
+          const inner = add(mt.p, nv);
+          const outer = sub(mt.p, nv);
+          marks.push({ run: r, a: inner, b: outer });
+          const turn = Math.sign(mt.d1[0] * mt.d2[1] - mt.d1[1] * mt.d2[0]);
+          const innerSide = turn > 0 ? inner : outer;
+          const outerSide = turn > 0 ? outer : inner;
+          const rv = w / 6;
+          for (let k = 1; k <= 3; k++) {
+            const P = add(innerSide, mul(sub(outerSide, innerSide), k / 4));
+            const A = sub(P, mul(mt.d1, rv));
+            const B = add(P, mul(mt.d2, rv));
+            const pts: P2[] = Array.from({ length: 9 }, (_, q) => {
+              const t = q / 8;
+              return add(add(mul(A, (1 - t) * (1 - t)), mul(P, 2 * (1 - t) * t)), mul(B, t * t));
+            });
+            for (let q = 0; q + 1 < pts.length; q++) marks.push({ run: r, a: pts[q], b: pts[q + 1] });
+          }
+        }
+      // Redução na ponta deste trecho (o menor): cone até a largura do maior, com junta nas duas pontas.
+      const widths = axis.map(() => w);
+      for (const f of fittings) {
+        if (f.kind !== "reducao" || f.runId !== r.id) continue;
+        const X = plan(f.position);
+        const atStart = near2(axis[0], X);
+        const atEnd = near2(axis[axis.length - 1], X);
+        if (!atStart && !atEnd) continue;
+        const W = f.size.width / 1000;
+        if (W <= w + 1e-6) continue;
+        const Lr0 =
+          spec.fam === "duct"
+            ? ductReducerLength(f.size.width, f.size.height, r.size.width, r.size.height) / 1000
+            : Math.max(0.1, (W - w) / 2);
+        const seq = atStart ? axis : [...axis].reverse();
+        const first = len(sub(seq[1], seq[0]));
+        const Lr = Math.min(Lr0, first * 0.8);
+        const d = norm(sub(seq[1], seq[0]));
+        const P = add(seq[0], mul(d, Lr));
+        const ws = atStart ? widths : [...widths].reverse();
+        const nseq = [seq[0], P, ...seq.slice(1)];
+        const nws = [W, w, ...ws.slice(1)];
+        axis = atStart ? nseq : nseq.reverse();
+        widths.splice(0, widths.length, ...(atStart ? nws : nws.reverse()));
+        jointAcross(r, seq[0], d, W);
+        jointAcross(r, P, d, w);
+      }
       axes.push({ run: r, axis });
-      const poly = band(axis, w);
+      chainsOf.set(r.id, [...(chainsOf.get(r.id) ?? []), { axis, y: h.y }]);
+      const poly = band(axis, widths);
       bands.push({
         poly,
         runId: r.id,
         y: h.y,
         half: hh,
-        radius,
+        radius: spec.fillet,
         box: bbox(poly),
+        family: spec.fam,
       });
     }
   }
-  const all = [...bands, ...filletPatches(bands)];
+
+  // Derivações (tês): forma do duto (boca de lobo, tê com raio, divisão) e as linhas de junta.
+  const teePatches: TrayBand[] = [];
+  for (const f of fittings) {
+    if (f.kind !== "te" || f.hostId == null) continue;
+    const br = byRun.get(f.runId);
+    const host = byRun.get(f.hostId);
+    if (!br || !host || familyOf(br) !== familyOf(host)) continue;
+    const X = plan(f.position);
+    const bch = (chainsOf.get(br.id) ?? []).find((c) => near2(c.axis[0], X) || near2(c.axis[c.axis.length - 1], X));
+    if (!bch) continue;
+    const bseq = near2(bch.axis[0], X) ? bch.axis : [...bch.axis].reverse();
+    const db = norm(sub(bseq[1], bseq[0]));
+    let dh: P2 | null = null;
+    for (const c of chainsOf.get(host.id) ?? []) {
+      if (Math.abs(c.y - bch.y) > 0.05 + host.size.height / 1000) continue;
+      for (let i = 0; i + 1 < c.axis.length && !dh; i++) {
+        const a = c.axis[i];
+        const b = c.axis[i + 1];
+        const e = sub(b, a);
+        const L = len(e);
+        if (L < 1e-6) continue;
+        const t = ((X[0] - a[0]) * e[0] + (X[1] - a[1]) * e[1]) / (L * L);
+        if (t < -1e-6 || t > 1 + 1e-6) continue;
+        if (len(sub(add(a, mul(e, t)), X)) < 2e-3) dh = mul(e, 1 / L);
+      }
+    }
+    if (!dh || Math.abs(db[0] * dh[0] + db[1] * dh[1]) > 0.95) continue;
+    const wh = host.size.width / 1000;
+    const wb = br.size.width / 1000;
+    const nRaw = sub(db, mul(dh, db[0] * dh[0] + db[1] * dh[1]));
+    const n = norm(nRaw);
+    const ub: P2 = [-db[1], db[0]];
+    const edgeP = add(X, mul(n, wh / 2));
+    const E = [1, -1].map((sg) => lineX(add(X, mul(ub, (sg * wb) / 2)), db, edgeP, dh));
+    if (!E[0] || !E[1]) continue;
+    const along = (q: P2) => (q[0] - X[0]) * dh![0] + (q[1] - X[1]) * dh![1];
+    // Montante: o lado do início do trecho principal (o ar vem dele).
+    const [Eup, Edown] = along(E[0]) < along(E[1]) ? [E[0], E[1]] : [E[1], E[0]];
+    const H = lineX(X, db, edgeP, dh) ?? X;
+    const fam = familyOf(br);
+    let up = 0;
+    let down = 0;
+    if (fam === "duct") {
+      const m = ductModelOf(br)!;
+      const shape = ductBranchShape(m.derivacao, wb);
+      up = shape.up.size;
+      down = shape.down.size;
+      for (const [K, a1, side] of [
+        [Eup, mul(dh, -1), shape.up],
+        [Edown, dh, shape.down],
+      ] as [P2, P2, (typeof shape)["up"]][]) {
+        if (side.shape === "none") continue;
+        const poly = cornerPatch(K, a1, db, side.size, side.shape);
+        if (poly) teePatches.push({ poly, runId: br.id, y: bch.y, half: br.size.height / 2000, radius: 0, box: bbox(poly), family: fam });
+      }
+      // Boca de lobo: o principal segue sem emenda; tê e divisão são peças com junta no principal.
+      if (m.derivacao !== "boca-de-lobo") {
+        jointAcross(host, add(X, mul(dh, along(Eup) - up)), dh, wh);
+        jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
+      }
+    } else {
+      // Bandejas: o canto arredondado vem do encontro das faixas (raio da peça); barramento: a peça do tê.
+      const sp = bandSpec(br);
+      up = down = sp.fillet > 0 ? sp.fillet : sp.collar;
+      jointAcross(host, add(X, mul(dh, along(Eup) - up)), dh, wh);
+      jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
+    }
+    jointAcross(br, add(H, mul(db, Math.max(up, down, 0.05))), db, wb);
+  }
+
+  const all = [...bands, ...filletPatches(bands), ...teePatches];
   const edges = unionOutline(all);
   const prims: Prim[] = [];
-  const byRun = new Map(input.trays.map((r) => [r.id, r]));
-  // Eletrocalha: fundo sólido na cor dela, a 50% (perfilado e leito, sem fundo, ficam só com o contorno).
+  // Fundo sólido a 50%: eletrocalha sempre; dutos na real (perfilado, leito e barramento, só o contorno).
   const solid = all.filter((b) => {
-    const t = byRun.get(b.runId)?.typeId;
-    return t !== "perfilado" && t !== "leito";
+    const r = byRun.get(b.runId);
+    if (!r) return false;
+    const fam = familyOf(r);
+    if (fam === "duct") return input.real;
+    return fam === "tray" && r.typeId !== "perfilado" && r.typeId !== "leito";
   });
-  if (solid.length) {
+  const byColor = new Map<string, TrayBand[]>();
+  for (const b of solid) {
+    const c = input.colorOf(byRun.get(b.runId)!);
+    byColor.set(c, [...(byColor.get(c) ?? []), b]);
+  }
+  for (const group of byColor.values()) {
     const own = new Map<number, [P2, P2][]>();
-    for (const e of unionOutline(solid)) own.set(e.owner, [...(own.get(e.owner) ?? []), [e.a, e.b]]);
+    for (const e of unionOutline(group)) own.set(e.owner, [...(own.get(e.owner) ?? []), [e.a, e.b]]);
     const segs = [...own.values()].flat();
-    const first = byRun.get(solid[0].runId)!;
+    const first = byRun.get(group[0].runId)!;
     for (const ch of chainSegments(segs, 1e-5))
       if (ch.closed && ch.points.length >= 3)
         prims.push({
@@ -404,8 +677,20 @@ export function trayPlan(input: TrayPlanInput): {
         id: segmentElementId(r.id, 0),
       });
   }
-  if (!input.real)
-    for (const { run, axis } of axes)
+  // Juntas: no traço do símbolo (mais fino que o contorno).
+  for (const mk of marks)
+    prims.push({
+      t: "line",
+      a: mk.a,
+      b: mk.b,
+      weight: PEN.simbolo,
+      layer: input.layerOf(mk.run),
+      color: input.colorOf(mk.run),
+      id: segmentElementId(mk.run.id, 0),
+    });
+  // Linha de centro: na simbólica em todas; na real, só nos dutos (as bandejas ficam com o fundo).
+  for (const { run, axis } of axes)
+    if (!input.real || familyOf(run) === "duct")
       prims.push({
         t: "poly",
         pts: axis,
@@ -437,7 +722,7 @@ export function trayPlan(input: TrayPlanInput): {
         const p = plan(P);
         const host = bands.find(
           (b) =>
-            b.radius >= 0 &&
+            (b.family ?? "tray") === "tray" &&
             Math.abs(b.y - P[1]) < b.half + D + 0.02 &&
             strictlyInside(p, b),
         );
