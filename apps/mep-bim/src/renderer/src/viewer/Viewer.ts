@@ -14,7 +14,9 @@ export type ColorMode = "ifc" | "disciplina";
 
 import type { PointVisual, Visual } from "../../../core/mepScene";
 export type { PointVisual, Visual };
-export type PreviewItem = Visual & { ok: boolean };
+/** Guia de referência tracejada (ex.: elemento na perpendicular do trecho em desenho). */
+export type GuideVisual = { kind: "guia"; start: Vec3; end: Vec3 };
+export type PreviewItem = (Visual | GuideVisual) & { ok: boolean };
 
 export type ExtraLayer = "points" | "runs";
 
@@ -28,6 +30,8 @@ export interface PointerContext {
   objectPoint: Vec3 | null;
   /** Posição do cursor sobre o objeto (cena), quando conhecida (ex.: na planta: para escolher a face da caixa). */
   cursor?: Vec3 | null;
+  /** Tamanho aproximado de um pixel da tela (m) perto do cursor: tolerâncias de rastreamento. */
+  pxSize?: number;
 }
 
 /** Modo de edição: o visualizador informa a superfície sob o cursor e os cliques. */
@@ -1190,6 +1194,7 @@ export class Viewer {
     this.notifyPlacement();
     this.replaceGroup(this.staticPreviewGroup, () => {
       for (const it of items) {
+        if (it.kind === "guia") continue;
         const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
         mesh.renderOrder = 2;
         this.staticPreviewGroup.add(mesh);
@@ -1201,6 +1206,14 @@ export class Viewer {
   private showPreview(items: PreviewItem[]) {
     this.replaceGroup(this.previewGroup, () => {
       for (const it of items) {
+        if (it.kind === "guia") {
+          const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...it.start), new THREE.Vector3(...it.end)]);
+          const line = new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0x00a3c4, dashSize: 0.15, gapSize: 0.1, depthTest: false }));
+          line.computeLineDistances();
+          line.renderOrder = 3;
+          this.previewGroup.add(line);
+          continue;
+        }
         const mesh = this.buildMesh(it, it.ok ? this.previewOk : this.previewBad);
         mesh.renderOrder = 2;
         this.previewGroup.add(mesh);
@@ -1243,8 +1256,16 @@ export class Viewer {
         shift: this.shiftDown,
         objectId: extraInFront ? (extraHit.object.userData.expressID as number) : null,
         objectPoint: extraInFront ? [extraHit.point.x, extraHit.point.y, extraHit.point.z] : null,
+        pxSize: this.pxSizeAt(),
       },
     };
+  }
+
+  /** Tamanho de um pixel (m) na distância do alvo da câmera. */
+  private pxSizeAt(): number {
+    const h = this.renderer.domElement.clientHeight || 1;
+    const dist = Math.max(0.01, this.camera.position.distanceTo(this.controls.target));
+    return (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
   }
 
   private updateHover() {

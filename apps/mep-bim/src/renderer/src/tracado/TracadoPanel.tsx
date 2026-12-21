@@ -9,6 +9,8 @@ import { hvacPortWorld } from "../../../core/hvac";
 import { FRIGO_PARAM, isFrigoRun, refnetTee, REFNET_ENTRADA_HORIZONTAL, REFNET_ENTRADA_LABEL, REFNET_ENTRADA_VERTICAL, type RefnetEntrada } from "../../../core/frigoCatalog";
 import {
   angleSnap,
+  perpendicularGuide,
+  snap45,
   applySlope,
   autoRoute,
   closestOnSegment,
@@ -118,6 +120,8 @@ interface Candidate {
   point: Vec3;
   snap: "ponto" | "trecho" | "superficie" | "plano";
   label: string;
+  /** Elemento na perpendicular do trecho neste ponto (guia tracejada). */
+  guide?: { from: Vec3; label: string } | null;
   /** Caixa locada: face escolhida pelo cursor (normal para fora); o eletroduto entra/sai por ela. */
   face?: Vec3 | null;
   /** Conexão do equipamento (linha frigorífica e dreno): normal de chegada e folga (m). */
@@ -192,6 +196,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const [routeMode, setRouteMode] = useState<AutoRouteMode>("cadeia");
   /** Caminho automático (chegada a pontos e "Ligar pontos") com curvas de 45° em vez de 90°. */
   const [at45, setAt45] = useState(false);
+  // Desenho livre de trechos rígidos: além de 0°/90°, a diagonal de 45° quando o cursor está a ±15° dela.
+  const [diag45, setDiag45] = useState(true);
   const [destination, setDestination] = useState<Candidate | null>(null);
   const [pickingDestination, setPickingDestination] = useState(false);
   /** Eletroduto que passou do limite de curvas/comprimento: o usuário clica onde fica a caixa. */
@@ -432,8 +438,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   const newHeight =
     install.mode === "livre" ? workElevation : isWallMode(install.mode) || !scheme ? null : runElevation(type, install, scheme.floor, scheme.slab, size, settings, schemeFloorSlab) - scheme.floor;
   const arcOn = arc && isConduitType(type) && !!type.flexible;
-  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour });
-  live.current = { type, size, system, circuit, slope, workElevation, ortho, at45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour };
+  const live = useRef({ type, size, system, circuit, slope, workElevation, ortho, at45, diag45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour });
+  live.current = { type, size, system, circuit, slope, workElevation, ortho, at45, diag45, draft, mode, destination, pickingDestination, install, settings, arc: arcOn, arcMid, riser, wallPath, wallDetour };
   // O ponto do arco pendente vale só para o último vértice atual.
   useEffect(() => setArcMid(null), [draft, arcOn]);
   /**
@@ -481,6 +487,39 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
   /** Caixa locada (de passagem, octogonal) cuja ligação está em `p`. */
   const boxPointAt = useCallback((p: Vec3) => store.points.find((q) => isJunctionBox(q) && distance(pointAnchor(q), p) < 1e-4), [store.points]);
 
+  const mepAnchors = useMemo(
+    () =>
+      model.elements
+        .filter((e) => e.bbox && (e.category === "terminal" || e.category === "equipamento" || e.category === "acessorio"))
+        .map((e) => ({
+          p: [(e.bbox!.min[0] + e.bbox!.max[0]) / 2, e.bbox!.min[1] + 0.05, (e.bbox!.min[2] + e.bbox!.max[2]) / 2] as Vec3,
+          label: e.name || e.ifcType,
+        })),
+    [model.elements],
+  );
+
+  /**
+   * Elementos de referência para o rastreamento perpendicular, no mesmo pavimento do trecho em
+   * desenho: pontos locados, vértices de outros trechos e os vértices já desenhados deste.
+   */
+  const guideAnchors = useCallback(
+    (last: Vec3): { p: Vec3; label: string }[] => {
+      const floor = floorAt(last[1]);
+      const out: { p: Vec3; label: string }[] = [];
+      for (const q of store.points) {
+        const a = pointAnchor(q);
+        if (floorAt(a[1]) === floor) out.push({ p: a, label: q.tag || COMPONENT_BY_ID[q.componentId]?.label || "ponto" });
+      }
+      for (const r of store.runs) for (const v of r.vertices) if (floorAt(v[1]) === floor) out.push({ p: v, label: r.tag });
+      // Elementos de instalação do IFC (caixas, terminais, equipamentos): pelo centro.
+      for (const e of mepAnchors) if (floorAt(e.p[1]) === floor) out.push(e);
+      const d = live.current.draft;
+      for (let i = 0; i < d.length - 1; i++) out.push({ p: d[i], label: "vértice do trecho" });
+      return out;
+    },
+    [store.points, store.runs, floorAt, mepAnchors],
+  );
+
   /** Próximo vértice a partir do cursor, com as restrições de desenho. */
   const nextCandidate = useCallback(
     (hit: SurfaceHit | null, ctx: PointerContext): Candidate | null => {
@@ -523,17 +562,24 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         return { point: [last[0] + u[0] * k, last[1], last[2] + u[2] * k], snap: "plano", label: along ? "ao longo da parede (embutido)" : "perpendicular à parede" };
       }
       const only90 = L.ortho || getDrawAids().ortho;
+      const flexible = isConduitType(L.type) && !!L.type.flexible;
       if (isConduitType(L.type)) {
-        // Rígido: curvas de 45° e 90°; flexível: curvatura livre.
-        if (!L.type.flexible) p = angleSnap(last, p, only90 ? 90 : 45);
-      } else if (only90) p = orthoSnap(last, p);
-      return {
-        point: [last[0] + roundStep(p[0] - last[0]), last[1], last[2] + roundStep(p[2] - last[2])],
-        snap: "plano",
-        label: "plano de trabalho",
-      };
+        // Rígido: 90°, e 45° com o cursor a ±15° da diagonal; flexível: curvatura livre.
+        if (!flexible) p = only90 ? angleSnap(last, p, 90) : snap45(last, p);
+      } else if (L.ortho) p = L.diag45 ? snap45(last, p) : orthoSnap(last, p);
+      else if (getDrawAids().ortho) p = orthoSnap(last, p);
+      let q: Vec3 = [last[0] + roundStep(p[0] - last[0]), last[1], last[2] + roundStep(p[2] - last[2])];
+      if (Math.abs(q[0] - last[0]) > 1e-9 && Math.abs(q[2] - last[2]) > 1e-9 && Math.abs(Math.abs(p[0] - last[0]) - Math.abs(p[2] - last[2])) < 1e-9) {
+        // Diagonal de 45°: o mesmo arredondamento nos dois eixos, para não sair do ângulo.
+        const k = roundStep(Math.abs(p[0] - last[0]));
+        q = [last[0] + Math.sign(p[0] - last[0]) * k, last[1], last[2] + Math.sign(p[2] - last[2]) * k];
+      }
+      // Rastreamento perpendicular: elemento existente na perpendicular do trecho (guia tracejada).
+      const g = perpendicularGuide(last, q, guideAnchors(last), 12 * (ctx.pxSize ?? 0.02));
+      if (g) return { point: g.point, snap: "plano", label: `perpendicular a ${g.label}`, guide: { from: g.from, label: g.label } };
+      return { point: q, snap: "plano", label: "plano de trabalho" };
     },
-    [objectCandidate, conduitY, floorAt, onWall, exitNormal],
+    [objectCandidate, conduitY, floorAt, onWall, exitNormal, guideAnchors],
   );
 
   /**
@@ -855,6 +901,10 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
         const shown = c.snap === "ponto" ? fitToBoxes([...L.draft, ...tail.slice(1)], store.points) : [...L.draft, ...tail.slice(1)];
         if (c.snap === "ponto" && boxPointAt(c.point) && Math.abs(c.point[1] - last[1]) > 0.005)
           setStatus(`Ligar a ${c.label} pela lateral, na altura da caixa (${formatNumber(c.point[1] - floorAt(c.point[1]), 2)} m) · trecho ${formatNumber(legLength, 2)} m · clique para finalizar`);
+        if (c.guide) {
+          const g = c.guide.from;
+          return [...segPreview(shown), { kind: "guia", start: [g[0], c.point[1], g[2]], end: c.point, ok: true }];
+        }
         return segPreview(shown);
       },
       click(hit, ctx) {
@@ -1147,12 +1197,31 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
 
         {mode === "desenhar" ? (
           <div className="mode-body">
-            {!(conduit && type.flexible) && (
+            {conduit && !type.flexible && (
               <label className="check-row">
-                <input type="checkbox" checked={ortho} onChange={(e) => setOrtho(e.target.checked)} />{" "}
-                {conduit ? "Só curvas de 90° (desmarcado: curvas de 45° e 90°; o ORTO/F8 também força 90°)" : "Ortogonal (trechos em X, Y ou vertical)"}
+                <input type="checkbox" checked={ortho} onChange={(e) => setOrtho(e.target.checked)} /> Só curvas de 90° (desmarcado: 90°, e 45° com o cursor a até 15° da
+                diagonal; o ORTO/F8 também força 90°)
               </label>
             )}
+            {!conduit && (
+              <div className="field">
+                <span className="muted small">Direções ao desenhar</span>
+                <div className="segmented" title="45°: com o cursor a até 15° da diagonal (45°, 135°, 225°, 315°), o trecho segue inclinado; fora disso, em X ou Y">
+                  <button className={!ortho ? "on" : ""} onClick={() => setOrtho(false)}>
+                    Livre
+                  </button>
+                  <button className={ortho && !diag45 ? "on" : ""} onClick={() => (setOrtho(true), setDiag45(false))}>
+                    90°
+                  </button>
+                  <button className={ortho && diag45 ? "on" : ""} onClick={() => (setOrtho(true), setDiag45(true))}>
+                    90° e 45°
+                  </button>
+                </div>
+              </div>
+            )}
+            <p className="muted small">
+              Guia tracejada: ao passar na perpendicular de um ponto, caixa ou vértice existente, o trecho encaixa nele.
+            </p>
             {conduit && !type.flexible && (
               <div className="field">
                 <span className="muted small">Caminho automático até o ponto ou quadro</span>

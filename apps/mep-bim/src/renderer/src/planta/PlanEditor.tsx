@@ -548,7 +548,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     }
     hit ??= { point: cursor, normal: [-f.W[0], 0, -f.W[2]] };
     hit = { ...hit, floorLevel: floorY };
-    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor } };
+    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor, pxSize: metersPerPx() } };
   };
 
   /** Traduz o cursor na planta para a superfície e o contexto esperados pelo modo de edição. */
@@ -620,7 +620,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       // A planta é de um pavimento: o ponto entra nele (o teto achado pode estar no nível do pavimento de cima).
       if (hit) hit = { ...hit, floorLevel: level };
       const top = planToWorld(p, level + 100);
-      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor } };
+      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor, pxSize: metersPerPx() } };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey, secFrame, proj],
@@ -1468,6 +1468,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const previewSvg = (items: PreviewItem[]) =>
     items
       .map((it) => {
+        if (it.kind === "guia") {
+          const a = dp(it.start);
+          const b = dp(it.end);
+          return `<line x1="${f3(a[0])}" y1="${f3(-a[1])}" x2="${f3(b[0])}" y2="${f3(-b[1])}" stroke="#00a3c4" stroke-width="1.2" stroke-dasharray="8 5" vector-effect="non-scaling-stroke"/>`;
+        }
         const color = it.ok ? "#2fbf71" : "#ef5350";
         const common = `fill="${color}" fill-opacity="0.35" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"`;
         if (it.kind === "segmento") {

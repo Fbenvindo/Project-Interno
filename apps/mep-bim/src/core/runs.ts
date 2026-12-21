@@ -249,6 +249,63 @@ export function orthoSnap(prev: Vec3, candidate: Vec3): Vec3 {
   return Math.abs(dx) >= Math.abs(dz) ? [candidate[0], prev[1], prev[2]] : [prev[0], prev[1], candidate[2]];
 }
 
+/**
+ * Direção em planta para trechos rígidos (dutos, tubulações, eletrocalhas, eletrodutos rígidos):
+ * ortogonal (0°, 90°, 180°, 270°), liberando a diagonal (45°, 135°, 225°, 315°) quando a direção
+ * do cursor está a até `tolDeg` dela. Mantém a cota.
+ */
+export function snap45(prev: Vec3, candidate: Vec3, tolDeg = 15): Vec3 {
+  const dx = candidate[0] - prev[0];
+  const dz = candidate[2] - prev[2];
+  const l = Math.hypot(dx, dz);
+  if (l < 1e-9) return [prev[0], prev[1], prev[2]];
+  const a = (Math.atan2(dz, dx) * 180) / Math.PI;
+  const diag = 45 + 90 * Math.round((a - 45) / 90);
+  const deg = Math.abs(a - diag) <= tolDeg ? diag : 90 * Math.round(a / 90);
+  const r = (deg * Math.PI) / 180;
+  const ux = Math.round(Math.cos(r) * 1e12) / 1e12;
+  const uz = Math.round(Math.sin(r) * 1e12) / 1e12;
+  const along = dx * ux + dz * uz;
+  return [prev[0] + ux * along, prev[1], prev[2] + uz * along];
+}
+
+/** Guia de referência: o elemento `from` fica na perpendicular do trecho em desenho no ponto `point`. */
+export interface PerpendicularGuide {
+  point: Vec3;
+  from: Vec3;
+  label: string;
+}
+
+/**
+ * Rastreamento perpendicular: no trecho que sai de `prev` na direção de `candidate`, o ponto em que
+ * um elemento existente (`anchors`) fica exatamente na perpendicular, se o cursor estiver a até `tol`
+ * (m) dele. Vale o elemento mais perto do cursor; elementos sobre a própria linha ou atrás de `prev`
+ * não contam.
+ */
+export function perpendicularGuide(prev: Vec3, candidate: Vec3, anchors: { p: Vec3; label: string }[], tol: number): PerpendicularGuide | null {
+  const dx = candidate[0] - prev[0];
+  const dz = candidate[2] - prev[2];
+  const l = Math.hypot(dx, dz);
+  if (l < 1e-6) return null;
+  const ux = dx / l;
+  const uz = dz / l;
+  let best: PerpendicularGuide | null = null;
+  let bestD = tol;
+  for (const a of anchors) {
+    const ax = a.p[0] - prev[0];
+    const az = a.p[2] - prev[2];
+    const t = ax * ux + az * uz;
+    const off = Math.abs(ax * uz - az * ux);
+    if (t < 0.01 || off < 0.01) continue;
+    const d = Math.abs(t - l);
+    if (d <= bestD) {
+      bestD = d;
+      best = { point: [prev[0] + ux * t, prev[1], prev[2] + uz * t], from: a.p, label: a.label };
+    }
+  }
+  return best;
+}
+
 /** Restringe a direção em planta a múltiplos de `stepDeg` (ex.: 45° para eletrodutos rígidos), mantendo a cota. */
 export function angleSnap(prev: Vec3, candidate: Vec3, stepDeg = 45): Vec3 {
   const dx = candidate[0] - prev[0];
