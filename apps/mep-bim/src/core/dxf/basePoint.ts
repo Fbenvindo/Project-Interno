@@ -3,6 +3,7 @@
 // que dá a direção (o mesmo ponto físico em todos os desenhos, ex.: eixos A-1 e A-5). Cada DWG
 // guarda os mesmos dois pontos nas suas coordenadas; com isso o app calcula a rotação e o
 // deslocamento de cada planta e confere a unidade pela distância entre os pontos.
+import type { Prim } from "../plan/drawing";
 import type { P2 } from "../plan/section";
 import { underlayTransform, type Underlay } from "./underlay";
 
@@ -226,4 +227,27 @@ export function suggestLevel(
     )
       best = { level, count };
   return best ? { ...best, total } : null;
+}
+
+// ---- Marca na planta ------------------------------------------------------------------------------
+
+/** Cor da marca do ponto base. */
+export const BASE_POINT_COLOR = "#d9480f";
+/** Camada da marca (DXF). */
+export const BASE_POINT_LAYER = "PONTO-BASE";
+
+/** Marca do ponto base: círculo com cruz, a direção até o segundo ponto e "PB" (tamanho em mm de papel). */
+export function baseMarker(b: BasePoint, scale = 50, color = BASE_POINT_COLOR): Prim[] {
+  const k = scale / 1000;
+  const r = 3 * k;
+  const [x, y] = b.p;
+  const L = BASE_POINT_LAYER;
+  return [
+    { t: "circle", c: b.p, r, weight: 0.35, color, layer: L },
+    { t: "line", a: [x - r * 1.6, y], b: [x + r * 1.6, y], weight: 0.25, color, layer: L },
+    { t: "line", a: [x, y - r * 1.6], b: [x, y + r * 1.6], weight: 0.25, color, layer: L },
+    { t: "line", a: b.p, b: b.q, weight: 0.18, dashed: true, color, layer: L },
+    { t: "circle", c: b.q, r: r * 0.5, weight: 0.25, color, layer: L },
+    { t: "text", p: [x + r * 1.2, y + r * 1.2], text: "PB", height: 2.5 * k, anchor: "start", color, layer: L },
+  ];
 }

@@ -20,6 +20,7 @@ import { applyGhost, type Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { snapToWall, wallEdges, type WallSnap } from "../../../core/plan/snap";
 import { underlayHidesModel, underlayPrims } from "../../../core/dxf/underlay";
+import { baseMarker } from "../../../core/dxf/basePoint";
 import { closestOnSegment, distance, freeEnds, runIdOfElement, runSegments, stretchRunEnd, type RunEnd } from "../../../core/runs";
 import { spaceAt } from "../../../core/spaces";
 import type { ElementInfo, Vec3 } from "../../../core/types";
@@ -291,8 +292,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
     // Ao indicar o ponto base no modelo, só o modelo (o DWG pode estar longe e encolher a vista).
     const under = forceModel ? [] : underlayPrims(store.underlays, storey, SCALE);
+    // Ponto base do projeto: só quando ligado na visibilidade (geral ou da vista).
+    if (store.basePoint && !isSection && annotationShown("ponto-base", store.visibility, viewDef?.hidden)) under.push(...baseMarker(store.basePoint, SCALE));
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-  }, [isIso, viewDef?.storey, isIso ? viewDef?.name : null, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays, forceModel]);
+  }, [isIso, viewDef?.storey, isIso ? viewDef?.name : null, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays, forceModel, store.basePoint, store.visibility, viewDef?.hidden]);
   // Indicações (eixos, cortes, nomes dos ambientes): visibilidade geral e da vista.
   const shows = (k: AnnotationKind) => annotationShown(k, store.visibility, viewDef?.hidden);
   const showGrids = shows("eixos");

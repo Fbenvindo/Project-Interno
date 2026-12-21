@@ -23,6 +23,8 @@ export interface HideRules {
   ghostTypes?: string[];
   /** Indicações ocultas: eixos, cortes/ampliações e nomes dos ambientes. */
   annotations?: AnnotationKind[];
+  /** Indicações que só aparecem quando ligadas (ex.: ponto base). */
+  shown?: AnnotationKind[];
   /** Eixos ocultos pelo nome (ex.: "B105"). */
   grids?: string[];
   /**
@@ -91,7 +93,9 @@ export function lockedIds(elements: ElementInfo[], modelOf: (id: number) => stri
 }
 
 /** Indicações das vistas que podem ser ocultadas. */
-export type AnnotationKind = "eixos" | "cortes" | "ambientes" | "area-ambientes" | "cotas" | "area-livre";
+export type AnnotationKind = "eixos" | "cortes" | "ambientes" | "area-ambientes" | "cotas" | "area-livre" | "ponto-base";
+/** Indicações desligadas por padrão: aparecem só onde forem ligadas (geral ou na vista). */
+export const OPT_IN_ANNOTATIONS: ReadonlySet<AnnotationKind> = new Set(["ponto-base"]);
 export const ANNOTATIONS: { key: AnnotationKind; label: string }[] = [
   { key: "eixos", label: "Eixos" },
   { key: "cortes", label: "Cortes e ampliações" },
@@ -99,9 +103,18 @@ export const ANNOTATIONS: { key: AnnotationKind; label: string }[] = [
   { key: "area-ambientes", label: "Área dos ambientes" },
   { key: "cotas", label: "Cotas" },
   { key: "area-livre", label: "Área livre dos quadros" },
+  { key: "ponto-base", label: "Ponto base do projeto" },
 ];
 /** A indicação aparece (nenhuma das regras a oculta). */
-export const annotationShown = (k: AnnotationKind, ...rules: (HideRules | null | undefined)[]) => !rules.some((r) => r?.annotations?.includes(k));
+export const annotationShown = (k: AnnotationKind, ...rules: (HideRules | null | undefined)[]) =>
+  !rules.some((r) => r?.annotations?.includes(k)) && (!OPT_IN_ANNOTATIONS.has(k) || rules.some((r) => r?.shown?.includes(k)));
+/** Liga/desliga uma indicação numa regra (as de padrão desligado usam a lista `shown`). */
+export function setAnnotation(r: HideRules | null | undefined, k: AnnotationKind, visible: boolean): HideRules {
+  // Desligar uma de padrão desligado também a oculta (vence o "ligado" da visibilidade geral).
+  return OPT_IN_ANNOTATIONS.has(k) ? toggleRule(toggleRule(r, "shown", k, visible), "annotations", k, !visible) : toggleRule(r, "annotations", k, !visible);
+}
+/** A indicação está ligada nesta regra (para as caixas de seleção). */
+export const annotationOn = (r: HideRules | null | undefined, k: AnnotationKind) => (OPT_IN_ANNOTATIONS.has(k) ? !!r?.shown?.includes(k) && !r?.annotations?.includes(k) : !r?.annotations?.includes(k));
 
 export const MODEL_HOST = "principal";
 export const MODEL_PROJECT = "projeto";

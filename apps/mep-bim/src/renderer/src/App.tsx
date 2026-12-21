@@ -10,7 +10,7 @@ import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from ".
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
-import { addToRule, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
+import { addToRule, annotationOn, setAnnotation, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
 import { VisibilityMenu, type VisibilityAction } from "./shell/VisibilityMenu";
 import { ViewCube } from "./viewer/ViewCube";
@@ -650,10 +650,11 @@ export function App() {
       ghost: ghostFor,
       doors: store.doors,
       underlays: store.underlays,
+      basePoint: store.basePoint,
       grids: model.grids,
       visibility: store.visibility,
     };
-  }, [model, planModel, meshById, store.points, store.runs, boxes, store.installSettings, store.drafts, store.views, store.disciplines, hiddenFor, ghostFor, store.doors, store.underlays, store.visibility]);
+  }, [model, planModel, meshById, store.points, store.runs, boxes, store.installSettings, store.drafts, store.views, store.disciplines, hiddenFor, ghostFor, store.doors, store.underlays, store.basePoint, store.visibility]);
   /** Desenhos das vistas já montados: editar o carimbo ou mover a vista na folha não refaz a planta. */
   const sheetDrawingCache = useRef<{ ctx: ModelContext | null; byView: Map<string, { view: ViewDef; d: PlanDrawing | null; angle: number | null }> }>({ ctx: null, byView: new Map() });
   const renderSheet = useCallback((sheet: SheetDef) => {
@@ -2807,6 +2808,8 @@ export function App() {
             onAdd={addUnderlay}
             onAddFloor={store.base ? addBaseFloor : undefined}
             basePoint={store.basePoint ?? null}
+            showBase={annotationOn(store.visibility, "ponto-base")}
+            onShowBase={(v) => store.setVisibility((r) => setAnnotation(r, "ponto-base", v))}
             modelBounds={modelPlanBounds}
             picking={fundoPick}
             notice={fundoMsg}

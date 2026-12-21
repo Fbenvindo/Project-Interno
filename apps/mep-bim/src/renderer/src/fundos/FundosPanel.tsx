@@ -18,6 +18,9 @@ interface Props {
   onAddFloor?: (name: string, elevation: number) => Promise<void>;
   /** Ponto base do projeto (referência comum de todos os fundos). */
   basePoint: BasePoint | null;
+  /** Ponto base visível nas plantas e folhas (visibilidade geral). */
+  showBase: boolean;
+  onShowBase: (v: boolean) => void;
   /** Limites do modelo IFC na planta (null em projeto só DWG). */
   modelBounds: Bounds2 | null;
   /** Indicação em andamento na planta. */
@@ -35,7 +38,7 @@ const num = (s: string) => {
 };
 const f2 = (v: number) => (Math.round(v * 1000) / 1000).toString().replace(".", ",");
 
-export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFloor, basePoint, modelBounds, picking, notice, onPickBase, onAlign, onCancelPick, onClearBase }: Props) {
+export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFloor, basePoint, showBase, onShowBase, modelBounds, picking, notice, onPickBase, onAlign, onCancelPick, onClearBase }: Props) {
   const [storey, setStorey] = useState(storeys[0] ?? "");
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -99,6 +102,12 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
           <div className="muted small">
             Ainda não definido. {base ? "Alinhe o primeiro DWG: ele define o ponto base." : "Indique-o no modelo IFC, ou alinhe um DWG que já esteja no lugar."}
           </div>
+        )}
+        {basePoint && (
+          <label className="inline-row small" title="Também em Visibilidade geral › Indicações, e em cada vista (Visibilidade da vista)">
+            <input type="checkbox" checked={showBase} onChange={(e) => onShowBase(e.target.checked)} />
+            Mostrar o ponto base nas plantas e folhas
+          </label>
         )}
         <div className="btn-row">
           {!base && (

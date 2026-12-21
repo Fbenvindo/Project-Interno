@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   alignToBase,
+  baseMarker,
   checkUnit,
   realignAll,
   rescaleUnderlay,
@@ -21,43 +22,6 @@ export type FundoPick = { mode: "base" } | { mode: "align"; id: string };
 
 const COLOR = "#d9480f";
 const f2 = (v: number) => v.toFixed(2).replace(".", ",");
-
-/** Marca do ponto base: círculo com cruz e a direção até o segundo ponto. */
-export function baseMarker(b: BasePoint, color = COLOR): Prim[] {
-  const r = 0.25;
-  const [x, y] = b.p;
-  const L = "PONTO-BASE";
-  return [
-    { t: "circle", c: b.p, r, weight: 0.35, color, layer: L },
-    {
-      t: "line",
-      a: [x - r * 1.6, y],
-      b: [x + r * 1.6, y],
-      weight: 0.25,
-      color,
-      layer: L,
-    },
-    {
-      t: "line",
-      a: [x, y - r * 1.6],
-      b: [x, y + r * 1.6],
-      weight: 0.25,
-      color,
-      layer: L,
-    },
-    { t: "line", a: b.p, b: b.q, weight: 0.18, dashed: true, color, layer: L },
-    { t: "circle", c: b.q, r: r * 0.5, weight: 0.25, color, layer: L },
-    {
-      t: "text",
-      p: [x + r * 1.2, y + r * 1.2],
-      text: "PB",
-      height: 0.2,
-      anchor: "start",
-      color,
-      layer: L,
-    },
-  ];
-}
 
 export function useBaseTool({
   pick,
@@ -160,7 +124,7 @@ export function useBaseTool({
       snap: true,
       anchor: first,
       preview(cursor) {
-        const out: Prim[] = base ? baseMarker(base) : [];
+        const out: Prim[] = base ? baseMarker(base, 50, COLOR) : [];
         if (first) {
           out.push({
             t: "circle",

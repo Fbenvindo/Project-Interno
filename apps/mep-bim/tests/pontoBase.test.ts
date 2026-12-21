@@ -156,3 +156,33 @@ describe("ponto base do projeto", () => {
     expect(back.underlays?.[0].ref).toEqual({ a: [0, 0], b: [5, 0] });
   });
 });
+
+describe("exibição do ponto base", () => {
+  it("fica oculto por padrão e aparece quando ligado (geral ou na vista)", async () => {
+    const { annotationShown, annotationOn, setAnnotation } =
+      await import("../src/core/visibility");
+    expect(annotationShown("ponto-base", {}, undefined)).toBe(false);
+    expect(annotationShown("eixos", {}, undefined)).toBe(true);
+    const geral = setAnnotation({}, "ponto-base", true);
+    expect(annotationOn(geral, "ponto-base")).toBe(true);
+    expect(annotationShown("ponto-base", geral, undefined)).toBe(true);
+    // A vista pode desligar o que está ligado na geral, e ligar o que a geral não liga.
+    const vistaOff = setAnnotation({}, "ponto-base", false);
+    expect(annotationShown("ponto-base", geral, vistaOff)).toBe(false);
+    expect(
+      annotationShown("ponto-base", {}, setAnnotation({}, "ponto-base", true)),
+    ).toBe(true);
+    expect(
+      annotationOn(setAnnotation(geral, "ponto-base", false), "ponto-base"),
+    ).toBe(false);
+  });
+
+  it("marca no tamanho do papel", async () => {
+    const { baseMarker } = await import("../src/core/dxf/basePoint");
+    const m50 = baseMarker({ p: [0, 0], q: [5, 0] }, 50);
+    const m100 = baseMarker({ p: [0, 0], q: [5, 0] }, 100);
+    const r = (m: typeof m50) => (m[0].t === "circle" ? m[0].r : 0);
+    expect(r(m100)).toBeCloseTo(2 * r(m50), 6);
+    expect(m50.every((x) => x.layer === "PONTO-BASE")).toBe(true);
+  });
+});
