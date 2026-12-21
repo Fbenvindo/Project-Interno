@@ -135,7 +135,8 @@ export type ActionId =
   | "cfgDesenho"
   | "cfgMouse"
   | "cfgImpressao"
-  | "cfgDesempenho";
+  | "cfgDesempenho"
+  | "modoVoo";
 
 export interface RibbonButton {
   key: string;
@@ -344,6 +345,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         { key: "vista-planta", label: "Planta", icon: "planta", action: "vistaPlanta", needsModel: true },
         { key: "vista-3d", label: "3D", icon: "3d", action: "vista3d", needsModel: true },
         { key: "enquadrar", label: "Enquadrar", icon: "enquadrar", action: "enquadrar", needsModel: true },
+        { key: "modo-voo", label: "Voo", icon: "gVista3d", action: "modoVoo", needsModel: true },
         { key: "corte", label: "Corte", icon: "corte", action: "corte", needsModel: true },
         { key: "cores", label: "Cores", icon: "cores", action: "cores", needsModel: true },
         { key: "renderizar", label: "Renderizar", icon: "renderizar", action: "renderizar", needsModel: true },

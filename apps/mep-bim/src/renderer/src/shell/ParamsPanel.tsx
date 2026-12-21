@@ -220,7 +220,7 @@ export function ParamsPanel({ selection, elementById, store, model, getPropertie
       <div className="params empty">
         <div className="ptype">
           <div className="ptype-name">Nenhum elemento selecionado</div>
-          <div className="muted small">Clique num elemento da planta ou do 3D. Ctrl+clique soma à seleção.</div>
+          <div className="muted small">Clique num elemento da planta ou do 3D. Ctrl+clique soma à seleção, Shift+clique tira (Configurações › Mouse).</div>
         </div>
       </div>
     );

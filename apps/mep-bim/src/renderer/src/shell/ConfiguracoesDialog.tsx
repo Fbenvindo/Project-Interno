@@ -18,6 +18,8 @@ import { modelCacheEnabled, setModelCacheEnabled } from "../ifc/ifcLoader";
 import { listPrinters } from "../platform";
 import type { PrinterInfo } from "../../../shared/ipc";
 import { setPrefs, usePrefs } from "./prefs";
+import { SHORTCUT_COMMANDS } from "./atalhosConfig";
+import { clashes, comboOf, comboText, fnConflicts, MOUSE_FN_BY_ID, MOUSE_FNS, sameCombo, type Gesture, type MouseBindings, type MouseButton, type MouseCombo, type MouseFn } from "../../../core/mouseBindings";
 
 export type ConfigSection =
   | "unidades"
@@ -332,28 +334,94 @@ function Desenho() {
 
 function Mouse() {
   const m = usePrefs().mouse;
-  const set = (patch: Partial<typeof m>) =>
-    setPrefs((s) => ({ ...s, mouse: { ...s.mouse, ...patch } }));
+  const b = m.bindings;
+  const set = (patch: Partial<typeof m>) => setPrefs((s) => ({ ...s, mouse: { ...s.mouse, ...patch } }));
+  const setB = (nb: MouseBindings) => set({ bindings: nb });
+  const setFn = (fn: MouseFn, k: MouseCombo | null) => setB({ ...b, fns: { ...b.fns, [fn]: k } });
+  const conflicts = fnConflicts(b);
+  const conflictOf = (fn: MouseFn) => conflicts.filter((p) => p.includes(fn)).map((p) => MOUSE_FN_BY_ID[p[0] === fn ? p[1] : p[0]].label);
+  const [draft, setDraft] = useState<MouseCombo>({ button: "direito", gesture: "clique", mods: { ctrl: false, shift: true, alt: false } });
+  const [cmd, setCmd] = useState("ocultar-elemento");
+  const dup = b.custom.find((x) => sameCombo(x.combo, draft));
   return (
     <>
-      <h4>Vista 3D</h4>
-      <label className="cfg-row">
-        Girar a vista com
-        <select
-          value={m.orbit}
-          onChange={(e) => set({ orbit: e.target.value as "direito" | "meio" })}
-        >
-          <option value="direito">Botão direito (o do meio desloca)</option>
-          <option value="meio">Botão do meio (o direito desloca)</option>
+      <h4>Funções dos botões</h4>
+      <p className="muted small">Escolha o botão e as teclas (Ctrl, Shift, Alt) de cada função. As vistas (planta, cortes e 3D) seguem estas escolhas.</p>
+      <table className="mouse-table">
+        <tbody>
+          {MOUSE_FNS.map((d) => {
+            const k = comboOf(b, d.fn);
+            const conf = conflictOf(d.fn);
+            return (
+              <tr key={d.fn}>
+                <td title={d.hint}>
+                  {d.label}
+                  <div className="muted small">{d.hint}</div>
+                  {conf.length > 0 && <div className="small warn-text">Mesma combinação de: {conf.join(", ")}</div>}
+                </td>
+                <td>
+                  <ComboEditor
+                    combo={k}
+                    buttons={d.buttons}
+                    gestures={[d.gesture]}
+                    withMods={d.mods}
+                    onChange={(nk) => setFn(d.fn, nk)}
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <button className="link" onClick={() => setB({ ...b, fns: {} })}>
+        Restaurar as funções padrão
+      </button>
+
+      <h4>Combinações criadas (mouse + teclado)</h4>
+      <p className="muted small">
+        Ligue uma combinação a qualquer comando da lista de atalhos. O elemento sob o cursor entra na seleção antes do comando (ex.: Shift + clique direito → Ocultar elemento). Uma combinação criada substitui a função do app que use as mesmas teclas e o mesmo botão.
+      </p>
+      {b.custom.length > 0 && (
+        <table className="mouse-table">
+          <tbody>
+            {b.custom.map((c, i) => {
+              const cl = clashes({ ...b, custom: [] }, c.combo);
+              return (
+                <tr key={i}>
+                  <td>
+                    {comboText(c.combo)}
+                    {cl.length > 0 && <div className="small warn-text">Substitui: {cl.join(", ")}</div>}
+                  </td>
+                  <td>
+                    <select value={c.command} onChange={(e) => setB({ ...b, custom: b.custom.map((x, j) => (j === i ? { ...x, command: e.target.value } : x)) })}>
+                      <CommandOptions />
+                    </select>
+                    <button className="link" onClick={() => setB({ ...b, custom: b.custom.filter((_, j) => j !== i) })}>
+                      remover
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="mouse-new">
+        <ComboEditor combo={draft} buttons={["esquerdo", "meio", "direito"]} gestures={["clique", "duplo-clique"]} withMods onChange={(k) => k && setDraft(k)} />
+        <span>→</span>
+        <select value={cmd} onChange={(e) => setCmd(e.target.value)}>
+          <CommandOptions />
         </select>
-      </label>
+        <button className="btn" disabled={!!dup} title={dup ? "Essa combinação já existe" : undefined} onClick={() => setB({ ...b, custom: [...b.custom, { combo: draft, command: cmd }] })}>
+          Adicionar
+        </button>
+      </div>
+      {!dup && clashes(b, draft).length > 0 && <div className="small warn-text">Substituirá: {clashes(b, draft).join(", ")}</div>}
+
       <h4>Rolagem (zoom)</h4>
       <label className="cfg-row">
         Velocidade
-        <select
-          value={m.zoomSpeed}
-          onChange={(e) => set({ zoomSpeed: Number(e.target.value) })}
-        >
+        <select value={m.zoomSpeed} onChange={(e) => set({ zoomSpeed: Number(e.target.value) })}>
           <option value={0.5}>Lenta</option>
           <option value={1}>Normal</option>
           <option value={1.6}>Rápida</option>
@@ -362,41 +430,90 @@ function Mouse() {
       </label>
       <div className="cfg-checks">
         <label>
-          <input
-            type="checkbox"
-            checked={m.invertWheel}
-            onChange={(e) => set({ invertWheel: e.target.checked })}
-          />
+          <input type="checkbox" checked={m.invertWheel} onChange={(e) => set({ invertWheel: e.target.checked })} />
           Inverter a direção (para a frente afasta)
         </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={m.dblMiddleFit}
-            onChange={(e) => set({ dblMiddleFit: e.target.checked })}
-          />
-          Duplo clique no botão do meio enquadra tudo
-        </label>
       </div>
-      <h4>Botões (fixos)</h4>
+
+      <h4>Teclado com o mouse</h4>
       <ul className="muted small cfg-list">
         <li>
-          Esquerdo: seleciona; arrastar faz a janela de seleção (da esquerda
-          para a direita, só o que está dentro; ao contrário, o que toca).
+          <b>Tab</b> com o cursor sobre elementos sobrepostos: seleciona o próximo deles (Shift+Tab volta).
         </li>
+        <li>Janela de seleção (arrastar com o esquerdo): da esquerda para a direita, só o que fica inteiro dentro; ao contrário, tudo o que ela toca. Com as teclas de adicionar/remover, soma ou tira.</li>
+        <li>Na planta, arrastar com o esquerdo sobre um elemento também move; no vazio, desloca.</li>
+        <li>No 3D: Shift + botão de deslocar gira; Ctrl/Shift + botão de girar desloca.</li>
         <li>
-          Direito sem arrastar: menu de ocultar/isolar; durante um comando,
-          encerra.
-        </li>
-        <li>
-          Direito arrastando sobre um ponto ou trecho selecionado: move junto
-          com o que está ligado.
-        </li>
-        <li>
-          Botão do meio arrastando: desloca a planta; no 3D, conforme a opção
-          acima.
+          <b>Modo de voo</b> (3D, botão Modelo › Voo): W/A/S/D andam, Q/E descem/sobem, Shift acelera, arrastar com o esquerdo olha em volta, Esc sai.
         </li>
       </ul>
+      <label className="cfg-row">
+        Velocidade do voo
+        <select value={m.flySpeed} onChange={(e) => set({ flySpeed: Number(e.target.value) })}>
+          <option value={1.5}>Lenta (1,5 m/s)</option>
+          <option value={3}>Normal (3 m/s)</option>
+          <option value={6}>Rápida (6 m/s)</option>
+          <option value={12}>Muito rápida (12 m/s)</option>
+        </select>
+      </label>
+    </>
+  );
+}
+
+const BUTTON_OPT: Record<MouseButton, string> = { esquerdo: "Botão esquerdo", meio: "Botão do meio", direito: "Botão direito" };
+const GESTURE_OPT: Record<Gesture, string> = { clique: "clique", "duplo-clique": "duplo clique", arrastar: "arrastar" };
+
+/** Teclas + botão (+ gesto, quando há escolha). null: função desligada. */
+function ComboEditor({ combo, buttons, gestures, withMods, onChange }: { combo: MouseCombo | null; buttons: MouseButton[]; gestures: Gesture[]; withMods: boolean; onChange: (k: MouseCombo | null) => void }) {
+  const k = combo;
+  const mods = k?.mods ?? { ctrl: false, shift: false, alt: false };
+  const put = (patch: Partial<MouseCombo>) => onChange({ button: k?.button ?? buttons[0], gesture: k?.gesture ?? gestures[0], mods, ...patch });
+  return (
+    <div className="combo-editor">
+      {withMods &&
+        (["ctrl", "shift", "alt"] as const).map((m) => (
+          <label key={m} className={`combo-mod ${mods[m] ? "on" : ""}`}>
+            <input type="checkbox" checked={mods[m]} disabled={!k} onChange={(e) => put({ mods: { ...mods, [m]: e.target.checked } })} />
+            {m === "ctrl" ? "Ctrl" : m === "shift" ? "Shift" : "Alt"}
+          </label>
+        ))}
+      <select value={k ? k.button : "off"} onChange={(e) => (e.target.value === "off" ? onChange(null) : put({ button: e.target.value as MouseButton }))}>
+        {buttons.map((bt) => (
+          <option key={bt} value={bt}>
+            {BUTTON_OPT[bt]}
+          </option>
+        ))}
+        <option value="off">Desligada</option>
+      </select>
+      {gestures.length > 1 ? (
+        <select value={k?.gesture ?? gestures[0]} disabled={!k} onChange={(e) => put({ gesture: e.target.value as Gesture })}>
+          {gestures.map((g) => (
+            <option key={g} value={g}>
+              {GESTURE_OPT[g]}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="muted small">{GESTURE_OPT[gestures[0]]}</span>
+      )}
+    </div>
+  );
+}
+
+/** Comandos da lista de atalhos, por grupo. */
+function CommandOptions() {
+  const groups = [...new Set(SHORTCUT_COMMANDS.map((c) => c.group))];
+  return (
+    <>
+      {groups.map((g) => (
+        <optgroup key={g} label={g}>
+          {SHORTCUT_COMMANDS.filter((c) => c.group === g).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
     </>
   );
 }

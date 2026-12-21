@@ -3687,3 +3687,50 @@ h3 {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* ---- Configurações › Mouse ------------------------------------------------------ */
+.cfg-content {
+  max-height: calc(100vh - 230px);
+  overflow: auto;
+  padding-right: 4px;
+}
+.mouse-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.mouse-table td {
+  padding: 6px 4px;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+.mouse-table td:first-child {
+  width: 46%;
+}
+.combo-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.combo-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.combo-mod.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.combo-mod input {
+  margin: 0;
+}
+.mouse-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

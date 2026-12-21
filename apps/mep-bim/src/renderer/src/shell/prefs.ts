@@ -3,16 +3,17 @@
 // próprio armazenamento e aparecem juntos na janela Configurações.
 import { useSyncExternalStore } from "react";
 import { setLengthFormat, type LengthUnit } from "../../../core/lengthFormat";
+import { DEFAULT_MOUSE_BINDINGS, type MouseBindings } from "../../../core/mouseBindings";
 
 export interface MousePrefs {
-  /** Botão que gira a vista 3D (o outro, entre meio e direito, desloca). */
-  orbit: "direito" | "meio";
   /** Rolagem invertida (para a frente afasta). */
   invertWheel: boolean;
   /** Velocidade do zoom pela rolagem (1 = normal). */
   zoomSpeed: number;
-  /** Duplo clique no botão do meio enquadra tudo (como no CAD). */
-  dblMiddleFit: boolean;
+  /** O que cada botão faz (com Ctrl/Shift/Alt) e as combinações criadas pelo usuário. */
+  bindings: MouseBindings;
+  /** Velocidade do modo de voo (m/s). */
+  flySpeed: number;
 }
 
 export interface PrintPrefs {
@@ -35,12 +36,7 @@ export interface AppPrefs {
 export const DEFAULT_PREFS: AppPrefs = {
   unit: "m",
   dimDecimals: null,
-  mouse: {
-    orbit: "direito",
-    invertWheel: false,
-    zoomSpeed: 1,
-    dblMiddleFit: true,
-  },
+  mouse: { invertWheel: false, zoomSpeed: 1, bindings: DEFAULT_MOUSE_BINDINGS, flySpeed: 3 },
   print: { printer: null, color: true, copies: 1, dialog: true },
 };
 
@@ -61,12 +57,30 @@ function load(): AppPrefs {
         o.dimDecimals <= 4
           ? o.dimDecimals
           : null,
-      mouse: { ...DEFAULT_PREFS.mouse, ...(o.mouse ?? {}) },
+      mouse: loadMouse(o.mouse),
       print: { ...DEFAULT_PREFS.print, ...(o.print ?? {}) },
     };
   } catch {
     return DEFAULT_PREFS;
   }
+}
+
+function loadMouse(m: unknown): MousePrefs {
+  const o = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+  const b = (o.bindings && typeof o.bindings === "object" ? o.bindings : {}) as Partial<MouseBindings>;
+  const fns = { ...(b.fns && typeof b.fns === "object" ? b.fns : {}) } as MouseBindings["fns"];
+  // Versão anterior: "girar com o botão do meio" e "duplo clique do meio enquadra".
+  if (o.orbit === "meio" && !("girar-3d" in fns)) {
+    fns["girar-3d"] = { button: "meio", gesture: "arrastar", mods: { ctrl: false, shift: false, alt: false } };
+    fns.deslocar = { button: "direito", gesture: "arrastar", mods: { ctrl: false, shift: false, alt: false } };
+  }
+  if (o.dblMiddleFit === false && !("enquadrar" in fns)) fns.enquadrar = null;
+  return {
+    invertWheel: o.invertWheel === true,
+    zoomSpeed: typeof o.zoomSpeed === "number" && o.zoomSpeed > 0 ? o.zoomSpeed : 1,
+    flySpeed: typeof o.flySpeed === "number" && o.flySpeed > 0 ? o.flySpeed : 3,
+    bindings: { fns, custom: Array.isArray(b.custom) ? b.custom.filter((x) => x && x.combo && typeof x.command === "string") : [] },
+  };
 }
 
 let current = load();

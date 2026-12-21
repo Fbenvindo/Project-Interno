@@ -71,8 +71,11 @@ import { Ribbon } from "./shell/Ribbon";
 import { DrawAidsBar, STEP_EVENT } from "./shell/DrawAidsBar";
 import { AtalhosDialog, TypedShortcut } from "./shell/AtalhosDialog";
 import { ConfiguracoesDialog, type ConfigSection } from "./shell/ConfiguracoesDialog";
-import { usePrefs } from "./shell/prefs";
-import type { ShortcutCommand } from "./shell/atalhosConfig";
+import { getPrefs, usePrefs } from "./shell/prefs";
+import { registerMouseView, useMouseCombos } from "./shell/useMouseCombos";
+import { applyPick, type PickMode } from "../../core/mouseBindings";
+import { fmtLength } from "../../core/lengthFormat";
+import { SHORTCUT_BY_ID, type ShortcutCommand } from "./shell/atalhosConfig";
 import { useAtalhos } from "./shell/useAtalhos";
 import { setDrawAids } from "./desenho/drawAids";
 import { getDrawAids, useDrawAids } from "./desenho/drawAids";
@@ -157,7 +160,7 @@ function viewDirectionFor(points: PlacedPoint[]): Vec3 | undefined {
 }
 
 const TOOL_HINT: Record<ToolSpec["kind"], string> = {
-  propriedades: "Clique: selecionar (Ctrl soma) · arrastar →: só o que fica inteiro na janela · arrastar ←: tudo o que ela toca · botão do meio: deslocar a vista · botão direito sobre ponto ou trecho: arrastar para mover (setas também; no 3D, Alt = vertical) · 3D: botão direito no vazio gira · duplo clique em texto: editar · Esc: limpar",
+  propriedades: "Clique: selecionar (Ctrl soma, Shift tira, Tab alterna; ver Configurações › Mouse) · arrastar →: só o que fica inteiro na janela · arrastar ←: tudo o que ela toca · botão do meio: deslocar a vista · botão direito sobre ponto ou trecho: arrastar para mover (setas também; no 3D, Alt = vertical) · 3D: botão direito no vazio gira · duplo clique em texto: editar · Esc: limpar",
   locacao: "Clique na planta para locar · Esc cancela",
   tracado: "Clique para inserir vértices · duplo clique ou Enter termina · Esc cancela",
   circuitos: "Selecione pontos na vista e atribua ao circuito",
@@ -201,6 +204,9 @@ export function App() {
   const [atalhosOpen, setAtalhosOpen] = useState(false);
   /** Configurações abertas na seção indicada. */
   const [cfgSection, setCfgSection] = useState<ConfigSection | null>(null);
+  /** Modo de voo no 3D (W/A/S/D, Q/E; Esc sai). */
+  const [flying, setFlying] = useState(false);
+  const toggleFlyRef = useRef<() => void>(() => {});
   /** Preferências (unidade de desenho, mouse, impressão). */
   const appPrefs = usePrefs();
   const [progress, setProgress] = useState<string | null>(null);
@@ -216,19 +222,6 @@ export function App() {
   const blockRef = useRef<Map<number, number[]> | null>(null);
   /** IFC vinculado como bloco: slot do vínculo → todos os ids dos seus elementos. */
   const linkBlockRef = useRef<Map<number, number[]>>(new Map());
-  /** Shift no clique: seleciona só o elemento do vínculo (somente leitura), não o bloco. */
-  const shiftRef = useRef(false);
-  useEffect(() => {
-    const track = (e: KeyboardEvent | PointerEvent) => (shiftRef.current = e.shiftKey);
-    window.addEventListener("keydown", track, true);
-    window.addEventListener("keyup", track, true);
-    window.addEventListener("pointerdown", track, true);
-    return () => {
-      window.removeEventListener("keydown", track, true);
-      window.removeEventListener("keyup", track, true);
-      window.removeEventListener("pointerdown", track, true);
-    };
-  }, []);
   const setSelection = useCallback((next: number[] | ((cur: number[]) => number[])) => {
     setSelectionRaw((cur) => {
       let ids = typeof next === "function" ? next(cur) : next;
@@ -855,38 +848,41 @@ export function App() {
     const viewer = new Viewer(viewerHost.current!);
     viewerRef.current = viewer;
     viewer.setTheme(readTheme() === "escuro");
-    return () => viewer.dispose();
+    viewer.setMousePrefs(getPrefs().mouse);
+    viewer.onFlyChange = (on) => setFlying(on);
+    // Mouse + teclado (Configurações › Mouse): o que há sob o cursor e enquadrar.
+    const unreg = registerMouseView(viewerHost.current!, { pickAt: (x, y) => viewer.pick(x, y), pickAll: (x, y) => viewer.pickAll(x, y), fit: () => viewer.fitTo() });
+    return () => {
+      unreg();
+      viewer.dispose();
+    };
   }, []);
 
-  const pick = useCallback((id: number | null, additive: boolean) => {
-    // IFC vinculado: o clique seleciona o vínculo inteiro (bloco); Shift+clique, só o elemento
+  // Clique de seleção. O modo vem das teclas seguradas (Configurações › Mouse): substituir,
+  // adicionar (Ctrl), remover (Shift), alternar ou só o elemento do IFC vinculado (Alt).
+  const pick = useCallback((id: number | null, mode: PickMode) => {
+    // IFC vinculado: o clique seleciona o vínculo inteiro (bloco); "vínculo", só o elemento
     // (para ver as propriedades; vínculos são só leitura). Vínculo travado: nada é selecionado.
     const slot = id != null ? ifcBlockOf(id) : null;
     if (id != null && slot != null) {
-      if (shiftRef.current) return setSelection([id]);
+      if (mode === "vinculo") return setSelection([id]);
       const block = linkBlockRef.current.get(slot) ?? [id];
-      const inBlock = new Set(block);
-      return setSelection((cur) => {
-        if (!additive) return block;
-        const rest = cur.filter((x) => !inBlock.has(x));
-        return cur.includes(id) ? rest : [...rest, ...block];
-      });
+      return setSelection((cur) => applyPick(cur, block, mode));
     }
     setSelection((cur) => {
-      if (id == null) return additive ? cur : [];
-      if (!additive) return [id];
-      // Ctrl+clique num membro de grupo tira o bloco inteiro da seleção.
-      const block = new Set(blockRef.current?.get(id) ?? [id]);
-      return cur.includes(id) ? cur.filter((x) => !block.has(x)) : [...cur, id];
+      if (id == null) return mode === "substituir" || mode === "vinculo" ? [] : cur;
+      // Membro de grupo: remover/alternar tira o bloco inteiro.
+      const block = mode === "remover" || mode === "alternar" ? (blockRef.current?.get(id) ?? [id]) : [id];
+      return applyPick(cur, block, mode);
     });
   }, []);
   useEffect(() => {
     viewerRef.current!.onPick = pick;
     viewerRef.current!.onContext = (id, x, y) => openContextRef.current(id, x, y);
-    viewerRef.current!.onPickMany = (all, additive) => {
+    viewerRef.current!.onPickMany = (all, mode) => {
       // A seleção por janela não pega elementos de IFC (principal ou vinculado: são blocos, clique neles).
       const ids = all.filter((id) => ifcBlockOf(id) == null);
-      setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
+      setSelection((cur) => applyPick(cur, ids, mode));
     };
   }, [pick]);
 
@@ -1601,6 +1597,8 @@ export function App() {
           return newFlowRef.current("agua-fria");
         case "atalhosTeclado":
           return setAtalhosOpen(true);
+        case "modoVoo":
+          return toggleFlyRef.current();
         case "cfgUnidades":
           return setCfgSection("unidades");
         case "cfgExibicao":
@@ -1718,6 +1716,7 @@ export function App() {
     corte: view === "3d" && (sectionOpen || sectionActive),
     propriedades: leftOpen && propsOpen,
     removerCortes: false,
+    modoVoo: flying,
   };
 
   // Mensagens dos arquivos de projeto somem sozinhas.
@@ -1837,7 +1836,7 @@ export function App() {
     let ids: number[] = [];
     if (id != null) {
       ids = selection.includes(id) ? selection : [id];
-      if (!selection.includes(id)) pick(id, false);
+      if (!selection.includes(id)) pick(id, "substituir");
     }
     setCtxMenu({ x, y, ids });
   };
@@ -2223,6 +2222,21 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // ---- Copiar arrastando (Configurações › Mouse: Ctrl + arrastar) ------------------------------
+  const copyByRef = useRef<(d: Vec3) => void>(() => {});
+  copyByRef.current = (d) => {
+    const cs = model?.coordinates;
+    if (!cs) return;
+    const o = cs.worldToIfc([0, 0, 0]);
+    const b = cs.worldToIfc([d[0], 0, d[2]]);
+    const n = draft.copyBy([b[0] - o[0], b[1] - o[1]], d[1]);
+    files.setMessage(n ? `${n} elemento(s) copiado(s) arrastando (${fmtLength(Math.hypot(d[0], d[1], d[2]))}).` : "Nada copiável na seleção (elementos dos IFCs são só leitura).");
+  };
+  const copyPlanRef = useRef<(d: [number, number]) => void>(() => {});
+  copyPlanRef.current = (d) => {
+    const n = draft.copyBy(d);
+    files.setMessage(n ? `${n} elemento(s) copiado(s) arrastando (${fmtLength(Math.hypot(d[0], d[1]))}).` : "Nada copiável na seleção (elementos dos IFCs são só leitura).");
+  };
   // ---- Mover a seleção junto com o que está ligado a ela (setas do teclado e botão direito) ----------
   const moveKeyBlocked = useRef(true);
   moveKeyBlocked.current = tool.kind !== "propriedades" || !(view === "planta" || view === "3d") || selection.length === 0;
@@ -2309,7 +2323,7 @@ export function App() {
   const shortcutRef = useRef<(c: ShortcutCommand) => void>(() => {});
   shortcutRef.current = (c) => {
     const t = c.target;
-    if ("special" in t) return setAtalhosOpen(true);
+    if ("special" in t) return t.special === "voo" ? toggleFlyRef.current() : setAtalhosOpen(true);
     if ("aid" in t) {
       const k = t.aid;
       return setDrawAids((s) =>
@@ -2324,11 +2338,43 @@ export function App() {
     }
     chooseTool(t.tool, t.tool.kind === "propriedades" ? null : toolDisc);
   };
+  // Modo de voo (3D): liga/desliga; sair do 3D desliga.
+  toggleFlyRef.current = () => {
+    const vw = viewerRef.current;
+    if (!vw || !model) return files.setMessage("Modo de voo: abra um modelo primeiro.");
+    const on = !vw.isFlying();
+    if (on) setView("3d");
+    vw.setFly(on);
+    files.setMessage(on ? "Modo de voo: W/A/S/D andam, Q/E descem/sobem, Shift acelera, arraste com o botão esquerdo para olhar em volta. Esc sai." : "Modo de voo desligado.");
+  };
+  useEffect(() => {
+    if (view !== "3d" && flying) viewerRef.current?.setFly(false);
+  }, [view, flying]);
+  const flyingRef = useRef(flying);
+  flyingRef.current = flying;
   const designingRef = useRef(designing);
   designingRef.current = designing;
   const atalhosOpenRef = useRef(atalhosOpen);
   atalhosOpenRef.current = atalhosOpen || !!cfgSection;
-  const typedShortcut = useAtalhos({ run: (c) => shortcutRef.current(c), paused: () => !!designingRef.current || atalhosOpenRef.current });
+  const typedShortcut = useAtalhos({ run: (c) => shortcutRef.current(c), paused: () => !!designingRef.current || atalhosOpenRef.current || flyingRef.current });
+  // Combinações do mouse criadas pelo usuário: o elemento sob o cursor entra na seleção antes.
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  useMouseCombos({
+    run: (id, under) => {
+      const c = SHORTCUT_BY_ID[id];
+      if (!c) return;
+      if (under != null && !selectionRef.current.includes(under)) {
+        setSelection([under]);
+        // Espera a seleção chegar ao comando (próximo quadro).
+        requestAnimationFrame(() => setTimeout(() => shortcutRef.current(c), 0));
+      } else shortcutRef.current(c);
+    },
+    selection: () => selectionRef.current,
+    select: (ids) => setSelection(ids),
+    message: (t) => files.setMessage(t),
+    paused: () => !!designingRef.current || atalhosOpenRef.current,
+  });
   // Configurações › Mouse no 3D (botão que gira, rolagem, duplo clique do meio).
   const mousePrefs = appPrefs.mouse;
   useEffect(() => {
@@ -2372,14 +2418,15 @@ export function App() {
     const v = viewerRef.current;
     if (!v) return;
     v.canMove = (id) => move3dAllowed.current && (segmentIndexOf(id) != null || (id < 0 && id > -800000) || archIdOf(id) != null);
-    v.onMoveBy = (d) => {
+    v.onMoveBy = (d, copy) => {
       const fmt = (x: number) => x.toFixed(2).replace(".", ",");
+      if (copy) return copyByRef.current(d);
       moveRef.current(d, d[1] ? `${fmt(Math.abs(d[1]))} m ${d[1] > 0 ? "para cima" : "para baixo"}` : `${fmt(Math.hypot(d[0], d[2]))} m`);
     };
   }, []);
-  const pickMany = useCallback((all: number[], additive: boolean) => {
+  const pickMany = useCallback((all: number[], mode: PickMode) => {
     const ids = all.filter((id) => ifcBlockOf(id) == null);
-    setSelection((cur) => (additive ? [...new Set([...cur, ...ids])] : ids));
+    setSelection((cur) => applyPick(cur, ids, mode));
   }, []);
 
   // ---- Unidades (apartamentos) do IFC de arquitetura ------------------------------------------
@@ -3551,7 +3598,7 @@ export function App() {
                 realSymbols={!!(activeViewDef ?? workDisplay).realSymbols}
                 ghost={planGhost}
                 doors={store.doors}
-                onMoveBy={(d) => moveRef.current(planDeltaToScene(d[0], d[1]), `${Math.hypot(d[0], d[1]).toFixed(2).replace(".", ",")} m`)}
+                onMoveBy={(d, copy) => (copy ? copyPlanRef.current(d) : moveRef.current(planDeltaToScene(d[0], d[1]), fmtLength(Math.hypot(d[0], d[1]))))}
                 onContinueRun={(runId, which) => {
                   const r = store.runs.find((x) => x.id === runId);
                   if (!r) return;

@@ -1,3 +1,4 @@
+import { buttonOf, comboOf, DEFAULT_MOUSE_BINDINGS, dragOnElement, modsOf, navButtons, pickModeOf, sameMods, type MouseBindings, type MouseButton, type PickMode } from "../../../core/mouseBindings";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -159,19 +160,19 @@ export class Viewer {
   private hoverPos: { x: number; y: number } | null = null;
   private hoverDirty = false;
 
-  onPick: (expressID: number | null, additive: boolean) => void = () => {};
+  onPick: (expressID: number | null, mode: PickMode) => void = () => {};
   /** Janela de seleção (arrastar com o botão esquerdo fora dos comandos de locação/traçado). */
-  onPickMany: (ids: number[], additive: boolean) => void = () => {};
+  onPickMany: (ids: number[], mode: PickMode) => void = () => {};
   /** Clique com o botão direito sem arrastar (menu de contexto): elemento sob o cursor ou null. */
   onContext: (expressID: number | null, clientX: number, clientY: number) => void = () => {};
-  private rightDown: { x: number; y: number } | null = null;
+  private rightDown: { x: number; y: number; button: number } | null = null;
   private boxStart: { x: number; y: number } | null = null;
   // ---- Mover arrastando com o botão direito (em Selecionar) ----
   /** Elementos que podem ser arrastados (pontos e trechos do projeto). */
   canMove: (id: number) => boolean = () => false;
   /** Deslocamento final do arraste (cena, metros). */
-  onMoveBy: (d: Vec3) => void = () => {};
-  private moveDrag: { start: THREE.Vector3; d: Vec3 } | null = null;
+  onMoveBy: (d: Vec3, copy: boolean) => void = () => {};
+  private moveDrag: { start: THREE.Vector3; d: Vec3; copy: boolean; mask: number; button: number } | null = null;
   /** Ortogonal (botão ORTO): o arraste fica preso ao eixo dominante; Shift inverte. */
   ortho = false;
   /** Passo do arraste de mover (m), do botão PASSO (F9); 0 = livre (arredonda a 1 mm). */
@@ -207,16 +208,7 @@ export class Viewer {
     this.controls.enableDamping = true;
     this.controls.screenSpacePanning = true;
     this.applyMouseButtons();
-    // Duplo clique no botão do meio: enquadrar tudo (Configurações › Mouse).
-    let lastMiddle = 0;
-    this.renderer.domElement.addEventListener("pointerdown", (e) => {
-      if (e.button !== 1) return;
-      const now = performance.now();
-      if (this.mousePrefs.dblMiddleFit && now - lastMiddle < 400) {
-        lastMiddle = 0;
-        this.fitTo();
-      } else lastMiddle = now;
-    });
+    this.installFly(this.renderer.domElement);
     this.controls.addEventListener("change", () => this.requestRender());
     // Modelos grandes: enquanto a câmera se move, elementos pequenos somem e a resolução baixa;
     // ao parar, tudo volta.
@@ -260,21 +252,25 @@ export class Viewer {
     container.addEventListener(
       "pointerdown",
       (e) => {
-        this.rightDown = e.button === 2 && e.target === canvas && !this.placement && !this.measureMode && !this.zoomWin ? { x: e.clientX, y: e.clientY } : null;
+        const k = comboOf(this.mouseBindings, "menu-contexto");
+        const isMenu = !!k && buttonOf(e.button) === k.button && sameMods(k.mods, modsOf(e));
+        this.rightDown = isMenu && e.target === canvas && !this.placement && !this.measureMode && !this.zoomWin && !this.fly ? { x: e.clientX, y: e.clientY, button: e.button } : null;
       },
       { capture: true },
     );
     canvas.addEventListener("pointerup", (e) => {
       const d = this.rightDown;
       this.rightDown = null;
-      if (e.button !== 2 || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 4) return;
+      if (!d || e.button !== d.button || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 4) return;
       this.onContext(this.pick(e.clientX, e.clientY), e.clientX, e.clientY);
     });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     container.addEventListener(
       "pointerdown",
       (e) => {
-        if (e.button !== 2 || e.target !== canvas || this.placement || this.measureMode) return;
+        const btn = buttonOf(e.button);
+        const kind = btn ? dragOnElement(this.mouseBindings, btn, modsOf(e)) : null;
+        if (!kind || e.target !== canvas || this.placement || this.measureMode || this.fly) return;
         this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.viewCam());
         // O primeiro objeto visível sob o cursor tem de ser o ponto/trecho (não algo atrás de uma laje).
         const targets = [...this.pointsGroup.children, ...this.runsGroup.children, ...this.modelGroup.children].filter(
@@ -285,8 +281,8 @@ export class Viewer {
         if (!hit || id == null || !this.canMove(id)) return;
         e.stopPropagation();
         e.preventDefault();
-        if (!this.selected.has(id)) this.onPick(id, false);
-        this.moveDrag = { start: hit.point.clone(), d: [0, 0, 0] };
+        if (!this.selected.has(id)) this.onPick(id, "substituir");
+        this.moveDrag = { start: hit.point.clone(), d: [0, 0, 0], copy: kind === "copiar", mask: e.button === 0 ? 1 : e.button === 1 ? 4 : 2, button: e.button };
         canvas.setPointerCapture(e.pointerId);
       },
       { capture: true },
@@ -294,12 +290,12 @@ export class Viewer {
     canvas.addEventListener("pointermove", (e) => {
       const m = this.moveDrag;
       if (!m) return;
-      if (!(e.buttons & 2)) return this.endMoveDrag(false);
+      if (!(e.buttons & m.mask)) return this.endMoveDrag(false);
       m.d = this.moveDelta(m.start, e);
       this.showMoveDrag();
     });
     canvas.addEventListener("pointerup", (e) => {
-      if (this.moveDrag && e.button === 2) this.endMoveDrag(true);
+      if (this.moveDrag && e.button === this.moveDrag.button) this.endMoveDrag(true);
     });
     // Zoom janela: os cliques são da janela (nada de seleção ou giro enquanto ativo).
     canvas.addEventListener(
@@ -327,7 +323,7 @@ export class Viewer {
     });
     canvas.addEventListener("pointerdown", (e) => {
       this.pointerDown = { x: e.clientX, y: e.clientY };
-      this.boxStart = e.button === 0 && !this.placement && !this.measureMode ? { x: e.clientX, y: e.clientY } : null;
+      this.boxStart = e.button === 0 && !this.placement && !this.measureMode && !this.fly ? { x: e.clientX, y: e.clientY } : null;
     });
     canvas.addEventListener("pointermove", (e) => {
       const b = this.boxStart;
@@ -349,13 +345,13 @@ export class Viewer {
       if (b && !this.boxEl.hidden) {
         this.boxEl.hidden = true;
         this.pointerDown = null;
-        this.onPickMany(this.idsInScreenBox(b.x, b.y, e.clientX, e.clientY, e.clientX < b.x), e.ctrlKey || e.metaKey || e.shiftKey);
+        this.onPickMany(this.idsInScreenBox(b.x, b.y, e.clientX, e.clientY, e.clientX < b.x), pickModeOf(this.mouseBindings, modsOf(e)));
         return;
       }
       if (!this.pointerDown) return;
       const moved = Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y);
       this.pointerDown = null;
-      if (moved >= 4 || e.button !== 0) return;
+      if (moved >= 4 || e.button !== 0 || this.fly) return;
       if (this.measureMode) {
         const s = this.measureSnap(e.clientX, e.clientY);
         if (s) this.measureMode.onClick(s.p);
@@ -367,7 +363,7 @@ export class Viewer {
         this.placement.click(hit, ctx);
         this.refreshPlacement();
       } else {
-        this.onPick(this.pick(e.clientX, e.clientY), e.ctrlKey || e.metaKey || e.shiftKey);
+        this.onPick(this.pick(e.clientX, e.clientY), pickModeOf(this.mouseBindings, modsOf(e)));
       }
     });
     canvas.addEventListener("pointermove", (e) => {
@@ -711,21 +707,127 @@ export class Viewer {
    * direito (ou Shift + meio) gira. Locando/traçando, o esquerdo volta a girar a vista.
    */
   private applyMouseButtons() {
-    const orbitMiddle = this.mousePrefs.orbit === "meio";
+    const { pan, orbit } = navButtons(this.mouseBindings);
+    const NONE = -1 as unknown as THREE.MOUSE;
+    const of = (b: MouseButton) => (pan === b ? THREE.MOUSE.PAN : orbit === b ? THREE.MOUSE.ROTATE : NONE);
     this.controls.mouseButtons = {
-      LEFT: (this.placement || this.measureMode ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE,
-      MIDDLE: orbitMiddle ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
-      RIGHT: orbitMiddle ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+      // Modo de voo: o esquerdo controla a direção do olhar (tratado à parte).
+      LEFT: this.fly ? NONE : this.placement || this.measureMode ? THREE.MOUSE.ROTATE : NONE,
+      MIDDLE: of("meio"),
+      RIGHT: of("direito"),
     };
   }
 
-  private mousePrefs: { orbit: "direito" | "meio"; dblMiddleFit: boolean } = { orbit: "direito", dblMiddleFit: true };
+  private mouseBindings: MouseBindings = DEFAULT_MOUSE_BINDINGS;
 
-  /** Configurações › Mouse: botão que gira, rolagem (direção e velocidade) e duplo clique do meio. */
-  setMousePrefs(p: { orbit: "direito" | "meio"; invertWheel: boolean; zoomSpeed: number; dblMiddleFit: boolean }) {
-    this.mousePrefs = { orbit: p.orbit, dblMiddleFit: p.dblMiddleFit };
+  /** Configurações › Mouse: funções dos botões e rolagem (direção e velocidade). */
+  setMousePrefs(p: { bindings: MouseBindings; invertWheel: boolean; zoomSpeed: number; flySpeed: number }) {
+    this.mouseBindings = p.bindings;
+    this.flySpeed = p.flySpeed;
     this.controls.zoomSpeed = (p.invertWheel ? -1 : 1) * Math.max(0.1, p.zoomSpeed);
     this.applyMouseButtons();
+  }
+
+  // ---- Modo de voo (W/A/S/D anda, Q/E desce/sobe, arrastar com o esquerdo olha em volta) ----
+  private fly = false;
+  private flySpeed = 3;
+  private flyKeys = new Set<string>();
+  private flyLook: { x: number; y: number } | null = null;
+  private flyLast = 0;
+  /** Avisado quando o modo de voo liga ou desliga (Esc também sai). */
+  onFlyChange: (on: boolean) => void = () => {};
+
+  isFlying(): boolean {
+    return this.fly;
+  }
+
+  setFly(on: boolean) {
+    if (this.fly === on) return;
+    this.fly = on;
+    this.flyKeys.clear();
+    this.flyLook = null;
+    this.flyLast = 0;
+    this.controls.enableDamping = !on;
+    this.applyMouseButtons();
+    this.onFlyChange(on);
+    this.requestRender();
+  }
+
+  private installFly(canvas: HTMLCanvasElement) {
+    const KEYS = new Set(["w", "a", "s", "d", "q", "e", "shift"]);
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable);
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (!this.fly || typing(e.target)) return;
+        const k = e.key.toLowerCase();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return this.setFly(false);
+        }
+        if (!KEYS.has(k) || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.flyKeys.add(k);
+      },
+      true,
+    );
+    window.addEventListener("keyup", (e) => this.flyKeys.delete(e.key.toLowerCase()), true);
+    window.addEventListener("blur", () => this.flyKeys.clear());
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!this.fly || e.button !== 0) return;
+      this.flyLook = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const l = this.flyLook;
+      if (!this.fly || !l || !(e.buttons & 1)) return;
+      const dx = e.clientX - l.x;
+      const dy = e.clientY - l.y;
+      this.flyLook = { x: e.clientX, y: e.clientY };
+      // Olhar em volta: gira a direção (alvo) em torno da câmera.
+      const cam = this.camera.position;
+      const dir = this.controls.target.clone().sub(cam);
+      const dist = Math.max(dir.length(), 1);
+      dir.normalize();
+      const yaw = -dx * 0.004;
+      const pitch = -dy * 0.004;
+      dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+      const pitched = dir.clone().applyAxisAngle(right, pitch);
+      if (Math.abs(pitched.y) < 0.98) dir.copy(pitched);
+      this.controls.target.copy(cam).addScaledVector(dir, dist);
+      this.camera.lookAt(this.controls.target);
+      this.requestRender();
+    });
+    canvas.addEventListener("pointerup", () => (this.flyLook = null));
+  }
+
+  /** Um passo do voo (chamado a cada quadro). */
+  private stepFly() {
+    const now = performance.now();
+    const dt = this.flyLast ? Math.min(0.1, (now - this.flyLast) / 1000) : 0;
+    this.flyLast = now;
+    if (!this.flyKeys.size || !dt) return;
+    const k = this.flyKeys;
+    const fwd = this.controls.target.clone().sub(this.camera.position);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-9) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+    const v = new THREE.Vector3();
+    if (k.has("w")) v.add(fwd);
+    if (k.has("s")) v.sub(fwd);
+    if (k.has("d")) v.add(right);
+    if (k.has("a")) v.sub(right);
+    if (k.has("e")) v.y += 1;
+    if (k.has("q")) v.y -= 1;
+    if (v.lengthSq() < 1e-9) return;
+    v.normalize().multiplyScalar(this.flySpeed * (k.has("shift") ? 3 : 1) * dt);
+    this.camera.position.add(v);
+    this.controls.target.add(v);
+    this.requestRender();
   }
 
   /** Elementos visíveis na janela da tela (coordenadas do cliente). */
@@ -869,7 +971,7 @@ export class Viewer {
     this.moveLine.visible = false;
     this.moveLabel.hidden = true;
     this.requestRender();
-    if (apply && m && Math.hypot(...m.d) >= 0.005) this.onMoveBy(m.d);
+    if (apply && m && Math.hypot(...m.d) >= 0.005) this.onMoveBy(m.d, m.copy);
   }
 
   /** Posição na tela (px, coordenadas do cliente) de um ponto da cena. */
@@ -1203,7 +1305,22 @@ export class Viewer {
     return m;
   }
 
-  private pick(clientX: number, clientY: number): number | null {
+  /** Todos os elementos sob o cursor, do mais próximo ao mais distante (Tab alterna entre eles). */
+  pickAll(clientX: number, clientY: number): number[] {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.viewCam());
+    const targets = [...this.pointsGroup.children, ...this.runsGroup.children, ...this.modelGroup.children].filter(
+      (o) => o.visible && (o as THREE.Mesh).material !== this.ghostMaterial,
+    );
+    const out: number[] = [];
+    for (const h of this.raycaster.intersectObjects(targets, false)) {
+      if (this.clipped(h.point)) continue;
+      const id = h.object.userData.expressID as number;
+      if (id != null && !out.includes(id)) out.push(id);
+    }
+    return out;
+  }
+
+  pick(clientX: number, clientY: number): number | null {
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.viewCam());
     const targets = [...this.pointsGroup.children, ...this.runsGroup.children, ...this.modelGroup.children].filter(
       (o) => o.visible && (o as THREE.Mesh).material !== this.ghostMaterial,
@@ -1293,6 +1410,7 @@ export class Viewer {
       this.hoverDirty = false;
       this.updateHover();
     }
+    if (this.fly) this.stepFly();
     const changed = this.controls.update();
     if (this.needsRender || changed) {
       this.needsRender = false;

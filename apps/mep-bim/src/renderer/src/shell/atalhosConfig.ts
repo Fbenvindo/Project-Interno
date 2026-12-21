@@ -18,7 +18,7 @@ export type ShortcutTarget =
   | {
       vis: { op: "hide" | "isolate"; field: IsolateField } | { op: "show-all" };
     }
-  | { special: "atalhos" };
+  | { special: "atalhos" | "voo" };
 
 export interface ShortcutCommand {
   id: string;
@@ -390,6 +390,13 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
     label: "Vista 3D",
     group: "Visualização",
     target: { action: "vista3d" },
+    defaults: [],
+  },
+  {
+    id: "modo-voo",
+    label: "Modo de voo (3D): W/A/S/D, Q/E",
+    group: "Visualização",
+    target: { special: "voo" },
     defaults: [],
   },
   {
