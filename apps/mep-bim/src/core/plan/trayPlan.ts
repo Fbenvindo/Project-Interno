@@ -452,16 +452,26 @@ export function trayPlan(input: TrayPlanInput): {
     const { w } = spec;
     const hh = r.size.height / 2000;
     // Trechos horizontais contínuos; os verticais aparecem como a seção da peça.
-    const runs: { pts: P2[]; y: number }[] = [];
-    let cur: { pts: P2[]; ys: number[] } | null = null;
+    const runs: { pts: P2[]; y: number; i0: number; i1: number }[] = [];
+    let cur: { pts: P2[]; ys: number[]; i0: number; i1: number } | null = null;
     const flush = () => {
       if (cur && cur.pts.length >= 2)
         runs.push({
           pts: cur.pts,
           y: cur.ys.reduce((s, v) => s + v, 0) / cur.ys.length,
+          i0: cur.i0,
+          i1: cur.i1,
         });
       cur = null;
     };
+    const isVertical = (k: number) => k >= 0 && k + 1 < r.vertices.length && len(sub(plan(r.vertices[k + 1]), plan(r.vertices[k]))) < 1e-3;
+    // Curva vertical (subida/descida): a junta no trecho horizontal, no início da curva (raio no eixo).
+    const rv =
+      spec.fam === "duct"
+        ? Math.max(ductBendRadius(r, r.size.height) / 1000, hh + 0.1)
+        : spec.fam === "busway"
+          ? hh + spec.collar
+          : (trayBendRadius(r.typeId, r.size.width, true) ?? 0) / 1000 + hh + (trayBendRadius(r.typeId, r.size.width, true) == null ? spec.collar : 0);
     for (let i = 0; i + 1 < r.vertices.length; i++) {
       const A = r.vertices[i];
       const B = r.vertices[i + 1];
@@ -490,9 +500,10 @@ export function trayPlan(input: TrayPlanInput): {
         });
         continue;
       }
-      if (!cur) cur = { pts: [a], ys: [A[1]] };
+      if (!cur) cur = { pts: [a], ys: [A[1]], i0: i, i1: i + 1 };
       cur.pts.push(b);
       cur.ys.push(B[1]);
+      cur.i1 = i + 1;
     }
     flush();
     const lay = input.layout;
@@ -542,6 +553,16 @@ export function trayPlan(input: TrayPlanInput): {
       if (off.u) pts = offsetPolyline(pts, off.u);
       const { axis, joints, miters } = axisWithJoints(pts, spec.rc, w, spec.collar);
       for (const j of joints) jointAcross(r, j.p, j.d, w);
+      for (const [vert, e0, e1] of [
+        [isVertical(h.i0 - 1), 0, 1],
+        [isVertical(h.i1), axis.length - 1, axis.length - 2],
+      ] as [boolean, number, number][]) {
+        if (!vert) continue;
+        const L0 = len(sub(axis[e1], axis[e0]));
+        if (rv >= L0 * 0.95) continue;
+        const d = norm(sub(axis[e1], axis[e0]));
+        jointAcross(r, add(axis[e0], mul(d, rv)), d, w);
+      }
       // Cotovelo reto do duto: a diagonal da meia-esquadria e os veios defletores.
       if (spec.fam === "duct")
         for (const mt of miters) {
