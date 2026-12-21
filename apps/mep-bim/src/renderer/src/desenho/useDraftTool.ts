@@ -1199,6 +1199,17 @@ export function useDraftTool(a: Args) {
     runArray,
     runRotate,
     toStoreys,
+    /** Copiar arrastando (Ctrl + arrastar): copia a seleção deslocada `d` (planta) e `dy` (vertical). */
+    copyBy: (d: P2, dy = 0): number => {
+      const st = state();
+      const pk = splitSelection(argsRef.current.selection, st);
+      if (!pickedCount(pk)) return 0;
+      const clip = toClipboard(st, pk, [0, 0], storey, level);
+      const r = insertCopies(st, clip, { d, storey, dy, view: argsRef.current.draftView }, planDelta);
+      commitEdit(r.state, [r.guids]);
+      argsRef.current.setSelection(r.ids);
+      return r.ids.length;
+    },
     /** Outros pavimentos (destino de copiar/mover na mesma posição). */
     otherStoreys: (a.storeyLevels ?? []).filter((l) => l.name !== storey).map((l) => l.name),
     rotCenter: cmd === "rotacionar" && pts.length ? pts[0] : null,

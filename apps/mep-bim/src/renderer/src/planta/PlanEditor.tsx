@@ -1,6 +1,10 @@
 // Editor em planta 2D: mostra o pavimento cortado (IFC + pontos + trechos) e
 // alimenta o mesmo modo de edição usado na vista 3D (locação e traçado), com
 // encaixe em faces de parede e cota real de teto/piso obtida por raio no modelo.
+import { getPrefs, usePrefs } from "../shell/prefs";
+import { registerMouseView } from "../shell/useMouseCombos";
+import { buttonOf, comboOf, dragOnElement, modsOf, navButtons, pickModeOf, sameMods, type PickMode } from "../../../core/mouseBindings";
+import { parseLength } from "../../../core/lengthFormat";
 import { moveText, withTextOffsets } from "../../../core/plan/textOffsets";
 import { sameFloor } from "../../../core/floors";
 import { findSnap, indexSnapGeometry, orthoPoint, orthoSnap, snapGeometry, snapNear, stepSnap, trackSnap, SNAP_LABEL, type SnapGeometry, type SnapIndex, type SnapMode } from "../../../core/osnap";
@@ -59,11 +63,11 @@ interface Props {
   doors?: Record<string, DoorOverride>;
   selection: number[];
   elementById: Map<number, ElementInfo>;
-  onPick: (id: number | null, additive: boolean) => void;
+  onPick: (id: number | null, mode: PickMode) => void;
   /** Clique com o botão direito sem arrastar (menu de contexto): elemento sob o cursor ou null. */
   onContext?: (id: number | null, clientX: number, clientY: number) => void;
   /** Janela de seleção: ids encontrados; additive = somar à seleção atual (Ctrl/Shift). */
-  onPickMany?: (ids: number[], additive: boolean) => void;
+  onPickMany?: (ids: number[], mode: PickMode) => void;
   /** Fundo preto: a planta é desenhada invertida (traço claro). */
   dark?: boolean;
   /** Muda a cada pedido de enquadramento vindo de fora (faixa de ferramentas). */
@@ -77,7 +81,7 @@ interface Props {
   /** Vigas em projeção (piso/teto) e seus textos. */
   beams?: BeamOptions;
   /** Arrastar com o botão direito sobre um elemento: mover a seleção (deslocamento em planta, m). */
-  onMoveBy?: (d: P2) => void;
+  onMoveBy?: (d: P2, copy?: boolean) => void;
   /** Botão direito na alça da ponta livre de um trecho: continuar o traçado a partir dela. */
   onContinueRun?: (runId: number, which: RunEnd) => void;
 }
@@ -294,7 +298,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const showRoomAreas = shows("area-ambientes");
   const showClearance = shows("area-livre");
   const showDims = shows("cotas");
-  const drafts = useMemo(() => (showDims ? store.drafts : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims]);
+  // Unidade de desenho (Configurações): o texto das cotas muda, então a lista é refeita.
+  const prefs = usePrefs();
+  const lengthUnit = prefs.unit;
+  const drafts = useMemo(() => (showDims ? store.drafts.slice() : store.drafts.filter((d) => !isDimensionDraft(d))), [store.drafts, showDims, prefs.unit, prefs.dimDecimals]); // eslint-disable-line react-hooks/exhaustive-deps
   // Caixas de passagem: só mudam com os trechos e pontos (a troca de vista não as refaz).
   const boxes = useMemo(() => pullBoxes(runs, points, undefined, store.installSettings), [runs, points, store.installSettings]);
   const mepFull = useMemo(() => {
@@ -541,7 +548,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     }
     hit ??= { point: cursor, normal: [-f.W[0], 0, -f.W[2]] };
     hit = { ...hit, floorLevel: floorY };
-    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor } };
+    return { hit, snap: null, ctx: { ray: { origin: front, direction: f.W }, shift, objectId, objectPoint, cursor, pxSize: metersPerPx() } };
   };
 
   /** Traduz o cursor na planta para a superfície e o contexto esperados pelo modo de edição. */
@@ -613,7 +620,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       // A planta é de um pavimento: o ponto entra nele (o teto achado pode estar no nível do pavimento de cima).
       if (hit) hit = { ...hit, floorLevel: level };
       const top = planToWorld(p, level + 100);
-      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor } };
+      return { hit, snap, ctx: { ray: { origin: top, direction: [0, -1, 0] }, shift, objectId, objectPoint, cursor, pxSize: metersPerPx() } };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [viewer, store.points, store.runs, edges, level, vb, elementById, model.spaces, planToWorld, planDirToWorld, toPlan, storey, secFrame, proj],
@@ -679,7 +686,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   /** Ponto final pela distância digitada: do ponto anterior na direção do cursor (encaixe e ortogonal valem). */
   const typedPoint = (txt: string | null): P2 | null => {
     const anchor = planTool?.anchor;
-    const d = txt != null ? Number(txt.replace(",", ".")) : NaN;
+    const d = txt != null ? parseLength(txt) : NaN; // na unidade de desenho (Configurações)
     if (!anchor || !toolCursor || !(d > 0)) return null;
     const v: P2 = [toolCursor.p[0] - anchor[0], toolCursor.p[1] - anchor[1]];
     const n = Math.hypot(v[0], v[1]);
@@ -820,6 +827,29 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     }
     return best?.id ?? null;
   };
+  /** Todos os elementos sob o cursor, de cima para baixo (Tab alterna entre eles). */
+  const hitsAt = (clientX: number, clientY: number): number[] => {
+    const out: number[] = [];
+    for (const el of document.elementsFromPoint(clientX, clientY)) {
+      const raw = Number(el.closest("[data-id]")?.getAttribute("data-id"));
+      if (Number.isFinite(raw) && !out.includes(raw)) out.push(raw);
+    }
+    const near = hitAt(clientX, clientY, toModel(clientX, clientY));
+    if (near != null && !out.includes(near)) out.push(near);
+    return out;
+  };
+  // Mouse + teclado (Configurações › Mouse): o que há sob o cursor e enquadrar.
+  const mouseViewRef = useRef({ hitAt, hitsAt, toModel, fit });
+  mouseViewRef.current = { hitAt, hitsAt, toModel, fit };
+  useEffect(() => {
+    if (!host.current) return;
+    const r = mouseViewRef;
+    return registerMouseView(host.current, {
+      pickAt: (x, y) => r.current.hitAt(x, y, r.current.toModel(x, y)),
+      pickAll: (x, y) => r.current.hitsAt(x, y),
+      fit: () => r.current.fit(),
+    });
+  }, []);
 
   const edgeAt = (p: P2): [P2, P2] | null => {
     const tol = SNAP_PX * 0.5 * metersPerPx();
@@ -889,10 +919,10 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const selectMode = !planTool && !handler;
   // Botão direito sobre um elemento (em Selecionar): arrasta a seleção para movê-la.
   const [moveDrag, setMoveDrag] = useState<{ a: P2; b: P2 } | null>(null);
-  const moveDragRef = useRef<{ a: P2 } | null>(null);
+  const moveDragRef = useRef<{ a: P2; copy: boolean; mask: number } | null>(null);
   // Botão esquerdo sobre um elemento: pressionar e arrastar move (depois de alguns pixels); soltar sem
   // arrastar é o clique de seleção.
-  const pressRef = useRef<{ id: number; x: number; y: number; a: P2; add: boolean } | null>(null);
+  const pressRef = useRef<{ id: number; x: number; y: number; a: P2; mode: PickMode; copy: boolean } | null>(null);
   // O ortogonal, o passo (PASSO/F9) e o polar já vêm do encaixe; aqui só arredonda a 0,1 mm.
   const moveDelta = (a: P2, b: P2): P2 => [Math.round((b[0] - a[0]) * 1e4) / 1e4, Math.round((b[1] - a[1]) * 1e4) / 1e4];
   // ---- Alças de cotas e linhas selecionadas (arrastar a ponta ou a linha de cota) ------------------
@@ -1138,17 +1168,21 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       const pm = toModel(e.clientX, e.clientY);
       const id = hitAt(e.clientX, e.clientY, pm);
       if (id != null) {
-        pressRef.current = { id, x: e.clientX, y: e.clientY, a: resolvePointSelect(e.clientX, e.clientY), add: e.ctrlKey || e.metaKey || e.shiftKey };
+        // Arrastar com o esquerdo sobre um elemento move; com a combinação de copiar, copia.
+        const mb = getPrefs().mouse.bindings;
+        pressRef.current = { id, x: e.clientX, y: e.clientY, a: resolvePointSelect(e.clientX, e.clientY), mode: pickModeOf(mb, modsOf(e)), copy: dragOnElement(mb, "esquerdo", modsOf(e)) === "copiar" };
         host.current?.setPointerCapture?.(e.pointerId);
         return;
       }
     }
-    if (e.button === 2 && selectMode && onMoveBy && !isSection) {
+    // Mover/copiar arrastando com outro botão (padrão: direito move), conforme Configurações › Mouse.
+    const dragKind = e.button !== 0 && buttonOf(e.button) ? dragOnElement(getPrefs().mouse.bindings, buttonOf(e.button)!, modsOf(e)) : null;
+    if (dragKind && selectMode && onMoveBy && !isSection) {
       const pm = toModel(e.clientX, e.clientY);
       const id = hitAt(e.clientX, e.clientY, pm);
       if (id != null) {
-        if (!selection.includes(id)) onPick(id, false);
-        moveDragRef.current = { a: resolvePointSelect(e.clientX, e.clientY) };
+        if (!selection.includes(id)) onPick(id, "substituir");
+        moveDragRef.current = { a: resolvePointSelect(e.clientX, e.clientY), copy: dragKind === "copiar", mask: e.button === 1 ? 4 : 2 };
         host.current?.setPointerCapture?.(e.pointerId);
         return;
       }
@@ -1213,18 +1247,22 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       if (!moveDragRef.current) {
         if (Math.hypot(e.clientX - pr.x, e.clientY - pr.y) <= 4) return;
         // Começou a arrastar: o elemento entra na seleção (sozinho, se não fazia parte dela).
-        if (!selection.includes(pr.id)) onPick(pr.id, pr.add);
-        moveDragRef.current = { a: pr.a };
+        if (!selection.includes(pr.id)) onPick(pr.id, pr.mode === "remover" ? "substituir" : pr.mode);
+        moveDragRef.current = { a: pr.a, copy: pr.copy, mask: 1 };
       }
       scheduleMoveDrag(pr.a, e.clientX, e.clientY, e.shiftKey);
       return;
     }
-    if (moveDragRef.current && e.buttons & 2) {
+    if (moveDragRef.current && e.buttons & moveDragRef.current.mask) {
       scheduleMoveDrag(moveDragRef.current.a, e.clientX, e.clientY, e.shiftKey);
       return;
     }
     const d = drag.current;
-    if (d && (e.buttons & 1 || e.buttons & 4)) {
+    // Deslocar: arrastar com o esquerdo no vazio (fora da janela de seleção) ou com o botão de
+    // deslocar (Configurações › Mouse; padrão: o do meio).
+    const panBtn = navButtons(getPrefs().mouse.bindings).pan;
+    const panMask = panBtn === "meio" ? 4 : panBtn === "direito" ? 2 : 0;
+    if (d && (e.buttons & 1 || e.buttons & panMask)) {
       const r = host.current!.getBoundingClientRect();
       const dx = e.clientX - d.x;
       const dy = e.clientY - d.y;
@@ -1252,7 +1290,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const onPointerUp = (e: PointerEvent) => {
     const rd = rightDown.current;
     rightDown.current = null;
-    const isContext = !!onContext && e.button === 2 && !!rd && !planTool && !skipContext.current && Math.hypot(e.clientX - rd.x, e.clientY - rd.y) < 4;
+    const menu = comboOf(getPrefs().mouse.bindings, "menu-contexto");
+    const isMenuBtn = !!menu && buttonOf(e.button) === menu.button && sameMods(menu.mods, modsOf(e));
+    const isContext = !!onContext && isMenuBtn && !!rd && !planTool && !skipContext.current && Math.hypot(e.clientX - rd.x, e.clientY - rd.y) < 4;
     if (e.button === 2) skipContext.current = false;
     onPointerUpInner(e);
     if (isContext) onContext!(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.clientX, e.clientY);
@@ -1286,7 +1326,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       }
       td.el.setAttribute("transform", td.orig);
       if (!td.orig) td.el.removeAttribute("transform");
-      if (e.button === 0) onPick(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), e.ctrlKey || e.metaKey || e.shiftKey);
+      if (e.button === 0) onPick(hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY)), pickModeOf(getPrefs().mouse.bindings, modsOf(e)));
       return;
     }
     if (runGripRef.current) {
@@ -1313,17 +1353,17 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       pressRef.current = null;
       if (!moveDragRef.current) {
         // Não arrastou: clique de seleção.
-        onPick(pr.id, pr.add);
+        onPick(pr.id, pr.mode);
         return;
       }
     }
     if (moveDragRef.current) {
       cancelAnimationFrame(moveRaf.current);
-      const a = moveDragRef.current.a;
+      const { a, copy } = moveDragRef.current;
       moveDragRef.current = null;
       setMoveDrag(null);
       const dd = moveDelta(a, resolvePointSelect(e.clientX, e.clientY, a, e.shiftKey));
-      if (Math.hypot(dd[0], dd[1]) >= 1e-4) onMoveBy?.(dd);
+      if (Math.hypot(dd[0], dd[1]) >= 1e-4) onMoveBy?.(dd, copy);
       return;
     }
     const d = drag.current;
@@ -1346,7 +1386,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
     if (d?.box && d.moved) {
       const b = toDisplay(e.clientX, e.clientY);
       setBoxRect(null);
-      onPickMany?.(idsInBox(d.start, b, b[0] < d.start[0]), e.ctrlKey || e.metaKey || e.shiftKey);
+      onPickMany?.(idsInBox(d.start, b, b[0] < d.start[0]), pickModeOf(getPrefs().mouse.bindings, modsOf(e)));
       return;
     }
     if (!d || d.moved || e.button !== 0) return;
@@ -1365,7 +1405,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       return;
     }
     const id = hitAt(e.clientX, e.clientY, toModel(e.clientX, e.clientY));
-    onPick(id, e.ctrlKey || e.metaKey || e.shiftKey);
+    onPick(id, pickModeOf(getPrefs().mouse.bindings, modsOf(e)));
   };
 
   /** Escolha entre caixas empilhadas sob o clique (ver PlacementHandler.stacked). */
@@ -1414,7 +1454,9 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const onWheel = (e: WheelEvent) => {
     const [mx, my] = toDisplay(e.clientX, e.clientY);
     const p = { x: mx, y: -my };
-    const k = Math.exp(e.deltaY * 0.0015);
+    // Configurações › Mouse: direção e velocidade da rolagem.
+    const mp = getPrefs().mouse;
+    const k = Math.exp(e.deltaY * 0.0015 * (mp.invertWheel ? -1 : 1) * Math.max(0.1, mp.zoomSpeed));
     const w = Math.min(Math.max(vb.w * k, 0.5), 2000);
     const s = w / vb.w;
     setVb({ x: p.x - (p.x - vb.x) * s, y: p.y - (p.y - vb.y) * s, w, h: vb.h * s });
@@ -1426,6 +1468,11 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
   const previewSvg = (items: PreviewItem[]) =>
     items
       .map((it) => {
+        if (it.kind === "guia") {
+          const a = dp(it.start);
+          const b = dp(it.end);
+          return `<line x1="${f3(a[0])}" y1="${f3(-a[1])}" x2="${f3(b[0])}" y2="${f3(-b[1])}" stroke="#00a3c4" stroke-width="1.2" stroke-dasharray="8 5" vector-effect="non-scaling-stroke"/>`;
+        }
         const color = it.ok ? "#2fbf71" : "#ef5350";
         const common = `fill="${color}" fill-opacity="0.35" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"`;
         if (it.kind === "segmento") {
@@ -1708,7 +1755,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
             }}
             onBlur={() => setLenInput(null)}
           />
-          m
+          {lengthUnit}
         </label>
       )}
       {viewDef && (

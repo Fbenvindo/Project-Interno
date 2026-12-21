@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureLicense, showLicenseDialog } from "./license";
-import type { FileFilter, HttpRequest, HttpResponse, OpenedFile, OpenedTextFile, PdfRequest, SaveRequest } from "../shared/ipc";
+import type { FileFilter, HttpRequest, HttpResponse, OpenedFile, OpenedTextFile, PdfRequest, PrinterInfo, PrintRequest, SaveRequest } from "../shared/ipc";
 
 // Desempenho: o Chromium põe a janela em segundo plano (prioridade baixa e, no Windows 11,
 // "Modo de eficiência"/EcoQoS) quando ela perde o foco, fica encoberta ou minimizada, e reduz
@@ -190,6 +190,47 @@ ipcMain.handle("file:savePdf", async (_e, req: PdfRequest): Promise<string | nul
   if (await refuseReadOnly(res.filePath)) return null;
   await writeFile(res.filePath, await renderPdf(req));
   return res.filePath;
+});
+
+/** Página HTML com o SVG da prancha no tamanho do papel (para PDF e impressão). */
+async function sheetPage(req: { svg: string; widthMm: number; heightMm: number }): Promise<string> {
+  const html =
+    `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${req.widthMm}mm ${req.heightMm}mm;margin:0}` +
+    `html,body{margin:0;padding:0}svg{display:block;width:${req.widthMm}mm;height:${req.heightMm}mm}</style></head><body>${req.svg}</body></html>`;
+  const tmp = join(app.getPath("temp"), `mep-bim-prancha-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.html`);
+  await writeFile(tmp, html, "utf8");
+  return tmp;
+}
+
+// Impressoras instaladas e impressão direta das pranchas (Configurações › Impressão).
+ipcMain.handle("print:list", async (): Promise<PrinterInfo[]> => {
+  const list = (await mainWindow?.webContents.getPrintersAsync()) ?? [];
+  return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!(p as { isDefault?: boolean }).isDefault }));
+});
+ipcMain.handle("print:svg", async (_e, req: PrintRequest): Promise<string | null> => {
+  const tmp = await sheetPage(req);
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    await win.loadFile(tmp);
+    return await new Promise<string | null>((resolve) =>
+      win.webContents.print(
+        {
+          silent: !req.dialog,
+          printBackground: true,
+          color: req.color,
+          copies: Math.max(1, Math.round(req.copies || 1)),
+          ...(req.printer ? { deviceName: req.printer } : {}),
+          margins: { marginType: "none" },
+          // Tamanho do papel em mícrons (o da folha).
+          pageSize: { width: Math.round(req.widthMm * 1000), height: Math.round(req.heightMm * 1000) },
+        },
+        (ok, reason) => resolve(ok ? null : reason || "cancelada"),
+      ),
+    );
+  } finally {
+    win.destroy();
+    await rm(tmp, { force: true });
+  }
 });
 
 async function renderPdf(req: PdfRequest): Promise<Buffer> {

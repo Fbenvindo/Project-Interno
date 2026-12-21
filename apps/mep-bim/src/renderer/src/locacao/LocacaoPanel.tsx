@@ -392,7 +392,10 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
       }
       if (isTyping(e.target)) return;
       // Ctrl+Z / Ctrl+Y e Delete são tratados no app inteiro (App.tsx).
-      if (!mod && e.key.toLowerCase() === "r") setRotationDeg((d) => (d + 90) % 360);
+      if (!mod && e.key.toLowerCase() === "r") {
+        e.preventDefault(); // a letra é da locação, não um atalho
+        setRotationDeg((d) => (d + 90) % 360);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

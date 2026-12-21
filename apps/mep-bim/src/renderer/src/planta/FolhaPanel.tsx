@@ -6,7 +6,8 @@ import { exportDxf } from "../../../core/plan/dxf";
 import { SHEETS, type SheetFormat, type SheetInfo, type SheetResult } from "../../../core/plan/sheet";
 import type { SheetDef } from "../../../core/viewDrawing";
 import { SECTION_LABEL, type ViewDef } from "../../../core/views";
-import { saveDwg, saveFile, savePdf } from "../platform";
+import { printSheet, saveDwg, saveFile, savePdf } from "../platform";
+import { getPrefs } from "../shell/prefs";
 import { DraftInput } from "../components/DraftInput";
 import { sheetSvgToDxf } from "../../../core/plan/svgToDxf";
 import { extraFields, STANDARD_FIELDS } from "../../../core/plan/titleBlock";
@@ -97,6 +98,13 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
     const f = SHEETS[sheet.format];
     const saved = await savePdf({ defaultName: `${base}.pdf`, svg: rendered.svg, widthMm: f.w, heightMm: f.h });
     if (saved) setMessage(`PDF: ${saved}`);
+  };
+  // Impressora, cor e cópias vêm de Configurações › Impressão.
+  const printNow = async () => {
+    const f = SHEETS[sheet.format];
+    const pr = getPrefs().print;
+    const err = await printSheet({ svg: rendered.svg, widthMm: f.w, heightMm: f.h, printer: pr.printer, color: pr.color, copies: pr.copies, dialog: pr.dialog });
+    setMessage(err ? `Impressão não enviada: ${err}.` : `Folha enviada para ${pr.printer ?? "a impressora padrão"}.`);
   };
   const exportSvg = async () => {
     const saved = await saveFile({ defaultName: `${base}.svg`, content: rendered.svg, filters: [{ name: "SVG", extensions: ["svg"] }] });
@@ -574,6 +582,9 @@ export function FolhaPanel({ storeys3d, onAdd3d, docName, projectStamp, onProjec
       <div className="btn-row wrap">
         <button className="btn primary" onClick={exportPdf}>
           Exportar PDF
+        </button>
+        <button className="btn" onClick={printNow} title="Imprime na impressora de Configurações › Impressão">
+          Imprimir
         </button>
         <button className="btn" onClick={exportSheetDwg} title="Folha inteira em DWG (mm, 1:1), pelo ODA File Converter instalado">
           Exportar DWG

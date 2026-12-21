@@ -17,7 +17,8 @@ export type TopTab =
   | "incendio"
   | "climatizacao"
   | "coordenacao"
-  | "pranchas";
+  | "pranchas"
+  | "configuracoes";
 export type DisciplineTab = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "climatizacao";
 
 export const TOP_TABS: { id: TopTab; label: string }[] = [
@@ -36,6 +37,7 @@ export const TOP_TABS: { id: TopTab; label: string }[] = [
   { id: "climatizacao", label: "Climatização" },
   { id: "coordenacao", label: "Coordenação" },
   { id: "pranchas", label: "Pranchas" },
+  { id: "configuracoes", label: "Configurações" },
 ];
 
 // ---- Disciplina de trabalho (escolhida ao entrar no aplicativo) ------------------------------
@@ -43,7 +45,7 @@ export const TOP_TABS: { id: TopTab; label: string }[] = [
 export type Workspace = "eletrica" | "eletronica" | "hidraulica" | "incendio" | "hvac" | "coordenacao" | "geral";
 
 /** Menus de qualquer disciplina. */
-export const COMMON_TABS: TopTab[] = ["arquivo", "criar", "modificar", "geral", "modelo", "pranchas"];
+export const COMMON_TABS: TopTab[] = ["arquivo", "criar", "modificar", "geral", "modelo", "pranchas", "configuracoes"];
 
 export const WORKSPACES: { id: Workspace; label: string; hint: string; tab: TopTab | null }[] = [
   { id: "eletrica", label: "Elétrica", hint: "Pontos, entrada de energia, infraestrutura e circuitos", tab: "eletrica" },
@@ -126,7 +128,15 @@ export type ActionId =
   | "novoFluxograma"
   | "fluxogramasAgua"
   | "novoFluxogramaAgua"
-  | "pecasArquitetura";
+  | "pecasArquitetura"
+  | "atalhosTeclado"
+  | "cfgUnidades"
+  | "cfgExibicao"
+  | "cfgDesenho"
+  | "cfgMouse"
+  | "cfgImpressao"
+  | "cfgDesempenho"
+  | "modoVoo";
 
 export interface RibbonButton {
   key: string;
@@ -335,6 +345,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         { key: "vista-planta", label: "Planta", icon: "planta", action: "vistaPlanta", needsModel: true },
         { key: "vista-3d", label: "3D", icon: "3d", action: "vista3d", needsModel: true },
         { key: "enquadrar", label: "Enquadrar", icon: "enquadrar", action: "enquadrar", needsModel: true },
+        { key: "modo-voo", label: "Voo", icon: "gVista3d", action: "modoVoo", needsModel: true },
         { key: "corte", label: "Corte", icon: "corte", action: "corte", needsModel: true },
         { key: "cores", label: "Cores", icon: "cores", action: "cores", needsModel: true },
         { key: "renderizar", label: "Renderizar", icon: "renderizar", action: "renderizar", needsModel: true },
@@ -718,6 +729,26 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     {
       label: "Gestão (ISO 19650)",
       buttons: [{ key: "gestao", label: "Documentos e emissões", icon: "quantitativos", tool: { kind: "gestao" }, needsModel: true }],
+    },
+  ],
+  configuracoes: [
+    {
+      label: "Operação e visualização",
+      buttons: [
+        { key: "cfg-unidades", label: "Unidades", icon: "dCotaOrto", action: "cfgUnidades" },
+        { key: "cfg-exibicao", label: "Exibição", icon: "olho", action: "cfgExibicao" },
+        { key: "cfg-desenho", label: "Auxílios de desenho", icon: "dLinha", action: "cfgDesenho" },
+        { key: "cfg-impressao", label: "Impressão", icon: "impressora", action: "cfgImpressao" },
+        { key: "cfg-desempenho", label: "Desempenho", icon: "importar", action: "cfgDesempenho" },
+      ],
+    },
+    {
+      label: "Mouse",
+      buttons: [{ key: "cfg-mouse", label: "Botões do mouse", icon: "mouse", action: "cfgMouse" }],
+    },
+    {
+      label: "Teclado",
+      buttons: [{ key: "atalhos", label: "Atalhos do teclado", icon: "teclado", action: "atalhosTeclado" }],
     },
   ],
 };

@@ -14,6 +14,8 @@ const api: DesktopApi = {
   savePdf: (req) => ipcRenderer.invoke("file:savePdf", req),
   saveDwg: (req) => ipcRenderer.invoke("file:saveDwg", req),
   pdfBytes: (req) => ipcRenderer.invoke("file:pdfBytes", req),
+  listPrinters: () => ipcRenderer.invoke("print:list"),
+  print: (req) => ipcRenderer.invoke("print:svg", req),
   http: (req) => ipcRenderer.invoke("net:http", req),
   license: {
     activate: (server, key) => ipcRenderer.invoke("license:activate", server, key),

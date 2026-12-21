@@ -1,7 +1,7 @@
 // Acesso à plataforma: usa a API do Electron quando disponível e, no navegador
 // (modo de desenvolvimento "dev:web"), recorre a <input type=file> e download.
 import { IfcAPI } from "web-ifc";
-import type { DesktopApi, FileFilter, OpenedFile, OpenedTextFile, PdfRequest, SaveRequest } from "../../shared/ipc";
+import type { DesktopApi, FileFilter, OpenedFile, OpenedTextFile, PdfRequest, PrinterInfo, PrintRequest, SaveRequest } from "../../shared/ipc";
 
 declare global {
   interface Window {
@@ -107,6 +107,18 @@ export async function savePdf(req: PdfRequest): Promise<string | null> {
   w.focus();
   w.print();
   return req.defaultName;
+}
+
+/** Impressoras instaladas (só no app desktop; no navegador, a escolha é na janela de impressão). */
+export async function listPrinters(): Promise<PrinterInfo[] | null> {
+  return desktop ? desktop.listPrinters() : null;
+}
+
+/** Imprime a prancha: null quando foi para a impressora; senão o motivo (cancelada, erro). */
+export async function printSheet(req: PrintRequest): Promise<string | null> {
+  if (desktop) return desktop.print(req);
+  const ok = await savePdf({ defaultName: "prancha", svg: req.svg, widthMm: req.widthMm, heightMm: req.heightMm });
+  return ok ? null : "a janela de impressão foi bloqueada pelo navegador";
 }
 
 let ifcApi: Promise<IfcAPI> | null = null;
