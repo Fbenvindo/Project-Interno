@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DISCIPLINE_BY_ID } from "../../../core/disciplines";
 import { formatNumber } from "../../../core/format";
-import { COMPONENTS, COMPONENT_BY_ID, COMPONENT_GROUPS, MOUNTING_LABEL, withLinked, type ComponentDef } from "../../../core/library";
-import { alternativeLabel, funcaoKey, paletteItems } from "../../../core/alternatives";
+import { COMPONENTS, COMPONENT_BY_ID, MOUNTING_LABEL, withLinked, type ComponentDef } from "../../../core/library";
+import { alternativeGroups, alternativeLabel, brandedParam, brandOf, brandsAmong, funcaoKey, itemsOfBrand, optionBrandIn } from "../../../core/alternatives";
 import {
   CEILING_REF_LABEL,
   computePlacement,
@@ -78,7 +78,7 @@ const FLOOR_TYPES = new Set(["IFCSLAB", "IFCCOVERING", "IFCROOF", "IFCRAMP", "IF
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
 
-export function LocacaoPanel({ model, fileName, store, viewer, elementById, selection, onSelect, systems, groups, preset, storey: viewStorey, onMounting }: Props) {
+export function LocacaoPanel({ model, fileName, store, viewer, elementById, selection, onSelect, systems, preset, storey: viewStorey, onMounting }: Props) {
   const [componentId, setComponentId] = useState<string | null>(null);
   const [height, setHeight] = useState(0);
   const [ceiling, setCeiling] = useState<CeilingMount>(DEFAULT_CEILING);
@@ -97,7 +97,6 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
   const [corner, setCorner] = useState<SurfaceHit | null>(null);
   const [moveId, setMoveId] = useState<number | null>(null);
   const [status, setStatus] = useState("");
-  const [search, setSearch] = useState("");
   /** "Ponto em caixa" escolhido na biblioteca (grupo): o componente segue os módulos e a altura. */
   const [caixa, setCaixa] = useState<string | null>(null);
 
@@ -160,6 +159,49 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     setParams((prev) => carryParams(prev, d));
   }, [caixa, assembly, height, componentId]);
 
+  // ---- Fabricante ---------------------------------------------------------------
+  const altGroups = useMemo(() => alternativeGroups(COMPONENTS), []);
+  /** Elementos equivalentes ao componente (mesma função), incluindo ele. */
+  const altsOf = (d: ComponentDef): ComponentDef[] => {
+    const k = funcaoKey(d);
+    return (k && altGroups.get(k)) || [d];
+  };
+  /** Fabricante do elemento com os parâmetros dados (pelo modelo de catálogo, quando o nome o traz). */
+  const brandWith = (d: ComponentDef, ps: Record<string, string | number>): string => {
+    const bp = brandedParam(d);
+    return bp ? optionBrandIn(d, String(ps[bp.name] ?? d.params.find((p) => p.name === bp.name)?.default ?? "")) : brandOf(d);
+  };
+  /** Elemento e parâmetros do fabricante pedido, partindo do elemento atual (mantém o que já serve). */
+  const resolveBrand = (d: ComponentDef, ps: Record<string, string | number>, brand: string) => {
+    const items = itemsOfBrand(altsOf(d), brand);
+    const item = items.find((i) => i.def.id === d.id) ?? items[0];
+    if (!item) return null;
+    let next = item.def.id === d.id ? ps : defaultParams(item.def);
+    const bp = brandedParam(item.def);
+    if (bp && item.options && !item.options.includes(String(next[bp.name] ?? ""))) next = withLinked(item.def, next, bp.name, item.options[0]);
+    return { def: item.def, params: next };
+  };
+  /** Ferramenta da faixa: já no fabricante adotado no projeto para o grupo, quando houver. */
+  const startWithBrand = (d: ComponentDef) => {
+    const brand = store.choices.brands[d.group];
+    const k = funcaoKey(d);
+    const explicit = k ? COMPONENT_BY_ID[store.choices.variants[k]] : undefined;
+    const base = explicit && altsOf(d).includes(explicit) ? explicit : d;
+    const r = brand && brandsAmong(altsOf(base)).includes(brand) ? resolveBrand(base, defaultParams(base), brand) : null;
+    selectComponent((r?.def ?? base).id);
+    if (r) setParams(r.params);
+  };
+  /** Troca de fabricante no painel: vale para o grupo no projeto todo. */
+  const chooseBrand = (brand: string) => {
+    if (!def) return;
+    const r = resolveBrand(def, params, brand);
+    if (!r) return;
+    const k = funcaoKey(r.def);
+    store.setChoices((ch) => ({ ...ch, brands: { ...ch.brands, [def.group]: brand }, variants: k ? { ...ch.variants, [k]: r.def.id } : ch.variants }));
+    if (r.def.id !== def.id) selectComponent(r.def.id);
+    setParams(r.params);
+  };
+
   // Ferramenta escolhida na faixa superior: seleciona o componente e já ativa a locação.
   useEffect(() => {
     if (!preset) return;
@@ -167,6 +209,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     const d = COMPONENT_BY_ID[preset.componentId];
     const asm = d ? defaultAssembly(d) : null;
     if (d && asm && d.group in CAIXA_LABEL) selectCaixa(d.group, { asm, height: d.defaultHeight });
+    else if (d) startWithBrand(d);
     else selectComponent(preset.componentId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset?.n]);
@@ -408,15 +451,11 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
     return COMPONENTS.filter((c) => map.has(c.id)).map((c) => ({ def: c, items: map.get(c.id)! }));
   }, [points]);
 
-  const q = search.trim().toLowerCase();
-  // Um item por função: entre elementos equivalentes (ex.: marcas), o escolhido para o projeto.
-  const palette = paletteItems(COMPONENTS, store.choices).filter(
-    ({ def: c, alternatives }) =>
-      !supportsAssembly(c) &&
-      (!groups || groups.includes(c.group)) &&
-      (!q || [c, ...alternatives].some((x) => `${x.label} ${x.group} ${x.brand ?? ""}`.toLowerCase().includes(q))),
-  );
-  const caixaVisible = (g: string) => g in CAIXA_LABEL && (!groups || groups.includes(g)) && (!q || `${CAIXA_LABEL[g]} ${g} caixa tomada interruptor força dados tv`.toLowerCase().includes(q));
+  const alts = def ? altsOf(def) : [];
+  const brands = def && !caixa ? brandsAmong(alts) : [];
+  const curBrand = def ? brandWith(def, params) : "";
+  const branded = def ? brandedParam(def) : null;
+  const sameBrand = def && !caixa ? itemsOfBrand(alts, curBrand).map((i) => i.def) : [];
 
   return (
     <div className="panel-body locacao">
@@ -450,65 +489,9 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
         />
       )}
 
-      <section className="lib">
-        <div className="section-title">Biblioteca</div>
-        <input className="search" type="search" placeholder="Buscar componente…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {COMPONENT_GROUPS.map((g) => {
-          const items = palette.filter((i) => i.def.group === g);
-          if (!items.length && !caixaVisible(g)) return null;
-          return (
-            <div key={g} className="lib-group">
-              <div className="lib-group-title">{g}</div>
-              <div className="lib-grid">
-                {caixaVisible(g) && (
-                  <div className="lib-item-wrap">
-                    <button
-                      className={`lib-item ${caixa === g ? "on" : ""}`}
-                      onClick={() => selectCaixa(caixa === g ? null : g)}
-                      title="Caixa 4×2 ou 4×4 (ou condulete) com os módulos: escolha abaixo"
-                    >
-                      <span className="swatch" style={{ background: DISCIPLINE_BY_ID[g === CAIXA_TELECOM_GROUP ? "telecom" : "eletrica"].color }} />
-                      <span className="grow">{CAIXA_LABEL[g]}</span>
-                      <span className="muted small">4×2 · 4×4</span>
-                    </button>
-                  </div>
-                )}
-                {items.map(({ def: c, alternatives }) => (
-                  <div key={c.id} className="lib-item-wrap">
-                    <button className={`lib-item ${componentId === c.id ? "on" : ""}`} onClick={() => selectComponent(componentId === c.id ? null : c.id)} title={`${c.label} · ${MOUNTING_LABEL[c.mounting]}${c.brand ? ` · ${c.brand}` : ""}`}>
-                      <span className="swatch" style={{ background: DISCIPLINE_BY_ID[c.discipline].color }} />
-                      <span className="grow">
-                        {c.label}
-                        {c.brand && <span className="muted small"> · {c.brand}</span>}
-                      </span>
-                      {c.source && <span className="tag-revit">{c.source.kind === "ifc" ? "IFC" : "Revit"}</span>}
-                      <span className="muted small">{c.mounting === "parede" ? `${c.defaultHeight}` : MOUNTING_LABEL[c.mounting].split(" ")[0]}</span>
-                    </button>
-                    {alternatives.length > 1 && (
-                      <select
-                        className="lib-alt"
-                        title="Elementos equivalentes: qual usar neste projeto"
-                        value={c.id}
-                        onChange={(e) => {
-                          const k = funcaoKey(c);
-                          if (k) store.setChoices((ch) => ({ ...ch, variants: { ...ch.variants, [k]: e.target.value } }));
-                          if (componentId === c.id) selectComponent(e.target.value);
-                        }}
-                      >
-                        {alternatives.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {alternativeLabel(a, alternatives)}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </section>
+      {!def && !movingPoint && selectedPoints.length === 0 && (
+        <div className="muted small place-hint">Escolha o elemento a locar na faixa de opções (ou em Biblioteca, para as famílias importadas).</div>
+      )}
 
       {def && (
         <section className="card place-config">
@@ -570,6 +553,35 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
             </div>
           )}
           <div className="form-grid">
+            {brands.length > 1 && (
+              <label title="Fabricante adotado no projeto para este grupo. Elementos sem fabricante: Padrão.">
+                Fabricante
+                <select value={curBrand} onChange={(e) => chooseBrand(e.target.value)}>
+                  {brands.map((b) => (
+                    <option key={b}>{b}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {sameBrand.length > 1 && (
+              <label title="Elementos equivalentes do mesmo fabricante">
+                Elemento
+                <select
+                  value={def.id}
+                  onChange={(e) => {
+                    const k = funcaoKey(def);
+                    if (k) store.setChoices((ch) => ({ ...ch, variants: { ...ch.variants, [k]: e.target.value } }));
+                    selectComponent(e.target.value);
+                  }}
+                >
+                  {sameBrand.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {alternativeLabel(a, sameBrand)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {def.mounting === "teto" && ceiling.ref !== "laje" && (
               <label>
                 {ceiling.ref === "forro" ? "Altura do forro (m)" : "Altura do fundo (m)"}
@@ -631,7 +643,7 @@ export function LocacaoPanel({ model, fileName, store, viewer, elementById, sele
                 {p.unit ? ` (${p.unit})` : ""}
                 {p.options ? (
                   <select value={String(params[p.name] ?? p.default)} onChange={(e) => setParams(withLinked(def, params, p.name, e.target.value))}>
-                    {p.options.map((o) => (
+                    {(brands.length > 1 && branded?.name === p.name ? p.options.filter((o) => optionBrandIn(def, String(o)) === curBrand) : p.options).map((o) => (
                       <option key={o}>{o}</option>
                     ))}
                   </select>
