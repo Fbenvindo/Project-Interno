@@ -23,6 +23,7 @@ import type { ArchElement } from "../../../core/arch";
 import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
 import { realignAll, type BasePoint } from "../../../core/dxf/basePoint";
+import { ELETRICA_EXTERNA_VAZIA, type EletricaExterna } from "../../../core/eletricaExterna";
 import { EMPTY_GROUPS, syncGroupTransforms, type GroupData } from "../../../core/groups";
 import { collapseUnits, expandUnits } from "../../../core/unidadeVirtual";
 
@@ -68,6 +69,8 @@ interface ProjectState {
   spaceZones?: Record<string, SpaceZone>;
   /** Peças hidráulicas da arquitetura substituídas (correspondência e vínculos). */
   archFixtures?: PecasArquitetura;
+  /** Pontos elétricos de arquivos externos: grupos (elemento do app) e vínculos. */
+  eletricaExterna?: EletricaExterna;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -255,6 +258,10 @@ export function usePointsStore() {
   const setChoices = useCallback((fn: (c: ProjectChoices) => ProjectChoices) => commit((cur) => ({ ...cur, choices: fn(cur.choices) })), [commit]);
 
   /** Substitui todo o projeto e zera o histórico (abrir arquivo ou novo modelo). */
+  const setEletricaExterna = useCallback(
+    (fn: (s: EletricaExterna) => EletricaExterna) => commit((cur) => ({ ...cur, eletricaExterna: fn(cur.eletricaExterna ?? ELETRICA_EXTERNA_VAZIA) })),
+    [commit],
+  );
   const setArchFixtures = useCallback(
     (fn: (s: PecasArquitetura) => PecasArquitetura) => commit((cur) => ({ ...cur, archFixtures: fn(cur.archFixtures ?? PECAS_ARQ_VAZIO) })),
     [commit],
@@ -315,6 +322,8 @@ export function usePointsStore() {
       stamp: h.present.stamp ?? NO_STAMP,
       spaceZones: h.present.spaceZones ?? NO_ZONES,
       archFixtures: h.present.archFixtures ?? PECAS_ARQ_VAZIO,
+      eletricaExterna: h.present.eletricaExterna ?? ELETRICA_EXTERNA_VAZIA,
+      setEletricaExterna,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,
@@ -358,7 +367,7 @@ export function usePointsStore() {
       undo,
       redo,
     }),
-    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setBasePoint, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
+    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setBasePoint, setFloorMap, setStamp, setSpaceZones, setArchFixtures, setEletricaExterna, reset, markSaved, undo, redo],
   );
 }
 

@@ -90,6 +90,7 @@ export type ToolSpec =
   | { kind: "arq"; elem: ArchKind; structural?: boolean }
   | { kind: "gestao" }
   | { kind: "fundos" }
+  | { kind: "externos" }
   | { kind: "programa"; section: "tipos" | "ambientes" };
 
 export type Tool = ToolSpec & { n: number };
@@ -358,6 +359,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
         { key: "vinculos", label: "Vínculos IFC", icon: "vinculo", tool: { kind: "vinculos" }, needsModel: true },
         { key: "coordenadas", label: "Coordenadas", icon: "coordenadas", tool: { kind: "coordenadas" }, needsModel: true },
         { key: "fundos", label: "Fundos DWG", icon: "planta", tool: { kind: "fundos" }, needsModel: true },
+        { key: "externos", label: "Pontos externos", icon: "tomada", tool: { kind: "externos" }, needsModel: true },
       ],
     },
     {

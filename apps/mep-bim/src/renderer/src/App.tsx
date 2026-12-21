@@ -9,6 +9,9 @@ import { meshesOfChunks } from "../../ifc/meshChunks";
 import { cancelIfcLoad, loadIfcModel, modelCacheEnabled, warmIfcWorker } from "./ifc/ifcLoader";
 import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/planBaseStore";
 import { idsSubstituidos } from "../../core/hidr/substituicao";
+import { ifcSubstituidos } from "../../core/eletricaExterna";
+import { ExternosPanel } from "./externos/ExternosPanel";
+import type { PlanTool } from "./planta/planTool";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
 import { addToRule, annotationOn, setAnnotation, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
 import { HideSelectionBar, VisibilityEditor, type VisibilityCatalog } from "./shell/VisibilityEditor";
@@ -180,6 +183,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
+  externos: "Tomadas, interruptores e força de IFC e DWG externos trocados pelos elementos do app",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
 
@@ -477,9 +481,9 @@ export function App() {
   }, [allElements, fedLinks, modelOf, fileName, planModel?.grids, model?.grids]);
   /** Ids ocultos numa vista (regras da vista e gerais). */
   const fixtureRule = useMemo<HideRules | null>(() => {
-    const ids = idsSubstituidos(allElements, store.archFixtures, store.points);
+    const ids = [...idsSubstituidos(allElements, store.archFixtures, store.points), ...ifcSubstituidos(allElements, store.eletricaExterna, store.points)];
     return ids.length ? { elements: ids.map(elementKey) } : null;
-  }, [allElements, store.archFixtures, store.points]);
+  }, [allElements, store.archFixtures, store.eletricaExterna, store.points]);
   const hiddenFor = useCallback((v: ViewDef | null) => hiddenIds(allElements, modelOf, store.visibility, v?.hidden, fixtureRule), [allElements, modelOf, store.visibility, fixtureRule]);
   /** Ids transparentes numa vista (regras da vista e gerais). */
   const ghostFor = useCallback((v: ViewDef | null) => ghostIds(allElements, store.visibility, v?.hidden), [allElements, store.visibility]);
@@ -1441,7 +1445,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, basePoint: store.basePoint, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, basePoint: store.basePoint, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures, eletricaExterna: store.eletricaExterna }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2208,7 +2212,8 @@ export function App() {
     // Enquadra o que se vai indicar: o modelo (ponto base) ou o DWG (alinhamento).
     setTimeout(() => setFitSignal((n) => n + 1), 120);
   }, []);
-  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : null;
+  const [extTool, setExtTool] = useState<PlanTool | null>(null);
+  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" ? extTool : null;
 
   // Medição no 3D: cliques no modelo (com encaixe), Enter ou duplo clique encerra.
   const measuring3d = tool.kind === "desenho" && isMeasureCmd(tool.cmd) && view === "3d";
@@ -2796,6 +2801,18 @@ export function App() {
             editing={groupEdit}
             onEdit={startGroupEdit}
             onMessage={files.setMessage}
+          />
+        );
+      case "externos":
+        return (
+          <ExternosPanel
+            model={model}
+            elements={allElements}
+            store={store}
+            storey={activeViewDef?.storey ?? storey}
+            onTool={setExtTool}
+            onMessage={files.setMessage}
+            onSelectPoints={selectPoints}
           />
         );
       case "fundos":

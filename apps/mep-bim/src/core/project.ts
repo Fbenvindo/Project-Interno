@@ -18,6 +18,7 @@ import { readArch, writeArch, type ArchElement } from "./arch";
 import { EMPTY_CDE, EMPTY_CODING, type CdeData } from "./cde";
 import type { GeorefSettings } from "./georef";
 import type { BasePoint } from "./dxf/basePoint";
+import { eletricaExternaVazia, lerEletricaExterna, type EletricaExterna } from "./eletricaExterna";
 import { refsFromFile, refsToFile, syncDraftIds, type DraftEntity } from "./draft";
 import { migrateViews, type ViewDef } from "./views";
 import type { SheetDef } from "./viewDrawing";
@@ -83,6 +84,8 @@ export interface ProjectData {
   spaceZones?: Record<string, SpaceZone>;
   /** Peças hidráulicas da arquitetura substituídas pelas do app (correspondência e vínculos). */
   archFixtures?: PecasArquitetura;
+  /** Pontos elétricos de arquivos externos. */
+  eletricaExterna?: EletricaExterna;
 }
 
 interface StoredCircuit {
@@ -140,6 +143,7 @@ export interface ProjectFile extends LocacaoFile {
   carimbo?: Record<string, unknown>;
   zonasAmbientes?: Record<string, unknown>;
   pecasArquitetura?: unknown;
+  pontosExternos?: unknown;
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   grupos?: StoredGroups;
@@ -205,6 +209,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.stamp && Object.values(data.stamp).some((v) => v) ? { carimbo: data.stamp } : {}),
     ...(data.spaceZones && Object.keys(data.spaceZones).length ? { zonasAmbientes: data.spaceZones } : {}),
     ...(!pecasArquiteturaVazia(data.archFixtures) ? { pecasArquitetura: data.archFixtures } : {}),
+    ...(!eletricaExternaVazia(data.eletricaExterna) ? { pontosExternos: data.eletricaExterna } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
     ...(() => {
       const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
@@ -295,6 +300,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
         ? (Object.fromEntries(Object.entries(file.zonasAmbientes).filter(([, v]) => v === "seca" || v === "molhada" || v === "externa")) as Record<string, SpaceZone>)
         : {},
     archFixtures: lerPecasArquitetura(file.pecasArquitetura),
+    eletricaExterna: lerEletricaExterna(file.pontosExternos),
     stamp: file.carimbo && typeof file.carimbo === "object" ? Object.fromEntries(Object.entries(file.carimbo).filter(([, v]) => typeof v === "string")) : {},
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };

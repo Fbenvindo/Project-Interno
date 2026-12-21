@@ -144,6 +144,7 @@ export function rescaleUnderlay(u: Underlay, unitToM: number): Underlay {
     lines: u.lines.map((ln) => ({ ...ln, p: ln.p.map(r) })),
     texts: u.texts.map((t) => ({ ...t, p: rp(t.p), h: r(t.h) })),
     ...(u.ref ? { ref: { a: rp(u.ref.a), b: rp(u.ref.b) } } : {}),
+    ...(u.inserts ? { inserts: u.inserts.map((i) => ({ ...i, p: rp(i.p) })) } : {}),
   };
 }
 
