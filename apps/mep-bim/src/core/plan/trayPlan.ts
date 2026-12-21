@@ -7,6 +7,7 @@
 // que chegam na bandeja param na parede dela, com a saída lateral.
 
 import { RUN_TYPE_BY_ID, segmentElementId, type Fitting, type Run } from "../runs";
+import { buswaySpec } from "../busway3d";
 import { trayNeck, trayPieceRadius, trayReducerLength, traySegments } from "../bandejamento";
 import type { DuctLayout } from "../ductLayout";
 import { ductBendRadius, ductBranchShape, ductModelOf, ductReducerLength, isDuctRun } from "../dutos";
@@ -601,6 +602,26 @@ export function trayPlan(input: TrayPlanInput): {
       });
       for (const j of joints) jointAcross(r, j.p, j.d, w);
       const V = r.vertices;
+      if (spec.fam === "busway") {
+        // Junções entre elementos (comprimento do fabricante), contadas desde o início do barramento,
+        // como no 3D; longe das peças (cotovelos e tês) nos vértices internos.
+        const E = buswaySpec(r).line.elemento;
+        let acc = 0;
+        for (let i = 0; i < h.i0; i++) acc += Math.hypot(V[i + 1][0] - V[i][0], V[i + 1][1] - V[i][1], V[i + 1][2] - V[i][2]);
+        for (let i = h.i0; i < h.i1; i++) {
+          const a = plan(V[i]);
+          const b = plan(V[i + 1]);
+          const L = Math.hypot(V[i + 1][0] - V[i][0], V[i + 1][1] - V[i][1], V[i + 1][2] - V[i][2]);
+          const d = norm(sub(b, a));
+          const keep0 = i > 0 ? w / 2 + spec.collar + 0.1 : 0.1;
+          const keep1 = i + 1 < V.length - 1 ? w / 2 + spec.collar + 0.1 : 0.1;
+          for (let sAbs = Math.ceil((acc + 1e-3) / E) * E; sAbs < acc + L; sAbs += E) {
+            const t = sAbs - acc;
+            if (t > keep0 && t < L - keep1) jointAcross(r, add(a, mul(d, t)), d, w);
+          }
+          acc += L;
+        }
+      }
       for (const [vert, e0, e1, up] of [
         [isVertical(h.i0 - 1), 0, 1, h.i0 > 0 && V[h.i0 - 1][1] > V[h.i0][1]],
         [isVertical(h.i1), axis.length - 1, axis.length - 2, h.i1 + 1 < V.length && V[h.i1 + 1][1] > V[h.i1][1]],
@@ -663,7 +684,23 @@ export function trayPlan(input: TrayPlanInput): {
     if (!br || !host || familyOf(br) !== familyOf(host)) continue;
     const X = plan(f.position);
     const bch = (chainsOf.get(br.id) ?? []).find((c) => near2(c.axis[0], X) || near2(c.axis[c.axis.length - 1], X));
-    if (!bch) continue;
+    if (!bch) {
+      // Barramento: tê vertical (o ramal sobe/desce do principal): junções da peça no principal.
+      if (familyOf(host) === "busway" && familyOf(br) === "busway")
+        for (const c of chainsOf.get(host.id) ?? [])
+          for (let i = 0; i + 1 < c.axis.length; i++) {
+            const a = c.axis[i];
+            const e = sub(c.axis[i + 1], a);
+            const L = len(e);
+            if (L < 1e-6) continue;
+            const t = ((X[0] - a[0]) * e[0] + (X[1] - a[1]) * e[1]) / (L * L);
+            if (t < -1e-6 || t > 1 + 1e-6 || len(sub(add(a, mul(e, t)), X)) > 2e-3) continue;
+            const d = mul(e, 1 / L);
+            const k = Math.max(br.size.width, br.size.height) / 2000 + bandSpec(br).collar;
+            for (const sg of [-1, 1]) jointAcross(host, add(X, mul(d, sg * k)), d, host.size.width / 1000);
+          }
+      continue;
+    }
     const bseq = near2(bch.axis[0], X) ? bch.axis : [...bch.axis].reverse();
     const db = norm(sub(bseq[1], bseq[0]));
     let dh: P2 | null = null;

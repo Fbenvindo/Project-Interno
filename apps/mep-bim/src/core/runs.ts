@@ -673,6 +673,7 @@ export interface Fitting {
 }
 
 const isTrayType = (typeId: string) => RUN_TYPE_BY_ID[typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
+const isBuswayType = (typeId: string) => RUN_TYPE_BY_ID[typeId]?.segmentPredefined === "BUSBARSEGMENT";
 
 /** Tipo IFC da conexão (curva, tê, cruzeta, redução, terminal). */
 export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">): string {
@@ -804,7 +805,11 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: r.size,
         typeId: r.typeId,
         system: r.system,
-        label: tray ? trayFittingLabel(r, tray) : `Curva ${rounded}°`,
+        label: tray
+          ? trayFittingLabel(r, tray)
+          : isBuswayType(r.typeId)
+            ? `Cotovelo ${Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5 ? "vertical" : "horizontal"} ${rounded}°`
+            : `Curva ${rounded}°`,
         tray,
         ...(secondHalf ? { secondary: true } : {}),
       });
@@ -880,6 +885,28 @@ export function runFittings(runs: Run[]): Fitting[] {
           continue;
         }
       }
+      // Barramento blindado: tê horizontal ou vertical e cruzeta (dois ramais opostos no mesmo ponto).
+      let busLabel: string | null = null;
+      if (isBuswayType(r.typeId) && isBuswayType(host.typeId)) {
+        const hs = runSegments(host)[hit.segmentIndex];
+        const e = norm(sub(hs.end, hs.start));
+        const next = r.vertices[ei === 0 ? 1 : nv - 2];
+        const away = norm(sub(next, end));
+        const vertical = Math.abs(e[1]) > 0.5 || Math.abs(away[1]) > 0.5;
+        const twin =
+          !vertical &&
+          loc.endsAt(end, 0.005).find((o) => {
+            if (o.id === r.id || o.id === host.id || !isBuswayType(o.typeId) || o.vertices.length < 2) return false;
+            const k = distance(o.vertices[0], end) < 0.005 ? 0 : distance(o.vertices[o.vertices.length - 1], end) < 0.005 ? o.vertices.length - 1 : -1;
+            if (k < 0) return false;
+            return dot(norm(sub(o.vertices[k === 0 ? 1 : k - 1], o.vertices[k])), away) < -0.9;
+          });
+        busLabel = twin ? "Cruzeta horizontal" : `Tê ${vertical ? "vertical" : "horizontal"}`;
+        if (twin && twin.id < r.id) {
+          out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: busLabel, secondary: true, hostId: host.id });
+          continue;
+        }
+      }
       out.push({
         runId: r.id,
         index: j++,
@@ -889,7 +916,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: host.size,
         typeId: host.typeId,
         system: host.system,
-        label: tray ? trayFittingLabel(host, tray) : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
+        label: tray ? trayFittingLabel(host, tray) : busLabel ? busLabel : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
         tray,
         hostId: host.id,
       });
