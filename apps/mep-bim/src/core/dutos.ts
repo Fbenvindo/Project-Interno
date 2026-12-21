@@ -26,7 +26,23 @@ export const DUCT_PARAM = {
   curva: "Curva",
   derivacao: "Derivação",
   painel: "Painel MPU (mm)",
+  reducao: "Redução",
+  face: "Face reta da redução",
 } as const;
+
+export type DuctReducer = "concentrica" | "excentrica";
+/** Face reta da redução excêntrica, olhando no sentido do ar (do maior para o menor). */
+export type DuctFlat = "topo" | "fundo" | "esquerda" | "direita";
+export const DUCT_REDUCER_LABEL: Record<DuctReducer, string> = {
+  concentrica: "Concêntrica",
+  excentrica: "Excêntrica",
+};
+export const DUCT_FLAT_LABEL: Record<DuctFlat, string> = {
+  topo: "Em cima (alinhada pelo topo)",
+  fundo: "Embaixo (alinhada pelo fundo)",
+  esquerda: "À esquerda (no sentido do ar)",
+  direita: "À direita (no sentido do ar)",
+};
 
 export type DuctCurve = "raio" | "raio-curto" | "veios";
 export type DuctBranch = "boca-de-lobo" | "te" | "divisao";
@@ -59,6 +75,8 @@ export interface DuctModel {
   curva: DuctCurve;
   derivacao: DuctBranch;
   painel: 10 | 20 | 30;
+  reducao: DuctReducer;
+  face: DuctFlat;
 }
 
 export function ductModelOf(
@@ -71,6 +89,8 @@ export function ductModelOf(
   const curva = String(p[DUCT_PARAM.curva] ?? "") as DuctCurve;
   const der = String(p[DUCT_PARAM.derivacao] ?? "") as DuctBranch;
   const painel = Number(p[DUCT_PARAM.painel]);
+  const red = String(p[DUCT_PARAM.reducao] ?? "") as DuctReducer;
+  const face = String(p[DUCT_PARAM.face] ?? "") as DuctFlat;
   const round = kind === "girotubo";
   return {
     kind,
@@ -87,8 +107,13 @@ export function ductModelOf(
     painel: (MPU_PANELS as readonly number[]).includes(painel)
       ? (painel as 10 | 20 | 30)
       : 20,
+    reducao: red in DUCT_REDUCER_LABEL ? red : "concentrica",
+    face: face in DUCT_FLAT_LABEL ? face : "topo",
   };
 }
+
+/** Raio interno da divisão tipo 1 (m): pequeno, junto à parede do principal; o externo = largura do ramal + ele. */
+export const splitInnerRadius = (w4: number) => Math.min(Math.max(0.25 * w4, 0.075), 0.2);
 
 /** Bitolas de chapa (número → espessura, mm). */
 export const GAUGE_MM: Record<string, number> = {

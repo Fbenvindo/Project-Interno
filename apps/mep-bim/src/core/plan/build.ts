@@ -27,6 +27,7 @@ import type { PlanRange } from "./levels";
 import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
 import { isBandRun, isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
 import { isDuctRun } from "../dutos";
+import { ductLayout } from "../ductLayout";
 import { isPipeRun, pipeJoint } from "../juntas";
 import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, modeLabel, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
@@ -831,6 +832,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
     plan,
     real,
     fittings,
+    layout: ductLayout(input.runs),
     colorOf: (r) => (real && isBandRun(r, real) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : (runSystemColor(r)?.color ?? PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline])),
     layerOf: (r) => `${LAYER_PREFIX[RUN_TYPE_BY_ID[r.typeId].discipline]}-TRECHOS`,
     m,

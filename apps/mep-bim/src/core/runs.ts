@@ -689,6 +689,42 @@ export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">):
  */
 const fittingCache = new WeakMap<Run[], Fitting[]>();
 
+/** Direção do trecho saindo da ponta em `p`. */
+function outDir(r: Run, p: Vec3): Vec3 {
+  const v = r.vertices;
+  return distance(v[0], p) < 0.005 ? norm(sub(v[1], v[0])) : norm(sub(v[v.length - 2], v[v.length - 1]));
+}
+
+export interface DuctSplit {
+  /** Principal que chega (o maior), o que segue reto e o ramal. */
+  upstream: Run;
+  through: Run;
+  branch: Run;
+}
+
+/**
+ * Divisão de duto (tipo 1) no ponto `p`: três trechos de duto com ponta ali, dois alinhados (o
+ * principal e o que segue) e o ramal de lado, todos na horizontal. `r` é um deles.
+ */
+export function ductSplitAt(r: Run, p: Vec3, atPoint: Run[]): DuctSplit | null {
+  const runs = [r, ...atPoint.filter((o) => o.id !== r.id && isDuctRun(o) && o.vertices.length >= 2)];
+  if (runs.length !== 3 || r.vertices.length < 2) return null;
+  const dirs = runs.map((o) => outDir(o, p));
+  if (dirs.some((d) => Math.abs(d[1]) > 0.1)) return null;
+  for (let a = 0; a < 3; a++)
+    for (let b = a + 1; b < 3; b++) {
+      if (dot(dirs[a], dirs[b]) > -0.95) continue;
+      const c = 3 - a - b;
+      if (Math.abs(dot(dirs[c], dirs[a])) > 0.5) return null;
+      const A = runs[a];
+      const B = runs[b];
+      const endsHere = (o: Run) => distance(o.vertices[o.vertices.length - 1], p) < 0.005;
+      const upFirst = A.size.width !== B.size.width ? A.size.width > B.size.width : endsHere(A) || !endsHere(B);
+      return { upstream: upFirst ? A : B, through: upFirst ? B : A, branch: runs[c] };
+    }
+  return null;
+}
+
 /** Dutos (qualquer construção) e tubulações do mesmo tipo levam redução entre bitolas diferentes. */
 export function reducibleWith(a: Pick<Run, "typeId" | "size">, b: Pick<Run, "typeId" | "size">): boolean {
   if (a.size.label === b.size.label && a.typeId === b.typeId) return false;
@@ -754,6 +790,15 @@ export function runFittings(runs: Run[]): Fitting[] {
       // Só une redes do mesmo grupo (ex.: eletroduto em eletroduto).
       if (hostType.segmentType !== type.segmentType) continue;
       const isHostEnd = distance(hit.point, host.vertices[0]) < 0.005 || distance(hit.point, host.vertices[host.vertices.length - 1]) < 0.005;
+      if (isHostEnd && isDuctRun(r)) {
+        // Dutos: três pontas no mesmo ponto (o principal termina, outro segue reto e um sai de lado) = divisão (tipo 1).
+        const sp = ductSplitAt(r, end, loc.endsAt(end, 0.005));
+        if (sp) {
+          if (sp.branch.id === r.id)
+            out.push({ runId: r.id, index: j++, kind: "te", position: end, angle: 90, size: sp.upstream.size, typeId: sp.upstream.typeId, system: sp.upstream.system, label: `Divisão ${sp.upstream.size.label} → ${sp.through.size.label} + ${r.size.label}`, hostId: sp.upstream.id });
+          continue;
+        }
+      }
       if (isHostEnd) {
         // Ponta com ponta: emenda; entre bandejas de larguras diferentes, redução (do lado da menor).
         if (trayRun && isTrayType(host.typeId) && host.typeId === r.typeId) {

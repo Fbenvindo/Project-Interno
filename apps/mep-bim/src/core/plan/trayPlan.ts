@@ -8,6 +8,7 @@
 
 import { RUN_TYPE_BY_ID, segmentElementId, type Fitting, type Run } from "../runs";
 import { trayBendRadius } from "../bandejamento";
+import type { DuctLayout } from "../ductLayout";
 import { ductBendRadius, ductBranchShape, ductModelOf, ductReducerLength, isDuctRun } from "../dutos";
 import type { Vec3 } from "../types";
 import { chainSegments, type P2 } from "./section";
@@ -152,6 +153,13 @@ function band(axis: P2[], w: number | number[]): P2[] {
     right.push(sub(axis[i], nv));
   }
   return [...left, ...right.reverse()];
+}
+
+/** Polilinha paralela, a `u` para a esquerda (cantos em meia-esquadria). */
+function offsetPolyline(pts: P2[], u: number): P2[] {
+  const b = band(pts, 2 * Math.abs(u));
+  // band(): os pontos da esquerda vêm primeiro; os da direita, depois (invertidos).
+  return u > 0 ? b.slice(0, pts.length) : b.slice(pts.length).reverse();
 }
 
 function strictlyInside(p: P2, b: TrayBand): boolean {
@@ -357,6 +365,8 @@ export interface TrayPlanInput {
   m: number;
   /** Conexões de todos os trechos (reduções e tês desenhados com as juntas). */
   fittings?: Fitting[];
+  /** Dutos: reduções excêntricas e divisões (deslocamentos e pontas). */
+  layout?: DuctLayout;
 }
 
 /** Medidas de desenho de um trecho em linha dupla (m). */
@@ -485,9 +495,52 @@ export function trayPlan(input: TrayPlanInput): {
       cur.ys.push(B[1]);
     }
     flush();
+    const lay = input.layout;
+    const off = lay?.offset.get(r.id) ?? { u: 0, v: 0 };
+    const tr = lay?.trim.get(r.id) ?? [0, 0];
+    const p0 = plan(r.vertices[0]);
+    const pN = plan(r.vertices[r.vertices.length - 1]);
     for (const h of runs) {
-      const { axis: ax0, joints, miters } = axisWithJoints(h.pts, spec.rc, w, spec.collar);
-      let axis = ax0;
+      let pts = [...h.pts];
+      // Pontas recuadas (ou avançadas) pela divisão tipo 1.
+      const move = (i: number, j: number, t: number) => {
+        const d = norm(sub(pts[j], pts[i]));
+        pts[i] = add(pts[i], mul(d, t));
+      };
+      const atS = near2(pts[0], p0);
+      const atE = near2(pts[pts.length - 1], pN);
+      // Redução na ponta deste trecho (o menor): cone até a seção do maior, com junta nas duas pontas;
+      // na excêntrica o menor fica deslocado e a face reta segue a do maior.
+      for (const f of fittings) {
+        if (f.kind !== "reducao" || f.runId !== r.id) continue;
+        if (lay?.splitFittings.has(`${f.runId}:${f.index}`)) continue;
+        const X = plan(f.position);
+        const atStart = near2(pts[0], X);
+        const atEnd = near2(pts[pts.length - 1], X);
+        if (!atStart && !atEnd) continue;
+        const W = f.size.width / 1000;
+        if (W < w - 1e-6) continue;
+        const Lr0 =
+          spec.fam === "duct"
+            ? ductReducerLength(f.size.width, f.size.height, r.size.width, r.size.height) / 1000
+            : Math.max(0.1, (W - w) / 2);
+        const i0 = atStart ? 0 : pts.length - 1;
+        const i1 = atStart ? 1 : pts.length - 2;
+        const d = norm(sub(pts[i1], pts[i0]));
+        const Lr = Math.min(Lr0, len(sub(pts[i1], pts[i0])) * 0.8);
+        const nL: P2 = [-d[1], d[0]];
+        const uL = atStart ? off.u : -off.u;
+        const P = add(add(X, mul(d, Lr)), mul(nL, uL));
+        const poly: P2[] = [add(X, mul(nL, W / 2)), add(P, mul(nL, w / 2)), sub(P, mul(nL, w / 2)), sub(X, mul(nL, W / 2))];
+        bands.push({ poly, runId: r.id, y: h.y, half: hh, radius: 0, box: bbox(poly), family: spec.fam });
+        jointAcross(r, X, d, W);
+        jointAcross(r, P, d, w);
+        move(i0, i1, Lr);
+      }
+      if (atS && tr[0]) move(0, 1, tr[0]);
+      if (atE && tr[1]) move(pts.length - 1, pts.length - 2, tr[1]);
+      if (off.u) pts = offsetPolyline(pts, off.u);
+      const { axis, joints, miters } = axisWithJoints(pts, spec.rc, w, spec.collar);
       for (const j of joints) jointAcross(r, j.p, j.d, w);
       // Cotovelo reto do duto: a diagonal da meia-esquadria e os veios defletores.
       if (spec.fam === "duct")
@@ -514,36 +567,9 @@ export function trayPlan(input: TrayPlanInput): {
             for (let q = 0; q + 1 < pts.length; q++) marks.push({ run: r, a: pts[q], b: pts[q + 1] });
           }
         }
-      // Redução na ponta deste trecho (o menor): cone até a largura do maior, com junta nas duas pontas.
-      const widths = axis.map(() => w);
-      for (const f of fittings) {
-        if (f.kind !== "reducao" || f.runId !== r.id) continue;
-        const X = plan(f.position);
-        const atStart = near2(axis[0], X);
-        const atEnd = near2(axis[axis.length - 1], X);
-        if (!atStart && !atEnd) continue;
-        const W = f.size.width / 1000;
-        if (W <= w + 1e-6) continue;
-        const Lr0 =
-          spec.fam === "duct"
-            ? ductReducerLength(f.size.width, f.size.height, r.size.width, r.size.height) / 1000
-            : Math.max(0.1, (W - w) / 2);
-        const seq = atStart ? axis : [...axis].reverse();
-        const first = len(sub(seq[1], seq[0]));
-        const Lr = Math.min(Lr0, first * 0.8);
-        const d = norm(sub(seq[1], seq[0]));
-        const P = add(seq[0], mul(d, Lr));
-        const ws = atStart ? widths : [...widths].reverse();
-        const nseq = [seq[0], P, ...seq.slice(1)];
-        const nws = [W, w, ...ws.slice(1)];
-        axis = atStart ? nseq : nseq.reverse();
-        widths.splice(0, widths.length, ...(atStart ? nws : nws.reverse()));
-        jointAcross(r, seq[0], d, W);
-        jointAcross(r, P, d, w);
-      }
       axes.push({ run: r, axis });
       chainsOf.set(r.id, [...(chainsOf.get(r.id) ?? []), { axis, y: h.y }]);
-      const poly = band(axis, widths);
+      const poly = band(axis, w);
       bands.push({
         poly,
         runId: r.id,
@@ -560,6 +586,7 @@ export function trayPlan(input: TrayPlanInput): {
   const teePatches: TrayBand[] = [];
   for (const f of fittings) {
     if (f.kind !== "te" || f.hostId == null) continue;
+    if (input.layout?.splitFittings.has(`${f.runId}:${f.index}`)) continue;
     const br = byRun.get(f.runId);
     const host = byRun.get(f.hostId);
     if (!br || !host || familyOf(br) !== familyOf(host)) continue;
@@ -627,6 +654,31 @@ export function trayPlan(input: TrayPlanInput): {
       jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
     }
     jointAcross(br, add(H, mul(db, Math.max(up, down, 0.05))), db, wb);
+  }
+
+  // Divisão tipo 1: o principal se divide no que segue reto (alinhado pela parede oposta) e no ramal,
+  // que sai em curva (raio interno pequeno junto à parede, externo = largura do ramal + ele).
+  for (const S of input.layout?.splits ?? []) {
+    const up = byRun.get(S.upstream.id);
+    const br = byRun.get(S.branch.id);
+    const th = byRun.get(S.through.id);
+    if (!up || !br || !th) continue;
+    const X = plan(S.X);
+    const ex = norm(sub(plan([S.X[0] + S.dh[0], S.X[1], S.X[2] + S.dh[2]]), X));
+    const ey = norm(sub(plan([S.X[0] + S.n[0], S.X[1], S.X[2] + S.n[2]]), X));
+    const L = (x: number, y: number): P2 => add(add(X, mul(ex, x)), mul(ey, y));
+    const C: [number, number] = [-S.W4 / 2 - S.ri, S.W1 / 2 + S.ri];
+    const arc = (r0: number, a0: number, a1: number) =>
+      Array.from({ length: 13 }, (_, k) => {
+        const t = a0 + ((a1 - a0) * k) / 12;
+        return L(C[0] + r0 * Math.cos(t), C[1] + r0 * Math.sin(t));
+      });
+    const poly = [...arc(S.ri, -Math.PI / 2, 0), ...arc(S.Ro, 0, -Math.PI / 2)];
+    bands.push({ poly, runId: br.id, y: S.X[1], half: br.size.height / 2000, radius: 0, box: bbox(poly), family: "duct" });
+    const xs = -S.W4 / 2 - S.ri;
+    jointAcross(up, L(xs, 0), ex, S.W1);
+    jointAcross(br, L(0, S.W1 / 2 + S.ri), ey, S.W4);
+    jointAcross(th, L(S.W4 / 2, -S.W1 / 2 + S.W3 / 2), ex, S.W3);
   }
 
   const all = [...bands, ...filletPatches(bands), ...teePatches];

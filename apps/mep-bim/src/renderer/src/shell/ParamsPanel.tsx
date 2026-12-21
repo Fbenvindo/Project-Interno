@@ -2,7 +2,7 @@
 // (Restrições, disciplina, Dimensões, Identidade, Dados IFC) editáveis para os
 // objetos criados no app e somente leitura para os elementos do IFC.
 import { JOINT_PARAM, PIPE_JOINT_LABEL, isPipeRun, pipeJoint, type PipeJoint } from "../../../core/juntas";
-import { DUCT_BRANCH_LABEL, DUCT_CURVE_LABEL, DUCT_KIND_LABEL, DUCT_MODULE, DUCT_PARAM, DUCT_PRESSURES, MPU_PANELS, ductBendRadius, ductKindOf, ductModelOf, ductSheet } from "../../../core/dutos";
+import { DUCT_FLAT_LABEL, DUCT_REDUCER_LABEL, DUCT_BRANCH_LABEL, DUCT_CURVE_LABEL, DUCT_KIND_LABEL, DUCT_MODULE, DUCT_PARAM, DUCT_PRESSURES, MPU_PANELS, ductBendRadius, ductKindOf, ductModelOf, ductSheet } from "../../../core/dutos";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { allowedModes, applyInstall, boxIndexOf, defaultInstallFor, DEFAULT_INSTALL, isConduitRun, isConduitType, modeLabel, runFloorProbeY, typeAllowed, withCeilingClearance, type ConduitInstall, type InstallMode } from "../../../core/conduits";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
@@ -698,7 +698,7 @@ function DuctRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
   const kind = models[0].kind;
   const round = kind === "girotubo";
   const opts = <T extends string>(labels: Record<T, string>, skip: T[] = []) => (Object.keys(labels) as T[]).filter((k) => !skip.includes(k)).map((k): [string, string] => [k, labels[k]]);
-  const cell = (key: "pressao" | "curva" | "derivacao" | "painel", options: [string, string][]) => {
+  const cell = (key: "pressao" | "curva" | "derivacao" | "painel" | "reducao" | "face", options: [string, string][]) => {
     const c = common(models, (m) => String(m[key]));
     return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(DUCT_PARAM[key], v)} />;
   };
@@ -719,6 +719,8 @@ function DuctRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
         <RO>{radius.varies ? VARIES : radius.value}</RO>
       </Row>
       <Row label="Derivação">{cell("derivacao", opts(DUCT_BRANCH_LABEL))}</Row>
+      <Row label="Redução">{cell("reducao", opts(DUCT_REDUCER_LABEL))}</Row>
+      {models.some((m) => m.reducao === "excentrica") && <Row label="Face reta">{cell("face", opts(DUCT_FLAT_LABEL))}</Row>}
       <Row label="Módulo (m)">
         <RO>{DUCT_MODULE[kind].toFixed(2).replace(".", ",")}</RO>
       </Row>

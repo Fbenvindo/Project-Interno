@@ -17,6 +17,7 @@ import {
 } from "./dutos";
 import { add, cross, dot, hexRgb, len, mul, norm, sub } from "./conduit3d";
 import { floorNormals } from "./tray3d";
+import { ductLayout } from "./ductLayout";
 import type { Vec3 } from "./types";
 
 type RGB = [number, number, number];
@@ -163,6 +164,7 @@ export function ductModels(runs: Run[]): DuctModels {
   }
   const byId = new Map(runs.map((r) => [r.id, r]));
   const fits = runFittings(runs);
+  const lay = ductLayout(runs);
   for (const run of ducts) {
     const model = ductModelOf(run)!;
     const shape = shapeOf(model.kind);
@@ -185,25 +187,26 @@ export function ductModels(runs: Run[]): DuctModels {
     const pieces: DuctPiece[] = [];
     const angles = anglesFor([{ shape, w: W, h: H }]);
     const pts = outline(shape, W, H, angles);
-    const ring = (p: Vec3, k: number, o: Vec3, pp = pts): Ring => ({
-      p: sub(p, o),
+    // Eixo deslocado (redução excêntrica, trecho que segue da divisão): `u` à esquerda, `v` para cima.
+    const off = lay.offset.get(run.id) ?? { u: 0, v: 0 };
+    const shiftBy = (U: Vec3, N: Vec3): Vec3 => add(mul(U, -off.u * 1000), mul(N, off.v * 1000));
+    const ring = (p: Vec3, k: number, o: Vec3, pp = pts, centered = false): Ring => ({
+      p: sub(centered ? p : add(p, shiftBy(Us[k], Ns[k])), o),
       U: Us[k],
       N: Ns[k],
       pts: pp,
     });
-    const jointRing = (m: MeshBuilder, c: Vec3, k: number, o: Vec3) => {
+    const jointRing = (m: MeshBuilder, c: Vec3, k: number, o: Vec3, dims?: { shape: Shape; w: number; h: number }) => {
       const J = JOINT[model.kind];
-      const ang = anglesFor([
-        { shape, w: W, h: H },
-        { shape, w: W + 2 * J.out, h: H + 2 * J.out },
-      ]);
-      const big = outline(shape, W + 2 * J.out, H + 2 * J.out, ang);
+      const sec = dims ?? { shape, w: W, h: H };
+      const ang = anglesFor([sec, { ...sec, w: sec.w + 2 * J.out, h: sec.h + 2 * J.out }]);
+      const big = outline(sec.shape, sec.w + 2 * J.out, sec.h + 2 * J.out, ang);
       const d = dirs[k];
       sweep(
         m,
         [
-          ring(sub(c, mul(d, J.thick / 2)), k, o, big),
-          ring(add(c, mul(d, J.thick / 2)), k, o, big),
+          ring(sub(c, mul(d, J.thick / 2)), k, o, big, !!dims),
+          ring(add(c, mul(d, J.thick / 2)), k, o, big, !!dims),
         ],
         jc,
         true,
@@ -245,7 +248,8 @@ export function ductModels(runs: Run[]): DuctModels {
       trim[i] = t;
       R[i] = rc;
     }
-    const startTrim = [0, 0];
+    const lt = lay.trim.get(run.id) ?? [0, 0];
+    const startTrim = [lt[0] * 1000, lt[1] * 1000];
     const endPieces: {
       end: 0 | 1;
       build: (m: MeshBuilder, o: Vec3) => void;
@@ -255,6 +259,7 @@ export function ductModels(runs: Run[]): DuctModels {
     }[] = [];
     for (const f of own) {
       if (f.kind !== "reducao" && f.kind !== "te") continue;
+      if (lay.splitFittings.has(`${f.runId}:${f.index}`)) continue;
       const P = mul(f.position, 1000);
       const endAt =
         len(sub(P, v[0])) < 5 ? 0 : len(sub(P, v[n - 1])) < 5 ? 1 : -1;
@@ -284,12 +289,12 @@ export function ductModels(runs: Run[]): DuctModels {
             sweep(
               m,
               [
-                ring(P, k, o, outline(hshape, hW, hH, ang)),
+                ring(P, k, o, outline(hshape, hW, hH, ang), true),
                 ring(add(P, mul(d, Lr)), k, o, outline(shape, W, H, ang)),
               ],
               color,
             );
-            jointRing(m, P, k, o);
+            jointRing(m, P, k, o, { shape: hshape, w: hW, h: hH });
             jointRing(m, add(P, mul(d, Lr)), k, o);
           },
         });
@@ -415,12 +420,9 @@ export function ductModels(runs: Run[]): DuctModels {
           for (let q = 0; q <= steps; q++) {
             const f = (theta * q) / steps;
             const p = add(C, rot(sub(b, C), bin, f));
-            rings.push({
-              p: sub(p, co),
-              U: rot(Us[j - 1], bin, f),
-              N: rot(Ns[j - 1], bin, f),
-              pts,
-            });
+            const U = rot(Us[j - 1], bin, f);
+            const N = rot(Ns[j - 1], bin, f);
+            rings.push({ p: sub(add(p, shiftBy(U, N)), co), U, N, pts });
           }
           sweep(cm, rings, color);
           if (shape !== "rect") {
@@ -435,8 +437,8 @@ export function ductModels(runs: Run[]): DuctModels {
               sweep(
                 cm,
                 [
-                  { p: sub(sub(p, mul(tg, 6)), co), U, N, pts: fine },
-                  { p: sub(add(p, mul(tg, 6)), co), U, N, pts: fine },
+                  { p: sub(add(sub(p, mul(tg, 6)), shiftBy(U, N)), co), U, N, pts: fine },
+                  { p: sub(add(add(p, mul(tg, 6)), shiftBy(U, N)), co), U, N, pts: fine },
                 ],
                 jc,
               );
@@ -460,6 +462,39 @@ export function ductModels(runs: Run[]): DuctModels {
             mesh: cm.build(),
           });
       }
+    }
+    // Divisão tipo 1 (este é o ramal): a curva do ramal saindo da faixa de cima do principal.
+    for (const S of lay.splits) {
+      if (S.branch.id !== run.id) continue;
+      const X = mul(S.X, 1000);
+      const [W1, W3, W4, ri] = [S.W1 * 1000, S.W3 * 1000, S.W4 * 1000, S.ri * 1000];
+      const up: Vec3 = [0, 1, 0];
+      const U0 = norm(cross(S.dh, up));
+      const kx = norm(cross(S.dh, S.n));
+      const rc = ri + W4 / 2;
+      const S0 = add(add(X, mul(S.dh, -(W4 / 2 + ri))), mul(S.n, W1 / 2 - W4 / 2));
+      const C3 = add(S0, mul(S.n, rc));
+      const m = new MeshBuilder();
+      const rings: Ring[] = [];
+      for (let q = 0; q <= 12; q++) {
+        const f = (Math.PI / 2) * (q / 12);
+        rings.push({ p: sub(add(C3, rot(sub(S0, C3), kx, f)), X), U: rot(U0, kx, f), N: up, pts });
+      }
+      sweep(m, rings, color);
+      const J = JOINT[model.kind];
+      const flange = (c: Vec3, d: Vec3, U: Vec3, w: number, h: number) => {
+        const sec = { shape, w, h };
+        const ang = anglesFor([sec, { ...sec, w: w + 2 * J.out, h: h + 2 * J.out }]);
+        const big = outline(shape, w + 2 * J.out, h + 2 * J.out, ang);
+        sweep(m, [
+          { p: sub(sub(c, mul(d, J.thick / 2)), X), U, N: up, pts: big },
+          { p: sub(add(c, mul(d, J.thick / 2)), X), U, N: up, pts: big },
+        ], jc, true, true);
+      };
+      // As juntas do principal e do ramal vêm nas pontas deles; a do que segue, no fim da peça.
+      flange(add(add(X, mul(S.dh, W4 / 2)), mul(S.n, -W1 / 2 + W3 / 2)), S.dh, U0, W3, S.through.size.height);
+      pieces.push({ kind: "conexao", index: S.fitting.index, position: S.X, mesh: m.build() });
+      out.handled.add(`${run.id}:${S.fitting.index}`);
     }
     for (const ep of endPieces) {
       const m = new MeshBuilder();

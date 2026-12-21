@@ -11,9 +11,11 @@ import {
   ductReducerLength,
   ductSheet,
   girotuboGauge,
+  splitInnerRadius,
   tdcGauge,
 } from "../src/core/dutos";
 import { ductModels } from "../src/core/duct3d";
+import { ductLayout } from "../src/core/ductLayout";
 import { pipeJoint } from "../src/core/juntas";
 
 const mk = (
@@ -212,8 +214,17 @@ describe("planta: curvas, reduções e derivações com linhas de junta", () => 
     expect(js.every((p) => p.id !== undefined)).toBe(true);
     // A junta do ramal e a da boca no principal (pela borda dele, do início do chanfro à outra parede do ramal).
     expect(js).toHaveLength(2);
-    const mouth = js.find((p) => p.t === "line" && Math.abs(p.a[1] - 0.25) < 1e-6 && Math.abs(p.b[1] - 0.25) < 1e-6);
-    expect(mouth && mouth.t === "line" ? [Math.min(mouth.a[0], mouth.b[0]), Math.max(mouth.a[0], mouth.b[0])] : null).toEqual([expect.closeTo(1.7, 6), expect.closeTo(2.15, 6)]);
+    const mouth = js.find(
+      (p) =>
+        p.t === "line" &&
+        Math.abs(p.a[1] - 0.25) < 1e-6 &&
+        Math.abs(p.b[1] - 0.25) < 1e-6,
+    );
+    expect(
+      mouth && mouth.t === "line"
+        ? [Math.min(mouth.a[0], mouth.b[0]), Math.max(mouth.a[0], mouth.b[0])]
+        : null,
+    ).toEqual([expect.closeTo(1.7, 6), expect.closeTo(2.15, 6)]);
     const pts = d.prims
       .filter((p) => p.t === "poly" && p.layer.endsWith("-TRECHOS"))
       .flatMap((p) => (p.t === "poly" ? p.pts : []));
@@ -285,5 +296,74 @@ describe("3D dos dutos", () => {
       if (f.kind === "curva" || f.kind === "reducao")
         expect(m.handled.has(`${f.runId}:${f.index}`)).toBe(true);
     expect(m.pieces.get(a.id)!.some((p) => p.kind === "curva")).toBe(true);
+  });
+});
+
+describe("divisão tipo 1 e redução excêntrica", () => {
+  it("principal termina, outro segue e o ramal sai do mesmo ponto: divisão (sem redução no que segue)", () => {
+    const d1 = mk("duto-retangular", 600, 300, [
+      [0, 0],
+      [2, 0],
+    ]);
+    const d3 = mk("duto-retangular", 300, 300, [
+      [2, 0],
+      [4.5, 0],
+    ]);
+    const d4 = mk("duto-retangular", 300, 300, [
+      [2, 0],
+      [2, 2.5],
+    ]);
+    const f = runFittings([d1, d3, d4]);
+    expect(f.filter((x) => x.kind === "reducao")).toHaveLength(0);
+    const te = f.filter((x) => x.kind === "te");
+    expect(te).toHaveLength(1);
+    expect(te[0]).toMatchObject({ runId: d4.id, hostId: d1.id });
+    const lay = ductLayout([d1, d3, d4]);
+    // O que segue fica alinhado pela parede oposta ao ramal (deslocado 0,15 m para longe dele).
+    expect(lay.offset.get(d3.id)!.u).toBeCloseTo(-0.15, 6);
+    const d = plan([d1, d3, d4]);
+    // Curva externa do ramal (raio = largura do ramal + raio interno) desenhada no contorno.
+    const ri = splitInnerRadius(0.3);
+    const C = [2 - 0.15 - ri, 0.3 + ri];
+    const pts = d.prims
+      .filter((p) => p.t === "poly" && p.layer.endsWith("-TRECHOS"))
+      .flatMap((p) => (p.t === "poly" ? p.pts : []));
+    const onOuter = pts.filter(
+      ([x, y]) =>
+        Math.abs(Math.hypot(x - C[0], y - C[1]) - (0.3 + ri)) < 1e-6 &&
+        x > C[0] + 0.01 &&
+        y < C[1] - 0.01,
+    );
+    expect(onOuter.length).toBeGreaterThan(3);
+    expect(
+      ductModels([d1, d3, d4]).handled.has(`${d4.id}:${te[0].index}`),
+    ).toBe(true);
+  });
+  it("redução excêntrica à direita: face reta alinhada, o menor deslocado", () => {
+    const a = mk("duto-retangular", 500, 300, [
+      [0, 0],
+      [2, 0],
+    ]);
+    const b = mk(
+      "duto-retangular",
+      300,
+      200,
+      [
+        [2, 0],
+        [4, 0],
+      ],
+      2.6,
+      { [DUCT_PARAM.reducao]: "excentrica", [DUCT_PARAM.face]: "direita" },
+    );
+    expect(ductLayout([a, b]).offset.get(b.id)).toEqual({ u: -0.1, v: 0 });
+    const d = plan([a, b]);
+    const ys = d.prims
+      .filter((p) => p.t === "poly" && p.layer.endsWith("-TRECHOS"))
+      .flatMap((p) => (p.t === "poly" ? p.pts : []))
+      .filter(([x]) => x > 2.5)
+      .map(([, y]) => y);
+    // Direita do ar (indo para +x) = y negativo: as duas faces de baixo em −0,25.
+    expect(Math.min(...ys)).toBeCloseTo(-0.25, 6);
+    expect(Math.max(...ys)).toBeCloseTo(0.05, 6);
   });
 });
