@@ -8,7 +8,11 @@ import {
   defaultAssembly,
   supportsAssembly,
 } from "./devices";
-import { underlayTransform, type Underlay } from "./dxf/underlay";
+import {
+  underlayTransform,
+  type Underlay,
+  type UnderlayInsert,
+} from "./dxf/underlay";
 import type { ComponentDef } from "./library";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
@@ -83,6 +87,19 @@ export interface Ocorrencia {
   lines?: number[];
   texts?: number[];
   attribs?: Record<string, string>;
+  /** Nota ligada ao símbolo por chamada (altura, potência, tensão). */
+  nota?: NotaPonto;
+}
+
+/** Dados de uma nota de texto ligada ao ponto ("Elétrica P=2KW h=0,50m 220V - mono"). */
+export interface NotaPonto {
+  /** Altura de montagem (mm). */
+  altura?: number;
+  /** Potência (W ou VA, como escrita). */
+  potencia?: number;
+  tensao?: number;
+  trifasico?: boolean;
+  texto: string;
 }
 
 const norm = (s: string) =>
@@ -187,7 +204,7 @@ export function nomeGrupo(key: string): string {
     const [t, tipo] = key.slice(4).split("|");
     return `${IFC_LABEL[t] ?? t.replace(/^IFC/, "")}${tipo ? ` · ${tipo}` : ""}`;
   }
-  if (key.startsWith("blk:")) return `Bloco ${key.slice(4)}`;
+  if (key.startsWith("blk:")) return key.slice(4);
   return "Símbolo recortado";
 }
 
@@ -213,19 +230,73 @@ function boundsOfLines(
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-/** Blocos inseridos nos fundos DWG: um grupo por nome de bloco (vale para todos os pavimentos). */
-export function ocorrenciasBlocos(underlays: Underlay[]): Ocorrencia[] {
+/**
+ * Nome do bloco sem o sufixo da exportação do Revit ("Família - Tipo-<id>-<vista>"): as cópias do
+ * mesmo tipo viram um grupo só.
+ */
+export function nomeBloco(nome: string): string {
+  const m = /^(.+ - .+?)-(?:\d{4,}|V\d+)-(.+)$/.exec(nome);
+  return (m ? m[1] : nome).trim();
+}
+
+/** Maior lado de um bloco que ainda é símbolo de ponto (m); maiores são mobiliário, xref, carimbo. */
+const LADO_MAX_PONTO = 1.2;
+
+const NAO_ELETRICO =
+  /agua|esgoto|afria|aquente|agsto|hidr|sanit|\bgas\b|dreno|ralo|registro|cadeira|mesa|sofa|porta|janela|\bdoor|window|chair|table|guarda-corpo|parede/;
+
+/** O nome (ou a camada) do bloco indica um ponto elétrico. */
+export function blocoEletrico(nome: string, camada = ""): boolean {
+  const t = norm(nome);
+  if (NAO_ELETRICO.test(t) || SEM_ENERGIA.test(t)) return false;
+  return (
+    PALAVRA_ELETRICA.test(t) ||
+    sugerirElemento(nome) !== null ||
+    /eletric|electric/.test(norm(camada))
+  );
+}
+
+/** Blocos do fundo que são símbolos de ponto (pequenos), com o nome limpo. */
+function blocosDePonto(
+  u: Underlay,
+): { ins: UnderlayInsert; nome: string; b: { min: P2; max: P2 } }[] {
+  const out: { ins: UnderlayInsert; nome: string; b: { min: P2; max: P2 } }[] =
+    [];
+  for (const ins of u.inserts ?? []) {
+    const b = boundsOfLines(u, ins.lines);
+    if (
+      !b ||
+      Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) > LADO_MAX_PONTO
+    )
+      continue;
+    out.push({ ins, nome: nomeBloco(ins.name), b });
+  }
+  return out;
+}
+
+/**
+ * Blocos inseridos nos fundos DWG: um grupo por nome de bloco (vale para todos os pavimentos). Sem
+ * `todos`, só os de nome elétrico e os grupos em `manter` (já escolhidos).
+ */
+export function ocorrenciasBlocos(
+  underlays: Underlay[],
+  opts: { todos?: boolean; manter?: Set<string> } = {},
+): Ocorrencia[] {
   const out: Ocorrencia[] = [];
   for (const u of underlays) {
     const T = underlayTransform(u);
-    for (const ins of u.inserts ?? []) {
-      const b = boundsOfLines(u, ins.lines);
-      const c = b
-        ? T((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2)
-        : T(ins.p[0], ins.p[1]);
+    for (const { ins, nome, b } of blocosDePonto(u)) {
+      const grupo = `blk:${nome}`;
+      if (
+        !opts.todos &&
+        !opts.manter?.has(grupo) &&
+        !blocoEletrico(nome, u.layers[ins.l]?.name)
+      )
+        continue;
+      const c = T((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2);
       out.push({
-        key: `blk:${u.id}:${ins.name}:${r3(ins.p[0])},${r3(ins.p[1])}`,
-        grupo: `blk:${ins.name}`,
+        key: `blk:${u.id}:${nome}:${r3(ins.p[0])},${r3(ins.p[1])}`,
+        grupo,
         origem: "bloco",
         centro: [r3(c[0]), r3(c[1])],
         rot: ins.r + u.rotation,
@@ -240,7 +311,15 @@ export function ocorrenciasBlocos(underlays: Underlay[]): Ocorrencia[] {
   return out;
 }
 
-/** Bloco sob o ponto clicado na planta (o de menor tamanho que contém o ponto, com folga). */
+/** Quantos blocos de ponto ficaram de fora por não terem nome elétrico. */
+export function blocosNaoEletricos(underlays: Underlay[]): number {
+  let n = 0;
+  for (const u of underlays)
+    for (const { ins, nome } of blocosDePonto(u))
+      if (!blocoEletrico(nome, u.layers[ins.l]?.name)) n++;
+  return n;
+}
+
 export function blocoEm(
   underlays: Underlay[],
   storey: string,
@@ -269,9 +348,10 @@ export function blocoEm(
         p[1] > Math.max(...ys) + folga
       )
         continue;
+      if (Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) > LADO_MAX_PONTO)
+        continue; // blocos grandes (mobiliário, xref, carimbo) não são pontos
       const area = (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]);
-      if (area > 4) continue; // blocos grandes (mobiliário, carimbo) não são pontos
-      if (!best || area < best.area) best = { name: ins.name, area };
+      if (!best || area < best.area) best = { name: nomeBloco(ins.name), area };
     }
   }
   return best?.name ?? null;
@@ -538,15 +618,24 @@ export function todasOcorrencias(
   estado: EletricaExterna,
   cs: CoordinateSystem,
   levels: StoreyLevel[],
+  opts: { todosBlocos?: boolean } = {},
 ): Ocorrencia[] {
-  const out = [
-    ...ocorrenciasIfc(elements, cs, levels),
-    ...ocorrenciasBlocos(underlays),
-  ];
-  // Linhas que já são de blocos não entram nos símbolos explodidos.
+  const manter = new Set(
+    estado.grupos.filter((g) => g.componentId).map((g) => g.key),
+  );
+  const blocos = ocorrenciasBlocos(underlays, {
+    todos: opts.todosBlocos,
+    manter,
+  });
+  const out = [...ocorrenciasIfc(elements, cs, levels), ...blocos];
+  // Linhas que já são de blocos de ponto não entram nos símbolos explodidos (as de blocos grandes,
+  // como a base de cozinha vinda por xref, entram).
   const emBloco = new Map<string, Set<number>>();
   for (const u of underlays)
-    emBloco.set(u.id, new Set((u.inserts ?? []).flatMap((i) => i.lines)));
+    emBloco.set(
+      u.id,
+      new Set(blocosDePonto(u).flatMap(({ ins }) => ins.lines)),
+    );
   const vistos = new Map<string, Set<number>>();
   for (const g of estado.grupos) {
     if (g.origem !== "simbolo" || !g.simbolo) continue;
@@ -555,14 +644,217 @@ export function todasOcorrencias(
         ...(emBloco.get(u.id) ?? []),
         ...(vistos.get(u.id) ?? []),
       ]);
-      const occ = acharSimbolo(u, g.simbolo, g.key, ex);
+      // Símbolo desenhado embaixo de um bloco de ponto (mesmo lugar): fica o bloco.
+      const occ = acharSimbolo(u, g.simbolo, g.key, ex).filter(
+        (o) =>
+          !blocos.some(
+            (b) =>
+              b.underlay === u.id &&
+              Math.hypot(b.centro[0] - o.centro[0], b.centro[1] - o.centro[1]) <
+                0.15,
+          ),
+      );
       const v = vistos.get(u.id) ?? new Set<number>();
       for (const o of occ) for (const li of o.lines ?? []) v.add(li);
       vistos.set(u.id, v);
       out.push(...occ);
     }
   }
+  for (const u of underlays) {
+    const notas = notasDosPontos(
+      u,
+      out.filter((o) => o.underlay === u.id),
+    );
+    for (const o of out) {
+      const n = notas.get(o.key);
+      if (n) o.nota = n;
+    }
+  }
   return out;
+}
+
+// ---- DWG: notas ligadas aos pontos ----------------------------------------------------------------
+
+const NUM = "(\\d+(?:[.,]\\d+)?)";
+
+/** Lê altura, potência e tensão do texto de uma nota. */
+export function lerNota(texto: string): NotaPonto {
+  const t = texto.replace(/\s+/g, " ");
+  const n = (v: string) => Number(v.replace(",", "."));
+  const out: NotaPonto = { texto: t.trim() };
+  const h = new RegExp(`\\bh\\s*=\\s*${NUM}\\s*(mm|cm|m)?\\b`, "i").exec(t);
+  if (h) {
+    const v = n(h[1]);
+    const u = (h[2] ?? (v < 10 ? "m" : "cm")).toLowerCase();
+    out.altura = Math.round(v * (u === "m" ? 1000 : u === "cm" ? 10 : 1));
+  }
+  const p = new RegExp(`\\bP\\s*=\\s*${NUM}\\s*(k?)(W|VA)\\b`, "i").exec(t);
+  if (p) out.potencia = Math.round(n(p[1]) * (p[2] ? 1000 : 1));
+  const v = /\b(110|115|127|220|230|380|440)\s*V\b/i.exec(t);
+  if (v) out.tensao = Number(v[1]);
+  if (/trif|\b3f\b|\b3~|3p\+/i.test(norm(t))) out.trifasico = true;
+  return out;
+}
+
+const EH_NOTA = /\bh\s*=\s*\d|\bP\s*=\s*\d|\b\d{3}\s*V\b|trif|monof|bifas/i;
+const NOTA_ELETRICA = /eletric|electric|\d\s*k?(w|va)\b|\b\d{3}\s*v\b/i;
+
+/**
+ * Notas de texto ligadas aos pontos por uma chamada (linha da caixa da nota até o símbolo), como
+ * nas plantas de pontos de cozinha: "Elétrica P=2KW / h=0,50m / 220V - mono".
+ */
+export function notasDosPontos(
+  u: Underlay,
+  ocorrencias: Ocorrencia[],
+): Map<string, NotaPonto> {
+  const res = new Map<string, NotaPonto>();
+  if (!ocorrencias.length) return res;
+  const T = underlayTransform(u);
+  const tx = u.texts;
+  // 1) Agrupa os textos em notas: mesma camada, empilhados.
+  const usado = new Set<number>();
+  const notas: { idx: number[]; min: P2; max: P2; l: number }[] = [];
+  for (let i = 0; i < tx.length; i++) {
+    if (usado.has(i) || !EH_NOTA.test(tx[i].t)) continue;
+    const idx = [i];
+    usado.add(i);
+    for (let k = 0; k < idx.length; k++) {
+      const a = tx[idx[k]];
+      for (let j = 0; j < tx.length; j++) {
+        if (usado.has(j) || tx[j].l !== a.l) continue;
+        const b = tx[j];
+        const h = Math.max(a.h, b.h);
+        if (
+          Math.abs(b.p[0] - a.p[0]) <= 3 * h &&
+          Math.abs(b.p[1] - a.p[1]) <= 2.2 * h
+        ) {
+          idx.push(j);
+          usado.add(j);
+        }
+      }
+    }
+    idx.sort((a, b) => tx[b].p[1] - tx[a].p[1] || tx[a].p[0] - tx[b].p[0]);
+    const texto = idx.map((j) => tx[j].t).join(" ");
+    if (!NOTA_ELETRICA.test(norm(texto))) continue;
+    let min: P2 = [Infinity, Infinity];
+    let max: P2 = [-Infinity, -Infinity];
+    for (const j of idx) {
+      const t = tx[j];
+      const w = t.t.length * t.h * 0.6;
+      const x0 = t.a === 1 ? t.p[0] - w / 2 : t.a === 2 ? t.p[0] - w : t.p[0];
+      min = [Math.min(min[0], x0), Math.min(min[1], t.p[1])];
+      max = [Math.max(max[0], x0 + w), Math.max(max[1], t.p[1] + t.h)];
+    }
+    notas.push({ idx, min, max, l: tx[i].l });
+  }
+  if (!notas.length) return res;
+  // 2) Caixa da nota (a menor polilinha que contém os textos) e chamadas que saem dela.
+  const ends = (p: number[]): [P2, P2] => [
+    [p[0], p[1]],
+    [p[p.length - 2], p[p.length - 1]],
+  ];
+  const dentro = (q: P2, min: P2, max: P2, f: number) =>
+    q[0] >= min[0] - f &&
+    q[0] <= max[0] + f &&
+    q[1] >= min[1] - f &&
+    q[1] <= max[1] + f;
+  // Limites de cada linha, para olhar só as que estão perto de cada nota.
+  const bb = new Float64Array(u.lines.length * 4);
+  u.lines.forEach((ln, li) => {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (let i = 0; i < ln.p.length; i += 2) {
+      x0 = Math.min(x0, ln.p[i]);
+      y0 = Math.min(y0, ln.p[i + 1]);
+      x1 = Math.max(x1, ln.p[i]);
+      y1 = Math.max(y1, ln.p[i + 1]);
+    }
+    bb.set([x0, y0, x1, y1], li * 4);
+  });
+  let linhas: { ln: Underlay["lines"][number]; li: number }[] = [];
+  const proximas = (q: P2, f: number) =>
+    linhas.filter(({ ln }) =>
+      ends(ln.p).some((e) => Math.hypot(e[0] - q[0], e[1] - q[1]) <= f),
+    );
+  const ALCANCE = 4; // m: caixa da nota e chamadas ficam perto dela
+  for (const nota of notas) {
+    const h = tx[nota.idx[0]].h;
+    linhas = [];
+    for (let li = 0; li < u.lines.length; li++)
+      if (
+        u.layers[u.lines[li].l]?.visible &&
+        bb[li * 4 + 2] >= nota.min[0] - ALCANCE &&
+        bb[li * 4] <= nota.max[0] + ALCANCE &&
+        bb[li * 4 + 3] >= nota.min[1] - ALCANCE &&
+        bb[li * 4 + 1] <= nota.max[1] + ALCANCE
+      )
+        linhas.push({ ln: u.lines[li], li });
+    let caixa: { min: P2; max: P2; li: number } | null = null;
+    for (const { ln, li } of linhas) {
+      if (ln.p.length < 6) continue;
+      let min: P2 = [Infinity, Infinity];
+      let max: P2 = [-Infinity, -Infinity];
+      for (let i = 0; i < ln.p.length; i += 2) {
+        min = [Math.min(min[0], ln.p[i]), Math.min(min[1], ln.p[i + 1])];
+        max = [Math.max(max[0], ln.p[i]), Math.max(max[1], ln.p[i + 1])];
+      }
+      if (max[0] - min[0] > 3 || max[1] - min[1] > 3) continue;
+      if (!dentro(nota.min, min, max, h) || !dentro(nota.max, min, max, 2 * h))
+        continue;
+      const area = (max[0] - min[0]) * (max[1] - min[1]);
+      if (
+        !caixa ||
+        area < (caixa.max[0] - caixa.min[0]) * (caixa.max[1] - caixa.min[1])
+      )
+        caixa = { min, max, li };
+    }
+    const min = caixa?.min ?? [nota.min[0] - h, nota.min[1] - h];
+    const max = caixa?.max ?? [nota.max[0] + h, nota.max[1] + h];
+    const tol = Math.max(h * 0.6, 0.01);
+    const naBorda = (q: P2) =>
+      dentro(q, min, max, tol) && !dentro(q, min, max, -tol);
+    const dados = lerNota(nota.idx.map((j) => tx[j].t).join(" "));
+    for (const { ln, li } of linhas) {
+      if (li === caixa?.li || ln.p.length > 8) continue;
+      const [e0, e1] = ends(ln.p);
+      let far: P2 | null =
+        naBorda(e0) && !dentro(e1, min, max, tol)
+          ? e1
+          : naBorda(e1) && !dentro(e0, min, max, tol)
+            ? e0
+            : null;
+      if (!far) continue;
+      // Segue a chamada por até 4 trechos encadeados.
+      let prev = li;
+      for (let hop = 0; hop < 4 && far; hop++) {
+        const P = T(far[0], far[1]);
+        let best: Ocorrencia | null = null;
+        let bd = 0.3;
+        for (const o of ocorrencias) {
+          const d = Math.hypot(o.centro[0] - P[0], o.centro[1] - P[1]);
+          if (d < bd) {
+            bd = d;
+            best = o;
+          }
+        }
+        if (best) {
+          if (!res.has(best.key)) res.set(best.key, dados);
+          break;
+        }
+        const f: P2 = far;
+        const next = proximas(f, 0.005).find(
+          ({ li: k, ln: l2 }) => k !== prev && l2.p.length <= 8,
+        );
+        if (!next) break;
+        const [a, b] = ends(next.ln.p);
+        far = Math.hypot(a[0] - f[0], a[1] - f[1]) <= 0.005 ? b : a;
+        prev = next.li;
+      }
+    }
+  }
+  return res;
 }
 
 /** Grupos encontrados (com os que já estão no projeto) e as quantidades. */
@@ -773,6 +1065,7 @@ export function planejarExternos(
     const h =
       g.altura ??
       (o.origem === "ifc" ? o.alturaIfc : alturaDosAtributos(o.attribs)) ??
+      o.nota?.altura ??
       base.defaultHeight;
     const asm = supportsAssembly(base) ? defaultAssembly(base) : null;
     const def =
@@ -826,6 +1119,20 @@ export function planejarExternos(
 export const PARAM_ORIGEM_EXTERNA = "Origem externa";
 
 /** Cria os pontos do app para os planos e devolve os vínculos novos. */
+/** Potência, tensão e polos da nota, nos parâmetros que o elemento do app tem. */
+function paramsDaNota(
+  def: ComponentDef,
+  nota: NotaPonto | undefined,
+): Record<string, string | number> {
+  if (!nota) return {};
+  const tem = (n: string) => def.params.some((p) => p.name === n);
+  const out: Record<string, string | number> = {};
+  if (nota.potencia && tem("Potência")) out["Potência"] = nota.potencia;
+  if (nota.tensao && tem("Tensão")) out["Tensão"] = nota.tensao;
+  if (nota.trifasico && tem("Polos")) out["Polos"] = "3P+N+T";
+  return out;
+}
+
 export function criarPontosExternos(
   planos: PlanoExterno[],
   existentes: PlacedPoint[],
@@ -850,6 +1157,7 @@ export function criarPontosExternos(
       system: def.system,
       params: {
         ...defaultParams(def),
+        ...paramsDaNota(def, pl.ocorrencia.nota),
         ...(extra?.(pl) ?? {}),
         [PARAM_ORIGEM_EXTERNA]: pl.ocorrencia.key,
       },

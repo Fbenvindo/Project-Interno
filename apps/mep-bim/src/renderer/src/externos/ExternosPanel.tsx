@@ -17,6 +17,7 @@ import {
   recortarSimbolo,
   sugerirElemento,
   todasOcorrencias,
+  blocosNaoEletricos,
   type EletricaExterna,
   type GrupoExterno,
   type Ocorrencia,
@@ -108,11 +109,20 @@ export function ExternosPanel({
   const [first, setFirst] = useState<P2 | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [todosBlocos, setTodosBlocos] = useState(false);
 
   const ocorrencias = useMemo(
-    () => todasOcorrencias(elements, store.underlays, estado, cs, levels),
-    [elements, store.underlays, estado, cs, levels],
+    () =>
+      todasOcorrencias(elements, store.underlays, estado, cs, levels, {
+        todosBlocos,
+      }),
+    [elements, store.underlays, estado, cs, levels, todosBlocos],
   );
+  const naoEletricos = useMemo(
+    () => blocosNaoEletricos(store.underlays),
+    [store.underlays],
+  );
+  const comNota = ocorrencias.filter((o) => o.nota).length;
   const grupos = useMemo(
     () => gruposComContagem(ocorrencias, estado, (n) => sugerirElemento(n)),
     [ocorrencias, estado],
@@ -477,6 +487,23 @@ export function ExternosPanel({
           {nIfc} no IFC · {nDwg} nos DWG · {grupos.length} grupo(s)
           {semElemento ? ` · ${semElemento} sem elemento escolhido` : ""}
         </div>
+        {comNota > 0 && (
+          <div className="small muted">
+            {comNota} ponto(s) com nota ligada por chamada: altura, potência e
+            tensão lidas da nota.
+          </div>
+        )}
+        {naoEletricos > 0 && (
+          <label className="check-row small">
+            <input
+              type="checkbox"
+              checked={todosBlocos}
+              onChange={(e) => setTodosBlocos(e.target.checked)}
+            />
+            Mostrar também os {naoEletricos} bloco(s) sem nome elétrico
+            (mobiliário, hidráulica…)
+          </label>
+        )}
         <div className="btn-row wrap">
           <button
             className={`btn ${modo === "identificar" ? "primary" : ""}`}
@@ -654,9 +681,10 @@ export function ExternosPanel({
         </div>
         <p className="muted small">
           Itens de parede encostam na face da parede mais próxima (IFC ou
-          camadas de parede do DWG). Altura: a da tabela; senão a do IFC ou do
-          atributo ALTURA do bloco; senão a padrão do elemento. Os circuitos
-          dados aos pontos ficam nas revisões.
+          camadas de parede do DWG). Altura: a da tabela; senão a do IFC, do
+          atributo ALTURA do bloco ou da nota ligada ao símbolo ("h=0,50m");
+          senão a padrão do elemento. Potência e tensão da nota vão para o
+          ponto. Os circuitos dados aos pontos ficam nas revisões.
         </p>
       </section>
     </div>
