@@ -1,6 +1,8 @@
 // Paleta de propriedades no estilo do Revit: seletor de tipo, grupos de parâmetros
 // (Restrições, disciplina, Dimensões, Identidade, Dados IFC) editáveis para os
 // objetos criados no app e somente leitura para os elementos do IFC.
+import { JOINT_PARAM, PIPE_JOINT_LABEL, isPipeRun, pipeJoint, type PipeJoint } from "../../../core/juntas";
+import { DUCT_FLAT_LABEL, DUCT_REDUCER_LABEL, DUCT_BRANCH_LABEL, DUCT_CURVE_LABEL, DUCT_KIND_LABEL, DUCT_MODULE, DUCT_PARAM, DUCT_PRESSURES, MPU_PANELS, ductBendRadius, ductKindOf, ductModelOf, ductSheet } from "../../../core/dutos";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { allowedModes, applyInstall, boxIndexOf, defaultInstallFor, DEFAULT_INSTALL, isConduitRun, isConduitType, modeLabel, runFloorProbeY, typeAllowed, withCeilingClearance, type ConduitInstall, type InstallMode } from "../../../core/conduits";
 import { DISCIPLINE_BY_ID, getTypeLabel } from "../../../core/disciplines";
@@ -21,7 +23,7 @@ import { changeRunsHeight, networkAtLevel, runLevel } from "../../../core/runHei
 import { storeyScheme } from "../../../core/plan/levels";
 import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
-import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
+import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_BUILD_LABEL, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_NECK_LABEL, TRAY_PARAM, TRAY_RADIUS_LABEL, TRAY_REDUCER_LABEL, TRAY_WEIGHT_LABEL, trayNeck, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
 import { SUPPORT_PARAM, supportSpacing, TRAY_FIXING_LABEL, trayFixingOf, traySupports } from "../../../core/traySupports";
 import { isRiser, riserEnd, setRiserEnd, type RiserEnd } from "../../../core/prumada";
 import { FRIGO_PARAM, refnetTee, REFNET_ENTRADA_HORIZONTAL, REFNET_ENTRADA_LABEL, REFNET_ENTRADA_VERTICAL } from "../../../core/frigoCatalog";
@@ -627,6 +629,7 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
     return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(TRAY_PARAM[key], v)} />;
   };
   const gauge = common(runs, (r) => trayGauge(trayModelOf(r), r.size.width));
+  const neck = common(runs, (r) => String(trayNeck(r)));
   const desc = common(runs, (r) => trayDescription(r));
   // Barras e junções simples por trecho reto (as curvas, tês e reduções são peças à parte).
   const bars = runs.reduce(
@@ -650,6 +653,19 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
       {kind === "leito" && <Row label="Aba">{cell("flange", opts(LADDER_FLANGE_LABEL))}</Row>}
       <Row label="Acabamento">{cell("finish", opts(TRAY_FINISH_LABEL))}</Row>
       <Row label="Série">{cell("weight", opts(TRAY_WEIGHT_LABEL))}</Row>
+      {kind !== "perfilado" && (
+        <>
+          <Row label="Conexões">{cell("build", opts(TRAY_BUILD_LABEL))}</Row>
+          {!models.every((m) => m.build === "reta") && <Row label="Raio">{cell("radius", opts(TRAY_RADIUS_LABEL))}</Row>}
+          <Row label="Ponta reta">{cell("neck", opts(TRAY_NECK_LABEL))}</Row>
+          {models.some((m) => m.neck === "auto") && (
+            <Row label="Ponta reta (mm)">
+              <RO>{neck.varies ? VARIES : neck.value}</RO>
+            </Row>
+          )}
+          <Row label="Redução">{cell("reducer", opts(TRAY_REDUCER_LABEL))}</Row>
+        </>
+      )}
       <Row label="Barra (m)">
         {TRAY_BARS[kind].length > 1 ? cell("bar", TRAY_BARS[kind].map((b): [string, string] => [String(b), `${b} m`])) : <RO>{TRAY_BARS[kind][0]} m</RO>}
       </Row>
@@ -674,6 +690,56 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
       </Row>
       <Row label="Descrição">
         <RO>{desc.varies ? VARIES : desc.value}</RO>
+      </Row>
+    </Group>
+  );
+}
+
+function JointRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v: string) => void }) {
+  const c = common(runs, (r) => pipeJoint(r));
+  const opts = (Object.keys(PIPE_JOINT_LABEL) as PipeJoint[]).map((k): [string, string] => [k, PIPE_JOINT_LABEL[k]]);
+  return (
+    <Group title="Conexões">
+      <Row label="Junta">
+        <SelectCell value={c.value ?? ""} varies={c.varies} options={opts} onChange={(v) => setParam(JOINT_PARAM, v)} />
+      </Row>
+    </Group>
+  );
+}
+
+function DuctRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v: string) => void }) {
+  const models = runs.map((r) => ductModelOf(r)!);
+  const kind = models[0].kind;
+  const round = kind === "girotubo";
+  const opts = <T extends string>(labels: Record<T, string>, skip: T[] = []) => (Object.keys(labels) as T[]).filter((k) => !skip.includes(k)).map((k): [string, string] => [k, labels[k]]);
+  const cell = (key: "pressao" | "curva" | "derivacao" | "painel" | "reducao" | "face", options: [string, string][]) => {
+    const c = common(models, (m) => String(m[key]));
+    return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(DUCT_PARAM[key], v)} />;
+  };
+  const sheet = common(runs, (r) => ductSheet(r));
+  const radius = common(runs, (r) => {
+    const rc = ductBendRadius(r, r.size.width);
+    return rc ? `${Math.round(rc)} mm no eixo` : "cotovelo reto com veios";
+  });
+  return (
+    <Group title="Duto">
+      <Row label="Construção">
+        <RO>{DUCT_KIND_LABEL[kind]}</RO>
+      </Row>
+      {kind !== "mpu" && kind !== "soldado" && kind !== "girotubo" && <Row label="Pressão (Pa)">{cell("pressao", DUCT_PRESSURES.map((p): [string, string] => [String(p), `${p} Pa`]))}</Row>}
+      {kind === "mpu" && <Row label="Painel">{cell("painel", MPU_PANELS.map((p): [string, string] => [String(p), `${p} mm`]))}</Row>}
+      <Row label="Curva">{cell("curva", opts(DUCT_CURVE_LABEL, round || kind === "giroval" ? ["veios"] : []))}</Row>
+      <Row label="Raio da curva">
+        <RO>{radius.varies ? VARIES : radius.value}</RO>
+      </Row>
+      <Row label="Derivação">{cell("derivacao", opts(DUCT_BRANCH_LABEL))}</Row>
+      <Row label="Redução">{cell("reducao", opts(DUCT_REDUCER_LABEL))}</Row>
+      {models.some((m) => m.reducao === "excentrica") && <Row label="Face reta">{cell("face", opts(DUCT_FLAT_LABEL))}</Row>}
+      <Row label="Módulo (m)">
+        <RO>{DUCT_MODULE[kind].toFixed(2).replace(".", ",")}</RO>
+      </Row>
+      <Row label={kind === "mpu" ? "Painel" : "Chapa"}>
+        <RO>{sheet.varies ? VARIES : sheet.value}</RO>
       </Row>
     </Group>
   );
@@ -898,6 +964,8 @@ function RunRows({
       </Group>
 
       {sameType && trayKindOf(t0.id) && <TrayRows runs={runs} setParam={setParam} />}
+      {sameType && ductKindOf({ typeId: t0.id }) && <DuctRows runs={runs} setParam={setParam} />}
+      {sameType && isPipeRun({ typeId: t0.id }) && <JointRows runs={runs} setParam={setParam} />}
 
       {types.every((t) => t.circuit) && (
         <Group title="Elétrica">

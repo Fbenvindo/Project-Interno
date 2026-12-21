@@ -66,6 +66,8 @@ function obox(
 /** Elemento reto usual (m) e espaçamento máximo dos suportes (Enel: ≤ 1,5 m em elementos de 3 m). */
 export const BUSWAY_ELEMENT = 3;
 export const BUSWAY_SUPPORT = 1.5;
+/** Perna dos cotovelos e tês além da face da seção que chega (mm): a junção fica na ponta dela. */
+export const BUSWAY_LEG = 250;
 
 const C = {
   bolt: hexRgb("#3b4046"),
@@ -395,6 +397,18 @@ function block(
 const reach = (d: Vec3, ax: [Vec3, Vec3, Vec3], h: [number, number, number]) =>
   ax.reduce((s, a, i) => s + Math.abs(dot(d, a)) * h[i], 0);
 
+function specOf(r: Run): Spec {
+  const { line, rating } = buswaySpec(r);
+  return {
+    W: r.size.width,
+    H: r.size.height,
+    line,
+    rating,
+    body: hexRgb(line.cor),
+    mat: line.material === "aluminio" ? C.aluminio : C.cobre,
+  };
+}
+
 const cache = new WeakMap<Run[], BuswayModels>();
 
 /** Peças 3D dos barramentos blindados de `runs`. Índices das conexões iguais aos de `runFittings(runs)`. */
@@ -472,7 +486,15 @@ export function buswayModels(runs: Run[]): BuswayModels {
       H,
       hexRgb(buswaySpec(host).line.cor),
     );
-    const tr = reach(away, ax, h);
+    // Perna do ramal até a junção (W/2 da principal + 250), e as junções da peça na principal.
+    const bSpec = specOf(branch);
+    const hSpec = specOf(host);
+    const r0 = reach(away, ax, h);
+    const tr = r0 - 6 + BUSWAY_LEG;
+    housing(mb, { o: [0, 0, 0], d: away, u: bf.us[bi], n: bf.ns[bi] }, r0, tr, bSpec);
+    const alongHost = reach(hf.dirs[k], ax, h) - 6 + BUSWAY_LEG;
+    const hg: Seg = { o: [0, 0, 0], d: hf.dirs[k], u: hf.us[k], n: hf.ns[k] };
+    for (const sg of [-1, 1]) joint(mb, hg, sg * alongHost, hSpec);
     const et = endTrim.get(branch.id) ?? [0, 0];
     et[atStart ? 0 : 1] = tr;
     endTrim.set(branch.id, et);
@@ -511,15 +533,8 @@ export function buswayModels(runs: Run[]): BuswayModels {
     const f = frames.get(r.id)!;
     const W = r.size.width;
     const H = r.size.height;
-    const { line, rating } = buswaySpec(r);
-    const spec: Spec = {
-      W,
-      H,
-      line,
-      rating,
-      body: hexRgb(line.cor),
-      mat: line.material === "aluminio" ? C.aluminio : C.cobre,
-    };
+    const spec = specOf(r);
+    const { line } = spec;
     const E = line.elemento * 1000;
     const n = f.v.length;
     const trim: number[] = new Array(n).fill(0);
@@ -550,7 +565,13 @@ export function buswayModels(runs: Run[]): BuswayModels {
         H,
         spec.body,
       );
-      trim[i] = Math.max(reach(d1, ax, h), reach(d2, ax, h));
+      // Pernas do cotovelo: da face do bloco até a junção (meia seção + 250 mm do vértice).
+      const r1 = reach(d1, ax, h);
+      const r2 = reach(d2, ax, h);
+      const leg = Math.max(r1, r2) - 6 + BUSWAY_LEG;
+      housing(mb, { o: [0, 0, 0], d: mul(d1, -1), u: mul(f.us[i - 1], -1), n: f.ns[i - 1] }, r1, leg, spec);
+      housing(mb, { o: [0, 0, 0], d: d2, u: f.us[i], n: f.ns[i] }, r2, leg, spec);
+      trim[i] = leg;
       elbows.push({ i, mesh: mb.build() });
     }
     // Distância acumulada ao longo do eixo, para as junções a cada 3 m.

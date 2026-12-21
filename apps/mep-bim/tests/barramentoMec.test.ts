@@ -135,9 +135,9 @@ describe("barramento blindado", () => {
     expect(runFittings([r])).toHaveLength(1);
     const h = pcs.find((p) => p.kind === "reta" && p.index === 0)!;
     const [, xmax] = bounds(h.mesh.positions, 0);
-    // Termina antes do bloco (meia-altura 105/2 + folga), em mm relativos ao início.
-    expect(xmax).toBeLessThan(7000 - 50);
-    expect(xmax).toBeGreaterThan(6800);
+    // Termina na junção da perna do cotovelo (meia seção + 250 mm do vértice), em mm relativos ao início.
+    expect(xmax).toBeLessThan(7000 - 250);
+    expect(xmax).toBeGreaterThan(6600);
   });
 
   it("tê entre barramentos fica a cargo do modelo do barramento", () => {
@@ -257,5 +257,49 @@ describe("caixas MEC (Enel)", () => {
     expect(w).toHaveLength(5);
     expect(w[2][0]).toBeCloseTo(0.6 - 0.25 - 0.34, 6);
     expect(w[3][1]).toBeCloseTo(0.52, 6);
+  });
+});
+
+describe("barramento blindado: conexões", () => {
+  it("nomes do catálogo: cotovelos, tê e cruzeta (uma peça)", () => {
+    const L = bus([
+      [0, 3, 0],
+      [3, 3, 0],
+      [3, 3, 3],
+      [3, 6, 3],
+    ]);
+    expect(runFittings([L]).map((f) => f.label)).toEqual([
+      "Cotovelo horizontal 90°",
+      "Cotovelo vertical 90°",
+    ]);
+    const main = bus([
+      [0, 3, 0],
+      [8, 3, 0],
+    ]);
+    const b1 = bus([
+      [4, 3, 0],
+      [4, 3, 3],
+    ]);
+    const b2 = bus([
+      [4, 3, 0],
+      [4, 3, -3],
+    ]);
+    expect(runFittings([main, b1]).find((f) => f.kind === "te")!.label).toBe("Tê horizontal");
+    const tes = runFittings([main, b1, b2]).filter((f) => f.kind === "te");
+    expect(tes.map((f) => f.label)).toEqual(["Cruzeta horizontal", "Cruzeta horizontal"]);
+    expect(tes.filter((f) => !f.secondary)).toHaveLength(1);
+  });
+
+  it("cotovelo: pernas até a junção, iguais à planta (meia seção + 250 mm)", () => {
+    const r = bus([
+      [0, 3, 0],
+      [4, 3, 0],
+      [4, 3, 4],
+    ]);
+    const el = buswayModels([r]).pieces.get(r.id)!.find((p) => p.kind === "curva")!;
+    const [xmin] = bounds(el.mesh.positions, 0);
+    // Perna de 250 mm além da meia seção do bloco (o lado de W/2 = 65 + folga de 6 mm).
+    expect(-xmin).toBeGreaterThan(r.size.width / 2 + 240);
+    expect(-xmin).toBeLessThan(r.size.width / 2 + 330);
   });
 });

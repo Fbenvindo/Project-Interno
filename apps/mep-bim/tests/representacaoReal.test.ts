@@ -30,10 +30,10 @@ describe("planta em representação real", () => {
     const d = input("real");
     const pipe = d.prims.filter((p) => p.layer.endsWith("-TRECHOS"));
     expect(pipe.length).toBeGreaterThan(0);
-    // Todo o contorno fica no tubo (Ø50) ou na conexão (esfera do 3D, Ø60) em volta do eixo (0,0)→(3,0)→(3,2).
+    // Todo o contorno fica no tubo (Ø50), nas bolsas (1,08 D) ou na curva (raio 1 D) em volta do eixo (0,0)→(3,0)→(3,2).
     const axisDist = ([x, y]: [number, number]) => Math.min(x >= 0 && x <= 3 ? Math.abs(y) : Infinity, y >= 0 && y <= 2 ? Math.abs(x - 3) : Infinity, Math.hypot(x - 3, y));
     const pts = pipe.flatMap((p) => (p.t === "poly" ? p.pts : p.t === "line" ? [p.a, p.b] : [])) as [number, number][];
-    expect(Math.max(...pts.map(axisDist))).toBeLessThan(0.031);
+    expect(Math.max(...pts.map(axisDist))).toBeLessThan(0.04);
     // As bordas do tubo, a 25 mm do eixo.
     const edges = pipe.flatMap((p) => (p.t === "poly" ? p.pts.slice(1).map((q, i) => [p.pts[i], q]) : [])) as [number, number][][];
     const along = edges.filter(([a, b]) => Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(b[0] - a[0]) > 1);

@@ -18,14 +18,17 @@ import { gridPlanPrims, type GridAxis } from "../grids";
 import { runSystemColor } from "./systemColor";
 import { pontosAtivos } from "../hidr/catalogo";
 import type { PontoPeca } from "../hidr/pecas";
-import { assemblySymbol, pontosSymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor, TEE_MARK } from "./symbols";
+import { assemblySymbol, pontosSymbol, LEGEND_LINE, RISER_DOWN, RISER_PASS, RISER_UP, symbolFor } from "./symbols";
 import { assemblyCircuitLabels, assemblyKey, boxCircuitLabels, hasModuleWiring } from "../devices";
 import { draftPrims, type DraftEntity } from "../draft";
 import { embeddedBox, IDENT_PARAM, pointSize } from "../points";
 import { BEAM_COLOR, BEAM_OPACITY, COLUMN_FILL, COLUMN_TYPES, isLayoutElement, LAYOUT_GRAY, minAreaRect, WALL_FILL } from "./style";
 import type { PlanRange } from "./levels";
 import { conduitAxis, hasConduitModel, RUN_MATERIAL_COLOR } from "../conduit3d";
-import { isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
+import { isBandRun, isTray, TRAY_FILL_OPACITY, trayPlan } from "./trayPlan";
+import { isDuctRun } from "../dutos";
+import { ductLayout } from "../ductLayout";
+import { isPipeRun, pipeJoint } from "../juntas";
 import { BOX_LABEL, ceilingBoxKind, CEILING_BOX_LABEL, INSTALL_LABEL, INSTALL_ZONE, isApparent, layRuns, modeLabel, realRuns, type BoxKind, type InstallSettings, type PullBox } from "../conduits";
 /** Afastamento (mm de papel) entre o centro do lado da caixa e cada uma das duas entradas. */
 const PORT_OFFSET_MM = 0.9;
@@ -664,7 +667,8 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   for (const run of drawnRuns) {
     const t = RUN_TYPE_BY_ID[run.typeId];
     if (!input.disciplines.has(t.discipline)) continue;
-    const tray = isTray(run);
+    // Bandejas, dutos e (na simbólica) barramentos: linha dupla pelo contorno das peças juntas.
+    const tray = isBandRun(run, real);
     let trayVerts: Vec3[] = [];
     let trayLast = -2;
     // Cor pelo sistema (alimentadores, água fria, esgoto…); a legenda separa os sistemas.
@@ -715,6 +719,12 @@ export function buildPlan(input: PlanInput): PlanDrawing {
         const b = plan(s.end);
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (!labelSeg || l > labelSeg.len) labelSeg = l < 1e-3 ? { a: [a[0] - 1e-3, a[1]], b: [a[0] + 1e-3, a[1]], len: 0 } : { a, b, len: l };
+        if (!isTray(run)) {
+          // Dutos e barramentos: contorno com a linha de centro.
+          const key = `${t.id}-${real ? "real" : "rede"}${sysKey}`;
+          if (!legend.has(key)) legend.set(key, { group: "infra", key, label: `${t.label}${sysText}`, color: real ? (RUN_MATERIAL_COLOR[run.typeId] ?? "#b5bbc0") : color, prims: trayLegend(2.4, real && isDuctRun(run)) });
+          return;
+        }
         const key = `${t.id}-${real ? "real" : lineStyle((s.start[1] + s.end[1]) / 2).style}${sysKey}`;
         // Eletrocalha/perfilado: contorno com a linha de centro (como na planta) e as dimensões usadas.
         const sizes = (traySizes.get(key) ?? new Set<string>()).add(run.size.label);
@@ -818,23 +828,88 @@ export function buildPlan(input: PlanInput): PlanDrawing {
   // a simbólica leva a linha de centro e a cor da disciplina, a real a cor do material.
   const trayDrawn = trayPlan({
     trays: trayParts,
-    conduits: drawnRuns.filter((r) => !isTray(r) && RUN_TYPE_BY_ID[r.typeId]?.profile !== "retangular" && input.disciplines.has(RUN_TYPE_BY_ID[r.typeId].discipline)),
+    conduits: drawnRuns.filter((r) => !isBandRun(r, real) && !isDuctRun(r) && RUN_TYPE_BY_ID[r.typeId]?.profile !== "retangular" && input.disciplines.has(RUN_TYPE_BY_ID[r.typeId].discipline)),
     plan,
     real,
-    colorOf: (r) => (real && isTray(r) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : (runSystemColor(r)?.color ?? PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline])),
+    fittings,
+    layout: ductLayout(input.runs),
+    colorOf: (r) => (real && isBandRun(r, real) ? (RUN_MATERIAL_COLOR[r.typeId] ?? "#b5bbc0") : (runSystemColor(r)?.color ?? PRINT_COLOR[RUN_TYPE_BY_ID[r.typeId].discipline])),
     layerOf: (r) => `${LAYER_PREFIX[RUN_TYPE_BY_ID[r.typeId].discipline]}-TRECHOS`,
     m,
   });
   prims.push(...trayDrawn.prims);
-  for (const fit of fittings) {
-    if (fit.kind !== "te" || !inStorey(fit.position[1])) continue;
-    const t = RUN_TYPE_BY_ID[fit.typeId];
-    if (!input.disciplines.has(t.discipline)) continue;
-    if (t.segmentPredefined === "CONDUITSEGMENT") continue; // eletrodutos: a derivação é uma caixa
-    if (t.segmentPredefined === "CABLETRAYSEGMENT") continue; // bandejas: o tê sai do encontro dos contornos
-    if (real) continue; // real: o tê aparece no encontro das faixas
-    pushSymbol(TEE_MARK, plan(fit.position), [1, 0], [0, 1], `${LAYER_PREFIX[t.discipline]}-TRECHOS`, PRINT_COLOR[t.discipline]);
-    if (!legend.has("te")) legend.set("te", { group: "infra", key: "te", label: "Derivação (tê)", color: "#333333", prims: TEE_MARK });
+  // Tubulações em linha única (simbólica): as pontas das conexões (curvas, tês, reduções) marcadas
+  // pela junta — ponto na soldada, traço na roscada/ranhurada/crimpada.
+  if (!real) {
+    const runById = new Map(drawnRuns.map((r) => [r.id, r]));
+    /** Direções (em planta) das pernas horizontais de um trecho a partir de um ponto dele. */
+    const legs = (r: Run, at: Vec3): P2[] => {
+      const X = plan(at);
+      const vs = r.vertices;
+      const k = vs.findIndex((v) => Math.hypot(v[0] - at[0], v[1] - at[1], v[2] - at[2]) < 0.005);
+      const nb: Vec3[] = [];
+      if (k >= 0) {
+        if (k > 0) nb.push(vs[k - 1]);
+        if (k < vs.length - 1) nb.push(vs[k + 1]);
+      } else {
+        for (const sg of runSegments(r)) {
+          const e: Vec3 = [sg.end[0] - sg.start[0], sg.end[1] - sg.start[1], sg.end[2] - sg.start[2]];
+          const L2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+          if (L2 < 1e-9) continue;
+          const tt = ((at[0] - sg.start[0]) * e[0] + (at[1] - sg.start[1]) * e[1] + (at[2] - sg.start[2]) * e[2]) / L2;
+          if (tt <= 0 || tt >= 1) continue;
+          const q: Vec3 = [sg.start[0] + e[0] * tt, sg.start[1] + e[1] * tt, sg.start[2] + e[2] * tt];
+          if (Math.hypot(q[0] - at[0], q[1] - at[1], q[2] - at[2]) > 0.005) continue;
+          nb.push(sg.start, sg.end);
+          break;
+        }
+      }
+      return nb
+        .map((v) => plan(v))
+        .filter((q) => Math.hypot(q[0] - X[0], q[1] - X[1]) > 1e-3)
+        .map((q): P2 => {
+          const l = Math.hypot(q[0] - X[0], q[1] - X[1]);
+          return [(q[0] - X[0]) / l, (q[1] - X[1]) / l];
+        });
+    };
+    const done = new Set<string>();
+    for (const fit of fittings) {
+      if (fit.kind === "terminal") continue;
+      const run = runById.get(fit.runId);
+      if (!run || !isPipeRun(run)) continue;
+      const t = RUN_TYPE_BY_ID[run.typeId];
+      if (!input.disciplines.has(t.discipline)) continue;
+      if (!inStorey(storeyProbeY(run, fit.position[1]))) continue;
+      const host = fit.hostId != null ? runById.get(fit.hostId) : undefined;
+      const dirs = [...legs(run, fit.position), ...(host && fit.kind !== "curva" ? legs(host, fit.position) : [])];
+      if (!dirs.length) continue;
+      const X = plan(fit.position);
+      const joint = pipeJoint(run);
+      const color = runSystemColor(run)?.color ?? PRINT_COLOR[t.discipline];
+      const layer = `${LAYER_PREFIX[t.discipline]}-TRECHOS`;
+      const e = Math.max(2.5 * m, (Math.max(run.size.width, host?.size.width ?? 0) / 1000) * 1.5);
+      for (const d of dirs) {
+        const p: P2 = [X[0] + d[0] * e, X[1] + d[1] * e];
+        const k = `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+        if (done.has(k)) continue;
+        done.add(k);
+        const id = segmentElementId(run.id, 0);
+        if (joint === "soldada") prims.push({ t: "circle", c: p, r: 0.5 * m, weight: PEN.simbolo, fill: color, layer, color, id });
+        else {
+          const n: P2 = [-d[1] * 1.1 * m, d[0] * 1.1 * m];
+          prims.push({ t: "line", a: [p[0] + n[0], p[1] + n[1]], b: [p[0] - n[0], p[1] - n[1]], weight: PEN.simbolo, layer, color, id });
+        }
+      }
+      const key = `junta-${joint}`;
+      if (!legend.has(key))
+        legend.set(key, {
+          group: "infra",
+          key,
+          label: joint === "soldada" ? "Conexão soldada (curva, tê, redução)" : "Conexão roscada ou ranhurada (curva, tê, redução)",
+          color: "#333333",
+          prims: [...LEGEND_LINE, ...(joint === "soldada" ? [-4, 4].map((x): SymbolPrim => ({ t: "circle", c: [x, 0], r: 0.45, fill: true })) : [-4, 4].map((x): SymbolPrim => ({ t: "line", a: [x, -1], b: [x, 1] })))],
+        });
+    }
   }
 
   // ---- Caixas de passagem -------------------------------------------------------------------
@@ -912,7 +987,7 @@ export function buildPlan(input: PlanInput): PlanDrawing {
       if (!run) continue;
       const t = RUN_TYPE_BY_ID[run.typeId];
       if (!input.disciplines.has(t.discipline)) continue;
-      if (isTray(run)) continue; // bandejas: contorno próprio (trayPlan), na cor do material
+      if (isBandRun(run, real)) continue; // bandejas e dutos: contorno próprio (trayPlan), na cor do material
       // Trecho longe do pavimento: nem monta a peça.
       const ry = runYRange(run);
       if (!R && (ry[1] < level - 1 || ry[0] > nextLevel + 1)) continue;

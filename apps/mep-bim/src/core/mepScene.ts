@@ -2,6 +2,8 @@
 // trechos (eletrodutos com curvas e luvas, eletrocalhas, barramentos, linhas frigoríficas,
 // tubulações) e caixas de passagem. O 3D monta a cena com estas peças e a planta "real" projeta
 // exatamente as mesmas malhas vistas de cima, em vez de redesenhar a geometria em 2D.
+import { ductModels } from "./duct3d";
+import { isDuctRun } from "./dutos";
 import { defaultAssemblyOf, genericMesh } from "./genericModels";
 import { cachedBoxMesh, ceilingBoxMesh } from "./boxModels";
 import { buswayModels, isBuswayRun } from "./busway3d";
@@ -80,6 +82,8 @@ export function runVisuals(runs: Run[], points: PlacedPoint[], boxes: PullBox[],
   const busways = buswayModels(shown);
   // Linha frigorífica: par de cobre isolado, curvas e juntas refnet.
   const frigos = frigoModels(shown);
+  // Dutos de ar: seção varrida com curvas do fabricante, reduções, boca de lobo e juntas.
+  const ducts = ductModels(shown);
   const visuals = shown.flatMap((r0) => {
     const r = trays.conduits.get(r0.id) ?? r0;
     const t = RUN_TYPE_BY_ID[r.typeId];
@@ -99,6 +103,7 @@ export function runVisuals(runs: Run[], points: PlacedPoint[], boxes: PullBox[],
     if (isTrayRun(r)) return extra;
     if (isBuswayRun(r)) return (busways.pieces.get(r.id) ?? []).map(piece);
     if (isFrigoRun(r)) return (frigos.pieces.get(r.id) ?? []).map(piece);
+    if (isDuctRun(r)) return (ducts.pieces.get(r.id) ?? []).map(piece);
     // Eletrodutos: modelo próprio (curvas com raio, luvas, corrugado), no lugar de cilindros e esferas.
     if (hasConduitModel(r)) return [...conduitPieces(r).map(piece), ...extra];
     return [
@@ -120,7 +125,7 @@ export function runVisuals(runs: Run[], points: PlacedPoint[], boxes: PullBox[],
   });
   const byRun = new Map(shown.map((r) => [r.id, r]));
   const fittings = runFittings(shown).flatMap((f): PointVisual[] => {
-    if (trays.handled.has(`${f.runId}:${f.index}`) || busways.handled.has(`${f.runId}:${f.index}`) || frigos.handled.has(`${f.runId}:${f.index}`)) return [];
+    if (trays.handled.has(`${f.runId}:${f.index}`) || busways.handled.has(`${f.runId}:${f.index}`) || frigos.handled.has(`${f.runId}:${f.index}`) || ducts.handled.has(`${f.runId}:${f.index}`)) return [];
     if (f.kind === "curva" && hasConduitModel(byRun.get(f.runId)!)) return [];
     const t = RUN_TYPE_BY_ID[f.typeId];
     return [

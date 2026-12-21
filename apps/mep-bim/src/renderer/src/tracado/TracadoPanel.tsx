@@ -566,7 +566,9 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
       if (isConduitType(L.type)) {
         // Rígido: 90°, e 45° com o cursor a ±15° da diagonal; flexível: curvatura livre.
         if (!flexible) p = only90 ? angleSnap(last, p, 90) : snap45(last, p);
-      } else if (L.ortho) p = L.diag45 ? snap45(last, p) : orthoSnap(last, p);
+      } else if (L.type.segmentPredefined === "BUSBARSEGMENT") p = orthoSnap(last, p);
+      // Barramento blindado: só cotovelos de 90° (sem peças de 45°).
+      else if (L.ortho) p = L.diag45 ? snap45(last, p) : orthoSnap(last, p);
       else if (getDrawAids().ortho) p = orthoSnap(last, p);
       let q: Vec3 = [last[0] + roundStep(p[0] - last[0]), last[1], last[2] + roundStep(p[2] - last[2])];
       if (Math.abs(q[0] - last[0]) > 1e-9 && Math.abs(q[2] - last[2]) > 1e-9 && Math.abs(Math.abs(p[0] - last[0]) - Math.abs(p[2] - last[2])) < 1e-9) {
@@ -1203,7 +1205,8 @@ export function TracadoPanel({ model, fileName, store, viewer, selection, onSele
                 diagonal; o ORTO/F8 também força 90°)
               </label>
             )}
-            {!conduit && (
+            {type.segmentPredefined === "BUSBARSEGMENT" && <p className="muted small">Barramento blindado: só cotovelos de 90° (direções em X e Y).</p>}
+            {!conduit && type.segmentPredefined !== "BUSBARSEGMENT" && (
               <div className="field">
                 <span className="muted small">Direções ao desenhar</span>
                 <div className="segmented" title="45°: com o cursor a até 15° da diagonal (45°, 135°, 225°, 315°), o trecho segue inclinado; fora disso, em X ou Y">

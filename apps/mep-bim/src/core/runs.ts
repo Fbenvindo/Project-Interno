@@ -1,6 +1,7 @@
 // Traçado de tubulações, eletrodutos e eletrocalhas: tipos, geometria
 // ortogonal, conexões (curvas e tês) e conversão para ElementInfo.
 // Coordenadas da cena: metros, Y para cima.
+import { isDuctRun } from "./dutos";
 import { getCategory } from "./disciplines";
 import type { OBB } from "./obb";
 import { COMPONENT_BY_ID } from "./library";
@@ -82,6 +83,8 @@ const BUSWAY_TYPES: RunType[] = BUSWAY_LINES.filter((l) => l.runTypeId).map((l) 
 }));
 /** Corrente nominal (A) de um tamanho de barramento ("800 A"). */
 export const buswayCurrent = (s: Pick<RunSize, "label">) => Number.parseFloat(s.label) || 0;
+const DUCT = { segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
+const DUCT_RECT = rect([[150, 100], [200, 150], [250, 150], [250, 200], [300, 200], [300, 250], [400, 200], [400, 250], [400, 300], [500, 250], [500, 300], [500, 400], [600, 300], [600, 400], [700, 400], [800, 400], [800, 500], [1000, 400], [1000, 500], [1200, 500], [1200, 600], [1500, 600], [1500, 750]]);
 const PIPE = { segmentType: "IFCPIPESEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCPIPEFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" };
 const STEEL_INCH: [string, number][] = [
   ['3/4"', 26.7],
@@ -125,7 +128,12 @@ export const RUN_TYPES: RunType[] = [
   { id: "esgoto-reforcado", group: "Hidráulica", label: "Esgoto — PVC série reforçada Tigre", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100, 150]), defaultSize: "Ø100", system: "Esgoto", systemType: "SEWAGE", material: "PVC esgoto série reforçada", tagPrefix: "ES", slopeFor: (s) => (s.width <= 75 ? 2 : 1), ...PIPE },
   { id: "ventilacao", group: "Hidráulica", label: "Ventilação sanitária — PVC", discipline: "hidraulica", profile: "circular", sizes: mm([40, 50, 75, 100]), defaultSize: "Ø50", system: "Ventilação", systemType: "VENT", material: "PVC esgoto", tagPrefix: "VE", ...PIPE },
   // Climatização (duto de ar)
-  { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada", discipline: "hvac", profile: "retangular", sizes: rect([[200, 150], [250, 200], [300, 200], [400, 200], [400, 300], [500, 300], [600, 300], [600, 400], [800, 400], [1000, 500]]), defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", segmentType: "IFCDUCTSEGMENT", segmentPredefined: "RIGIDSEGMENT", fittingType: "IFCDUCTFITTING", bendPredefined: "BEND", teePredefined: "JUNCTION" },
+  // Dutos de ar: construção e bitola da chapa em core/dutos.ts (Refrin TDC, soldado, Girotubo, Giroval; MPU).
+  { id: "duto-retangular", group: "Climatização", label: "Duto retangular — chapa galvanizada, flange TDC (Refrin)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-soldado", group: "Climatização", label: "Duto retangular — chapa #18 soldada (exaustão de cozinha, pressurização)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Exaustão", systemType: "EXHAUST", material: "Chapa preta #18 soldada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-circular", group: "Climatização", label: "Duto circular — espiralado (Refrin Girotubo)", discipline: "hvac", profile: "circular", sizes: mm([100, 125, 150, 160, 200, 250, 300, 315, 355, 400, 450, 500, 560, 630, 710, 800, 900, 1000, 1250]), defaultSize: "Ø300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada espiralada", tagPrefix: "DT", ...DUCT },
+  { id: "duto-oval", group: "Climatização", label: "Duto oval — espiralado (Refrin Giroval)", discipline: "hvac", profile: "retangular", sizes: rect([[300, 150], [400, 200], [500, 200], [500, 250], [600, 250], [600, 300], [800, 300], [800, 400], [1000, 400], [1200, 500]]), defaultSize: "500x250", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Chapa galvanizada espiralada (oval)", tagPrefix: "DT", ...DUCT },
+  { id: "duto-mpu", group: "Climatização", label: "Duto em painel MPU — PU com alumínio (Multivac, Isolamax)", discipline: "hvac", profile: "retangular", sizes: DUCT_RECT, defaultSize: "400x300", system: "Climatização - Insuflamento", systemType: "AIRCONDITIONING", material: "Painel PU com alumínio", tagPrefix: "DT", ...DUCT },
   // Climatização (rede frigorífica VRF e dreno)
   { id: FRIGO_RUN_TYPE, group: "Climatização", label: "Linha frigorífica — par de cobre isolado (líquido × gás)", discipline: "hvac", profile: "retangular", sizes: FRIGO_SIZES, defaultSize: parSize({ liq: 9.5, gas: 15.9 }).label, system: "Refrigerante", systemType: "REFRIGERATION", material: "Cobre (R-410A) com isolamento elastomérico", tagPrefix: "FR", refnet: true, ...PIPE },
   { id: "dreno-condensado", group: "Climatização", label: "Dreno de condensado — PVC", discipline: "hvac", profile: "circular", sizes: mm([25, 32, 40, 50]), defaultSize: "Ø25", system: "Dreno", systemType: "DRAINAGE", material: "PVC", tagPrefix: "DR", slopeFor: () => 1, ...PIPE },
@@ -647,7 +655,7 @@ export interface Fitting {
   runId: number;
   /** Índice da conexão dentro do trecho. */
   index: number;
-  /** Redução e terminal só existem nas bandejas (eletrocalha, perfilado, leito). */
+  /** Redução: bandejas, dutos e tubulações; terminal só nas bandejas (eletrocalha, perfilado, leito). */
   kind: "curva" | "te" | "reducao" | "terminal";
   position: Vec3;
   /** Ângulo da curva em graus (curvas). */
@@ -658,13 +666,14 @@ export interface Fitting {
   label: string;
   /** Bandejas: forma da conexão (nome do catálogo). */
   tray?: TrayFittingShape;
-  /** Tê: trecho principal. */
+  /** Tê: trecho principal; redução: o trecho maior. */
   hostId?: number;
-  /** Segunda metade de uma cruzeta: a peça já foi contada no outro ramal. */
+  /** Segunda metade de uma cruzeta (ou de um desvio): a peça já foi contada na outra. */
   secondary?: boolean;
 }
 
 const isTrayType = (typeId: string) => RUN_TYPE_BY_ID[typeId]?.segmentPredefined === "CABLETRAYSEGMENT";
+const isBuswayType = (typeId: string) => RUN_TYPE_BY_ID[typeId]?.segmentPredefined === "BUSBARSEGMENT";
 
 /** Tipo IFC da conexão (curva, tê, cruzeta, redução, terminal). */
 export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">): string {
@@ -681,6 +690,51 @@ export function fittingPredefined(f: Pick<Fitting, "kind" | "typeId" | "tray">):
  */
 const fittingCache = new WeakMap<Run[], Fitting[]>();
 
+/** Direção do trecho saindo da ponta em `p`. */
+function outDir(r: Run, p: Vec3): Vec3 {
+  const v = r.vertices;
+  return distance(v[0], p) < 0.005 ? norm(sub(v[1], v[0])) : norm(sub(v[v.length - 2], v[v.length - 1]));
+}
+
+export interface DuctSplit {
+  /** Principal que chega (o maior), o que segue reto e o ramal. */
+  upstream: Run;
+  through: Run;
+  branch: Run;
+}
+
+/**
+ * Divisão de duto (tipo 1) no ponto `p`: três trechos de duto com ponta ali, dois alinhados (o
+ * principal e o que segue) e o ramal de lado, todos na horizontal. `r` é um deles.
+ */
+export function ductSplitAt(r: Run, p: Vec3, atPoint: Run[]): DuctSplit | null {
+  const runs = [r, ...atPoint.filter((o) => o.id !== r.id && isDuctRun(o) && o.vertices.length >= 2)];
+  if (runs.length !== 3 || r.vertices.length < 2) return null;
+  const dirs = runs.map((o) => outDir(o, p));
+  if (dirs.some((d) => Math.abs(d[1]) > 0.1)) return null;
+  for (let a = 0; a < 3; a++)
+    for (let b = a + 1; b < 3; b++) {
+      if (dot(dirs[a], dirs[b]) > -0.95) continue;
+      const c = 3 - a - b;
+      if (Math.abs(dot(dirs[c], dirs[a])) > 0.5) return null;
+      const A = runs[a];
+      const B = runs[b];
+      const endsHere = (o: Run) => distance(o.vertices[o.vertices.length - 1], p) < 0.005;
+      const upFirst = A.size.width !== B.size.width ? A.size.width > B.size.width : endsHere(A) || !endsHere(B);
+      return { upstream: upFirst ? A : B, through: upFirst ? B : A, branch: runs[c] };
+    }
+  return null;
+}
+
+/** Dutos (qualquer construção) e tubulações do mesmo tipo levam redução entre bitolas diferentes. */
+export function reducibleWith(a: Pick<Run, "typeId" | "size">, b: Pick<Run, "typeId" | "size">): boolean {
+  if (a.size.label === b.size.label && a.typeId === b.typeId) return false;
+  if (isDuctRun(a) && isDuctRun(b)) return true;
+  const t = RUN_TYPE_BY_ID[a.typeId];
+  if (!t || a.typeId !== b.typeId || t.refnet || t.segmentType !== "IFCPIPESEGMENT") return false;
+  return a.size.width !== b.size.width || a.size.height !== b.size.height;
+}
+
 export function runFittings(runs: Run[]): Fitting[] {
   const cached = fittingCache.get(runs);
   if (cached) return cached;
@@ -689,6 +743,37 @@ export function runFittings(runs: Run[]): Fitting[] {
   const loc = runLocator(runs);
   for (const r of runs) {
     let j = 0;
+    // Desvio (bandejas): duas curvas horizontais de 45° em sentidos opostos com até 0,6 m entre elas.
+    const turnAt = (i: number): number => {
+      const v = r.vertices;
+      if (i < 1 || i >= v.length - 1) return 0;
+      const a = norm(sub(v[i], v[i - 1]));
+      const b = norm(sub(v[i + 1], v[i]));
+      if (Math.abs(a[1]) > 0.1 || Math.abs(b[1]) > 0.1) return 0;
+      const ang = (Math.acos(Math.min(1, Math.max(-1, dot(a, b)))) * 180) / Math.PI;
+      if (Math.abs(ang - 45) > 3) return 0;
+      // Esquerda (em planta) de a: (a.z, 0, −a.x).
+      return a[2] * b[0] - a[0] * b[2] > 0 ? 1 : -1;
+    };
+    const offsetPair = (i: number): "first" | "second" | null => {
+      if (!isTrayType(r.typeId)) return null;
+      const v = r.vertices;
+      const pair = (k: number) => {
+        const t1 = turnAt(k);
+        const t2 = turnAt(k + 1);
+        return t1 !== 0 && t2 === -t1 && distance(v[k], v[k + 1]) <= 0.6;
+      };
+      // Pareia da esquerda para a direita: 45° → 45° → 45° forma um desvio e sobra uma curva.
+      let k = 1;
+      while (k < v.length - 2) {
+        if (pair(k)) {
+          if (k === i) return "first";
+          if (k + 1 === i) return "second";
+          k += 2;
+        } else k++;
+      }
+      return null;
+    };
     for (let i = 1; i < r.vertices.length - 1; i++) {
       const d1 = norm(sub(r.vertices[i], r.vertices[i - 1]));
       const d2 = norm(sub(r.vertices[i + 1], r.vertices[i]));
@@ -704,7 +789,13 @@ export function runFittings(runs: Run[]): Fitting[] {
         // Fundo para cima nos horizontais: interna quando a curva sobe a partir deles (ou chega descendo).
         const inner = Math.abs(d1[1]) <= 0.5 ? nIn[1] > 0 : d1[1] < 0;
         tray = { kind: "curva", angle: rounded, vertical, inner };
+        const op = vertical ? null : offsetPair(i);
+        if (op) {
+          const first = op === "first" ? i : i - 1;
+          tray.offset = turnAt(first) > 0 ? "esquerda" : "direita";
+        }
       }
+      const secondHalf = !!tray && tray.kind === "curva" && !!tray.offset && offsetPair(i) === "second";
       out.push({
         runId: r.id,
         index: j++,
@@ -714,8 +805,13 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: r.size,
         typeId: r.typeId,
         system: r.system,
-        label: tray ? trayFittingLabel(r, tray) : `Curva ${rounded}°`,
+        label: tray
+          ? trayFittingLabel(r, tray)
+          : isBuswayType(r.typeId)
+            ? `Cotovelo ${Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5 ? "vertical" : "horizontal"} ${rounded}°`
+            : `Curva ${rounded}°`,
         tray,
+        ...(secondHalf ? { secondary: true } : {}),
       });
     }
     const type = RUN_TYPE_BY_ID[r.typeId];
@@ -737,6 +833,15 @@ export function runFittings(runs: Run[]): Fitting[] {
       // Só une redes do mesmo grupo (ex.: eletroduto em eletroduto).
       if (hostType.segmentType !== type.segmentType) continue;
       const isHostEnd = distance(hit.point, host.vertices[0]) < 0.005 || distance(hit.point, host.vertices[host.vertices.length - 1]) < 0.005;
+      if (isHostEnd && isDuctRun(r)) {
+        // Dutos: três pontas no mesmo ponto (o principal termina, outro segue reto e um sai de lado) = divisão (tipo 1).
+        const sp = ductSplitAt(r, end, loc.endsAt(end, 0.005));
+        if (sp) {
+          if (sp.branch.id === r.id)
+            out.push({ runId: r.id, index: j++, kind: "te", position: end, angle: 90, size: sp.upstream.size, typeId: sp.upstream.typeId, system: sp.upstream.system, label: `Divisão ${sp.upstream.size.label} → ${sp.through.size.label} + ${r.size.label}`, hostId: sp.upstream.id });
+          continue;
+        }
+      }
       if (isHostEnd) {
         // Ponta com ponta: emenda; entre bandejas de larguras diferentes, redução (do lado da menor).
         if (trayRun && isTrayType(host.typeId) && host.typeId === r.typeId) {
@@ -744,6 +849,14 @@ export function runFittings(runs: Run[]): Fitting[] {
           if (big) {
             const tray: TrayFittingShape = { kind: "reducao" };
             out.push({ runId: r.id, index: j++, kind: "reducao", position: end, angle: 0, size: { ...host.size, label: `${host.size.label} → ${r.size.label}` }, typeId: r.typeId, system: r.system, label: trayFittingLabel(r, tray), tray });
+          }
+        } else if (reducibleWith(r, host)) {
+          // Dutos e tubulações: redução concêntrica do lado do trecho menor.
+          const a = r.size.width * r.size.height;
+          const b = host.size.width * host.size.height;
+          if (b > a || (b === a && host.size.width > r.size.width)) {
+            const kind = isDuctRun(r) && (RUN_TYPE_BY_ID[r.typeId].profile !== hostType.profile || r.typeId !== host.typeId) ? "Transição" : "Redução";
+            out.push({ runId: r.id, index: j++, kind: "reducao", position: end, angle: 0, size: { ...host.size, label: `${host.size.label} → ${r.size.label}` }, typeId: r.typeId, system: r.system, label: `${kind} ${host.size.label} → ${r.size.label}`, hostId: host.id });
           }
         }
         continue;
@@ -764,8 +877,33 @@ export function runFittings(runs: Run[]): Fitting[] {
           return dot(aw, away) < -0.9;
         });
         tray = { kind: "te", tee, cross: !!twin };
+        // Ramal inclinado (≈ 45°) no principal: junção à direita/esquerda do sentido dele.
+        if (tee === "horizontal" && Math.abs(dot(away, e)) > 0.5)
+          tray.junction = e[2] * away[0] - e[0] * away[2] > 0 ? "esquerda" : "direita";
         if (twin && twin.id < r.id) {
           out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: trayFittingLabel(host, tray), tray, secondary: true, hostId: host.id });
+          continue;
+        }
+      }
+      // Barramento blindado: tê horizontal ou vertical e cruzeta (dois ramais opostos no mesmo ponto).
+      let busLabel: string | null = null;
+      if (isBuswayType(r.typeId) && isBuswayType(host.typeId)) {
+        const hs = runSegments(host)[hit.segmentIndex];
+        const e = norm(sub(hs.end, hs.start));
+        const next = r.vertices[ei === 0 ? 1 : nv - 2];
+        const away = norm(sub(next, end));
+        const vertical = Math.abs(e[1]) > 0.5 || Math.abs(away[1]) > 0.5;
+        const twin =
+          !vertical &&
+          loc.endsAt(end, 0.005).find((o) => {
+            if (o.id === r.id || o.id === host.id || !isBuswayType(o.typeId) || o.vertices.length < 2) return false;
+            const k = distance(o.vertices[0], end) < 0.005 ? 0 : distance(o.vertices[o.vertices.length - 1], end) < 0.005 ? o.vertices.length - 1 : -1;
+            if (k < 0) return false;
+            return dot(norm(sub(o.vertices[k === 0 ? 1 : k - 1], o.vertices[k])), away) < -0.9;
+          });
+        busLabel = twin ? "Cruzeta horizontal" : `Tê ${vertical ? "vertical" : "horizontal"}`;
+        if (twin && twin.id < r.id) {
+          out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: busLabel, secondary: true, hostId: host.id });
           continue;
         }
       }
@@ -778,7 +916,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         size: host.size,
         typeId: host.typeId,
         system: host.system,
-        label: tray ? trayFittingLabel(host, tray) : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
+        label: tray ? trayFittingLabel(host, tray) : busLabel ? busLabel : type.refnet && hostType.refnet ? `Refnet ${r.params?.[FRIGO_PARAM.refnet] || "(a dimensionar)"}`.trim() : "Tê",
         tray,
         hostId: host.id,
       });

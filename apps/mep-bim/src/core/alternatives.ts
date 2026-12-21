@@ -47,7 +47,8 @@ export function chooseAlternative(alts: ComponentDef[], choices: ProjectChoices)
   const explicit = k ? alts.find((c) => c.id === choices.variants[k]) : undefined;
   if (explicit) return { def: explicit, by: "escolha" };
   const brand = choices.brands[alts[0].group];
-  const byBrand = brand ? alts.find((c) => c.brand && norm(c.brand) === norm(brand)) : undefined;
+  // "Padrão": os elementos sem fabricante.
+  const byBrand = brand ? alts.find((c) => norm(c.brand?.trim() || "Padrão") === norm(brand)) : undefined;
   if (byBrand) return { def: byBrand, by: "marca" };
   return { def: alts[0], by: "padrão" };
 }
@@ -104,4 +105,67 @@ export function findExisting(list: ComponentDef[], cand: { name: string; brand: 
 export function alternativeLabel(a: ComponentDef, all: ComponentDef[]): string {
   const repeated = all.filter((x) => norm(x.label) === norm(a.label)).length > 1;
   return `${a.brand ? `${a.brand} — ` : ""}${a.label}${repeated && a.source?.file ? ` (${a.source.file})` : ""}`;
+}
+
+// ---- Fabricante do elemento ----------------------------------------------------------------
+
+/** Elementos sem fabricante (criados no app, genéricos): "Padrão". */
+export const DEFAULT_BRAND = "Padrão";
+
+/**
+ * Fabricantes reconhecidos no início do nome de uma opção de catálogo (ex.: "Daikin FXAQ…",
+ * "Carrier 30RB…"). Opções genéricas ("Genérica…") ou sem fabricante no nome ficam com o do
+ * próprio elemento (ou "Padrão").
+ */
+const KNOWN_BRANDS = [
+  "AC&A", "Bermad", "Caleffi", "Carrier", "Daikin", "Deca", "Elgin", "Fujitsu", "Gree", "Grundfos", "Hitachi", "Joinsul",
+  "KSB", "LG", "Midea", "Mitsubishi", "Samsung", "Schneider", "Siemens", "Springer", "Steck", "Sulzer", "Tigre", "Toshiba",
+  "Trane", "Tupy", "WEG", "Wilo", "York",
+];
+const BRAND_BY_NORM = new Map(KNOWN_BRANDS.map((b) => [norm(b), b]));
+
+/** Fabricante do elemento: o cadastrado nele ou "Padrão". */
+export const brandOf = (c: Pick<ComponentDef, "brand">): string => c.brand?.trim() || DEFAULT_BRAND;
+
+/** Fabricante de uma opção de catálogo (primeira palavra do nome), ou null se o nome não traz um. */
+export function optionBrand(option: string): string | null {
+  const first = norm(String(option).split(/[\s·—]+/)[0] ?? "");
+  return BRAND_BY_NORM.get(first) ?? null;
+}
+
+/** Parâmetro de catálogo do elemento cujas opções trazem o fabricante no nome (ex.: "Modelo" das evaporadoras). */
+export function brandedParam(c: Pick<ComponentDef, "params">): { name: string; options: string[] } | null {
+  for (const p of c.params ?? []) {
+    if (!p.options || p.options.length < 2) continue;
+    const opts = p.options.map(String);
+    if (opts.some((o) => optionBrand(o))) return { name: p.name, options: opts };
+  }
+  return null;
+}
+
+/** Fabricante de uma opção do parâmetro de catálogo: o do nome, senão o do elemento. */
+export const optionBrandIn = (c: Pick<ComponentDef, "brand">, option: string): string => optionBrand(option) ?? brandOf(c);
+
+/** Fabricantes disponíveis entre os elementos equivalentes e as opções de catálogo deles. */
+export function brandsAmong(alts: ComponentDef[]): string[] {
+  const s = new Set<string>();
+  for (const a of alts) {
+    const bp = brandedParam(a);
+    if (bp) for (const o of bp.options) s.add(optionBrandIn(a, o));
+    else s.add(brandOf(a));
+  }
+  return [...s].sort((a, b) => (a === DEFAULT_BRAND ? -1 : b === DEFAULT_BRAND ? 1 : a.localeCompare(b, "pt-BR")));
+}
+
+/** Elementos (e opções de catálogo) de um fabricante. */
+export function itemsOfBrand(alts: ComponentDef[], brand: string): { def: ComponentDef; options: string[] | null }[] {
+  const out: { def: ComponentDef; options: string[] | null }[] = [];
+  for (const a of alts) {
+    const bp = brandedParam(a);
+    if (bp) {
+      const opts = bp.options.filter((o) => norm(optionBrandIn(a, o)) === norm(brand));
+      if (opts.length) out.push({ def: a, options: opts });
+    } else if (norm(brandOf(a)) === norm(brand)) out.push({ def: a, options: null });
+  }
+  return out;
 }
