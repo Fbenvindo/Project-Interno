@@ -78,8 +78,11 @@ export function underlayFromDxf(d: DxfDrawing, opts: { name: string; storey: str
   const used = new Set(d.items.map((i) => i.layer));
   const layerList = d.layers.filter((l) => used.has(l.name));
   const index = new Map(layerList.map((l, i) => [l.name, i]));
-  // Todas "desligadas" não faz sentido num desenho (acontece em DXF convertido do DWG): ignora.
-  const allOff = layerList.length > 0 && layerList.every((l) => l.off);
+  // Todas (ou quase todas) "desligadas" não faz sentido num desenho: acontece em DXF convertido do
+  // DWG (exportações do Revit vêm com cor negativa em quase toda camada). Ignora o "desligada".
+  const offNames = new Set(layerList.filter((l) => l.off).map((l) => l.name));
+  const offItems = d.items.reduce((n, i) => n + (offNames.has(i.layer) ? 1 : 0), 0);
+  const allOff = layerList.length > 0 && offItems >= d.items.length * 0.95;
   const layers: UnderlayLayer[] = layerList.map((l) => ({
     name: l.name,
     color: aciHex(l.color),
