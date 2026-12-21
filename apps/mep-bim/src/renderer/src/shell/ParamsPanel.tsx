@@ -23,7 +23,7 @@ import { changeRunsHeight, networkAtLevel, runLevel } from "../../../core/runHei
 import { storeyScheme } from "../../../core/plan/levels";
 import { LevelScheme } from "./LevelScheme";
 import { isSwingDoor, type DoorOverride } from "../../../core/plan/build";
-import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_PARAM, TRAY_WEIGHT_LABEL, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
+import { LADDER_FLANGE_LABEL, TRAY_BARS, TRAY_BUILD_LABEL, TRAY_FINISH_LABEL, TRAY_FLOOR_LABEL, TRAY_LINE_LABEL, TRAY_NECK_LABEL, TRAY_PARAM, TRAY_RADIUS_LABEL, TRAY_REDUCER_LABEL, TRAY_WEIGHT_LABEL, trayNeck, trayBars, trayDescription, trayGauge, trayKindOf, trayModelOf, type TrayKind, type TrayModel } from "../../../core/bandejamento";
 import { SUPPORT_PARAM, supportSpacing, TRAY_FIXING_LABEL, trayFixingOf, traySupports } from "../../../core/traySupports";
 import { isRiser, riserEnd, setRiserEnd, type RiserEnd } from "../../../core/prumada";
 import { FRIGO_PARAM, refnetTee, REFNET_ENTRADA_HORIZONTAL, REFNET_ENTRADA_LABEL, REFNET_ENTRADA_VERTICAL } from "../../../core/frigoCatalog";
@@ -629,6 +629,7 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
     return <SelectCell value={c.value ?? ""} varies={c.varies} options={options} onChange={(v) => setParam(TRAY_PARAM[key], v)} />;
   };
   const gauge = common(runs, (r) => trayGauge(trayModelOf(r), r.size.width));
+  const neck = common(runs, (r) => String(trayNeck(r)));
   const desc = common(runs, (r) => trayDescription(r));
   // Barras e junções simples por trecho reto (as curvas, tês e reduções são peças à parte).
   const bars = runs.reduce(
@@ -652,6 +653,19 @@ function TrayRows({ runs, setParam }: { runs: Run[]; setParam: (name: string, v:
       {kind === "leito" && <Row label="Aba">{cell("flange", opts(LADDER_FLANGE_LABEL))}</Row>}
       <Row label="Acabamento">{cell("finish", opts(TRAY_FINISH_LABEL))}</Row>
       <Row label="Série">{cell("weight", opts(TRAY_WEIGHT_LABEL))}</Row>
+      {kind !== "perfilado" && (
+        <>
+          <Row label="Conexões">{cell("build", opts(TRAY_BUILD_LABEL))}</Row>
+          {!models.every((m) => m.build === "reta") && <Row label="Raio">{cell("radius", opts(TRAY_RADIUS_LABEL))}</Row>}
+          <Row label="Ponta reta">{cell("neck", opts(TRAY_NECK_LABEL))}</Row>
+          {models.some((m) => m.neck === "auto") && (
+            <Row label="Ponta reta (mm)">
+              <RO>{neck.varies ? VARIES : neck.value}</RO>
+            </Row>
+          )}
+          <Row label="Redução">{cell("reducer", opts(TRAY_REDUCER_LABEL))}</Row>
+        </>
+      )}
       <Row label="Barra (m)">
         {TRAY_BARS[kind].length > 1 ? cell("bar", TRAY_BARS[kind].map((b): [string, string] => [String(b), `${b} m`])) : <RO>{TRAY_BARS[kind][0]} m</RO>}
       </Row>

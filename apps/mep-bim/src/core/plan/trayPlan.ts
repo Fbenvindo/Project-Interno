@@ -7,7 +7,7 @@
 // que chegam na bandeja param na parede dela, com a saída lateral.
 
 import { RUN_TYPE_BY_ID, segmentElementId, type Fitting, type Run } from "../runs";
-import { trayBendRadius } from "../bandejamento";
+import { trayNeck, trayPieceRadius, trayReducerLength, traySegments } from "../bandejamento";
 import type { DuctLayout } from "../ductLayout";
 import { ductBendRadius, ductBranchShape, ductModelOf, ductReducerLength, isDuctRun } from "../dutos";
 import type { Vec3 } from "../types";
@@ -74,15 +74,44 @@ export interface AxisJoint {
  * Eixo em planta com as curvas (raio no eixo `rc`; 0 = cotovelo em meia-esquadria) e as juntas
  * das curvas: nas tangentes do arco ou, no cotovelo reto, a `collar` além do canto interno.
  */
+export interface AxisOptions {
+  /** Ponta reta da peça além da curva (m): a junta fica nela. */
+  neck?: number;
+  /** Curva segmentada: gomos pelo ângulo (graus → nº de gomos; 0 = curvilínea). */
+  segments?: (deg: number) => number;
+  /** Desvio: duas curvas de 45° opostas e próximas formam uma peça (sem juntas entre elas). */
+  offsets?: boolean;
+}
+
 export function axisWithJoints(
   pts: P2[],
   rc: number,
   w = 0,
   collar = 0,
+  opt: AxisOptions = {},
 ): { axis: P2[]; joints: AxisJoint[]; miters: { p: P2; d1: P2; d2: P2 }[] } {
   const joints: AxisJoint[] = [];
   const miters: { p: P2; d1: P2; d2: P2 }[] = [];
   if (pts.length < 3) return { axis: pts, joints, miters };
+  const neck = opt.neck ?? 0;
+  const turnAt = (i: number) => {
+    if (i < 1 || i >= pts.length - 1) return 0;
+    const a = norm(sub(pts[i], pts[i - 1]));
+    const b = norm(sub(pts[i + 1], pts[i]));
+    const ang = (Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * 180) / Math.PI;
+    if (Math.abs(ang - 45) > 3) return 0;
+    return Math.sign(a[0] * b[1] - a[1] * b[0]);
+  };
+  // Desvios: pares (i, i + 1) pareados da esquerda para a direita, como nas conexões.
+  const offFirst = new Set<number>();
+  if (opt.offsets)
+    for (let k = 1; k < pts.length - 2; k++) {
+      const t = turnAt(k);
+      if (t !== 0 && turnAt(k + 1) === -t && len(sub(pts[k + 1], pts[k])) <= 0.6 + 1e-6) {
+        offFirst.add(k);
+        k++;
+      }
+    }
   const out: P2[] = [pts[0]];
   for (let i = 1; i < pts.length - 1; i++) {
     const d1 = norm(sub(pts[i], pts[i - 1]));
@@ -96,12 +125,19 @@ export function axisWithJoints(
     const l1 = len(sub(pts[i], pts[i - 1])) * (i - 1 === 0 ? 0.9 : 0.5);
     const l2 =
       len(sub(pts[i + 1], pts[i])) * (i + 1 === pts.length - 1 ? 0.9 : 0.5);
+    // Juntas da peça: no desvio, só as de fora do par.
+    const jIn = !offFirst.has(i - 1);
+    const jOut = !offFirst.has(i);
+    const push2 = (a: AxisJoint, b: AxisJoint) => {
+      if (jIn) joints.push(a);
+      if (jOut) joints.push(b);
+    };
     if (rc <= 0) {
       out.push(pts[i]);
       miters.push({ p: pts[i], d1, d2 });
       const leg = Math.min((w / 2) * Math.tan(theta / 2) + collar, l1, l2);
       if (w > 0 && leg > 1e-4)
-        joints.push(
+        push2(
           { p: sub(pts[i], mul(d1, leg)), d: d1 },
           { p: add(pts[i], mul(d2, leg)), d: d2 },
         );
@@ -118,12 +154,16 @@ export function axisWithJoints(
     const nrm: P2 = [-d1[1] * turn, d1[0] * turn];
     const c = add(a, mul(nrm, R));
     const a0 = Math.atan2(a[1] - c[1], a[0] - c[0]);
-    const steps = Math.max(4, Math.ceil(theta / (Math.PI / 24)));
+    // Segmentada: os gomos são cordas do arco; curvilínea: arco fino.
+    const segs = opt.segments?.((theta * 180) / Math.PI) ?? 0;
+    const steps = segs > 0 ? segs : Math.max(4, Math.ceil(theta / (Math.PI / 24)));
     for (let k = 0; k <= steps; k++) {
       const ang = a0 + turn * theta * (k / steps);
       out.push([c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang)]);
     }
-    joints.push({ p: a, d: d1 }, { p: add(pts[i], mul(d2, t)), d: d2 });
+    const n1 = Math.min(neck, Math.max(0, l1 - t));
+    const n2 = Math.min(neck, Math.max(0, l2 - t));
+    push2({ p: sub(a, mul(d1, n1)), d: d1 }, { p: add(pts[i], mul(d2, t + n2)), d: d2 });
   }
   out.push(pts[pts.length - 1]);
   return { axis: out, joints, miters };
@@ -376,12 +416,14 @@ function bandSpec(r: Run) {
   if (fam === "duct") {
     // Raio do fabricante no eixo (Refrin: R = largura; espiralado 1,5 D); veios: cotovelo reto.
     const rc = ductBendRadius(r, r.size.width) / 1000;
-    return { w, fam, rc, fillet: 0, collar: 0.1 };
+    return { w, fam, rc, fillet: 0, collar: 0.1, neck: 0 };
   }
-  if (fam === "busway") return { w, fam, rc: 0, fillet: 0, collar: 0.25 };
-  // Raio interno da curva horizontal pela largura (catálogo); perfilado em meia-esquadria.
-  const fillet = (trayBendRadius(r.typeId, r.size.width) ?? 0) / 1000;
-  return { w, fam, rc: fillet > 0 ? fillet + w / 2 : 0, fillet, collar: 0.05 };
+  if (fam === "busway") return { w, fam, rc: 0, fillet: 0, collar: 0.25, neck: 0 };
+  // Raio interno da curva horizontal (catálogo pela largura ou fixo); perfilado e construção reta em
+  // meia-esquadria (cotovelo). Ponta reta das peças (pescoço) onde a linha tem.
+  const fillet = (trayPieceRadius(r, "curva-h", r.size.width) ?? 0) / 1000;
+  const neck = trayNeck(r) / 1000;
+  return { w, fam, rc: fillet > 0 ? fillet + w / 2 : 0, fillet, collar: neck > 0 ? neck : 0.05, neck };
 }
 
 const near2 = (a: P2, b: P2, tol = 2e-3) => len(sub(a, b)) < tol;
@@ -466,12 +508,13 @@ export function trayPlan(input: TrayPlanInput): {
     };
     const isVertical = (k: number) => k >= 0 && k + 1 < r.vertices.length && len(sub(plan(r.vertices[k + 1]), plan(r.vertices[k]))) < 1e-3;
     // Curva vertical (subida/descida): a junta no trecho horizontal, no início da curva (raio no eixo).
-    const rv =
-      spec.fam === "duct"
-        ? Math.max(ductBendRadius(r, r.size.height) / 1000, hh + 0.1)
-        : spec.fam === "busway"
-          ? hh + spec.collar
-          : (trayBendRadius(r.typeId, r.size.width, true) ?? 0) / 1000 + hh + (trayBendRadius(r.typeId, r.size.width, true) == null ? spec.collar : 0);
+    // Bandejas: subindo a partir do horizontal é curva interna (fundo do lado de dentro); descendo, externa.
+    const rvOf = (up: boolean) => {
+      if (spec.fam === "duct") return Math.max(ductBendRadius(r, r.size.height) / 1000, hh + 0.1);
+      if (spec.fam === "busway") return hh + spec.collar;
+      const ri = trayPieceRadius(r, up ? "curva-v-int" : "curva-v-ext", r.size.width);
+      return ri == null ? hh + spec.collar : ri / 1000 + hh + spec.neck;
+    };
     for (let i = 0; i + 1 < r.vertices.length; i++) {
       const A = r.vertices[i];
       const B = r.vertices[i + 1];
@@ -531,10 +574,10 @@ export function trayPlan(input: TrayPlanInput): {
         if (!atStart && !atEnd) continue;
         const W = f.size.width / 1000;
         if (W < w - 1e-6) continue;
-        const Lr0 =
+          const Lr0 =
           spec.fam === "duct"
             ? ductReducerLength(f.size.width, f.size.height, r.size.width, r.size.height) / 1000
-            : Math.max(0.1, (W - w) / 2);
+            : trayReducerLength(r, f.size.width, r.size.width) / 1000;
         const i0 = atStart ? 0 : pts.length - 1;
         const i1 = atStart ? 1 : pts.length - 2;
         const d = norm(sub(pts[i1], pts[i0]));
@@ -551,13 +594,19 @@ export function trayPlan(input: TrayPlanInput): {
       if (atS && tr[0]) move(0, 1, tr[0]);
       if (atE && tr[1]) move(pts.length - 1, pts.length - 2, tr[1]);
       if (off.u) pts = offsetPolyline(pts, off.u);
-      const { axis, joints, miters } = axisWithJoints(pts, spec.rc, w, spec.collar);
+      const { axis, joints, miters } = axisWithJoints(pts, spec.rc, w, spec.collar, {
+        neck: spec.neck,
+        segments: spec.fam === "tray" ? (deg) => traySegments(r, deg) : undefined,
+        offsets: spec.fam === "tray",
+      });
       for (const j of joints) jointAcross(r, j.p, j.d, w);
-      for (const [vert, e0, e1] of [
-        [isVertical(h.i0 - 1), 0, 1],
-        [isVertical(h.i1), axis.length - 1, axis.length - 2],
-      ] as [boolean, number, number][]) {
+      const V = r.vertices;
+      for (const [vert, e0, e1, up] of [
+        [isVertical(h.i0 - 1), 0, 1, h.i0 > 0 && V[h.i0 - 1][1] > V[h.i0][1]],
+        [isVertical(h.i1), axis.length - 1, axis.length - 2, h.i1 + 1 < V.length && V[h.i1 + 1][1] > V[h.i1][1]],
+      ] as [boolean, number, number, boolean][]) {
         if (!vert) continue;
+        const rv = rvOf(up);
         const L0 = len(sub(axis[e1], axis[e0]));
         if (rv >= L0 * 0.95) continue;
         const d = norm(sub(axis[e1], axis[e0]));
@@ -596,7 +645,8 @@ export function trayPlan(input: TrayPlanInput): {
         runId: r.id,
         y: h.y,
         half: hh,
-        radius: spec.fillet,
+        // Bandejas: os cantos dos tês e cruzetas saem das conexões (raio de cada peça).
+        radius: spec.fam === "tray" ? 0 : spec.fillet,
         box: bbox(poly),
         family: spec.fam,
       });
@@ -667,10 +717,32 @@ export function trayPlan(input: TrayPlanInput): {
         // Boca de lobo: a junta da peça no principal, pela borda dele, do início do chanfro à outra parede do ramal.
         marks.push({ run: br, a: sub(Eup, mul(dh, up)), b: Edown });
       }
+    } else if (fam === "tray") {
+      // Bandejas: tê/cruzeta com os cantos no raio da peça (tabela pela largura do principal, ou o
+      // fixo), mais a ponta reta; tê e cruzeta retos e junção 45° sem raio.
+      const t = f.tray?.kind === "te" ? f.tray : null;
+      const ri = t?.junction ? null : trayPieceRadius(host, t?.cross ? "cruzeta" : "te-h", host.size.width);
+      const R = (ri ?? 0) / 1000;
+      const nk = trayNeck(host) / 1000;
+      if (R > 0)
+        for (const [K, a1] of [
+          [Eup, mul(dh, -1)],
+          [Edown, dh],
+        ] as [P2, P2][]) {
+          const poly = cornerPatch(K, a1, db, R, "arc");
+          if (poly) teePatches.push({ poly, runId: br.id, y: bch.y, half: br.size.height / 2000, radius: 0, box: bbox(poly), family: fam });
+        }
+      up = down = R > 0 ? R + nk : Math.max(nk, bandSpec(br).collar);
+      jointAcross(host, add(X, mul(dh, along(Eup) - up)), dh, wh);
+      jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
+      // Ramal: a junta no fim da peça (canto do raio + ponta reta), medida da borda do principal.
+      const far = Math.max(...[Eup, Edown].map((q) => (q[0] - H[0]) * db[0] + (q[1] - H[1]) * db[1]));
+      jointAcross(br, add(H, mul(db, far + Math.max(R + nk, 0.05))), db, wb);
+      continue;
     } else {
-      // Bandejas: o canto arredondado vem do encontro das faixas (raio da peça); barramento: a peça do tê.
+      // Barramento: a peça do tê.
       const sp = bandSpec(br);
-      up = down = sp.fillet > 0 ? sp.fillet : sp.collar;
+      up = down = sp.collar;
       jointAcross(host, add(X, mul(dh, along(Eup) - up)), dh, wh);
       jointAcross(host, add(X, mul(dh, along(Edown) + down)), dh, wh);
     }

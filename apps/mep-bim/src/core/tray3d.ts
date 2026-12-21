@@ -20,7 +20,8 @@ import {
 import { RUN_TYPE_BY_ID, runFittings, type Run } from "./runs";
 import { traySupports, type TraySupport } from "./traySupports";
 import type { InstallSettings } from "./conduits";
-import { LADDER_RUNG, TRAY_FINISH_COLOR, trayBendRadius, trayModelOf, type TrayModel } from "./bandejamento";
+import { LADDER_RUNG, TRAY_FINISH_COLOR, trayBendRadius, trayModelOf, trayNeck, trayPieceRadius, trayReducerLength, traySegments, type TrayModel } from "./bandejamento";
+import { ductLayout, leftOf } from "./ductLayout";
 import type { Vec3 } from "./types";
 
 type RGB = [number, number, number];
@@ -387,6 +388,7 @@ function bend(
   R: number,
   prs: Profile[],
   color: RGB,
+  segs = 0,
 ) {
   const theta = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
   const nIn = norm(sub(d2, mul(d1, dot(d1, d2))));
@@ -394,7 +396,8 @@ function bend(
   const c = add(p1, mul(nIn, R));
   const ntEnd = rotate(n1, ax, theta);
   const phi = Math.atan2(dot(cross(ntEnd, n2), d2), dot(ntEnd, n2));
-  const steps = Math.max(4, Math.ceil(theta / (Math.PI / 24)));
+  // Segmentada: gomos retos (as seções nos cantos dos gomos); curvilínea: arco fino.
+  const steps = segs > 0 ? segs : Math.max(4, Math.ceil(theta / (Math.PI / 24)));
   for (const pr of prs) {
     const rings: Vec3[][] = [];
     for (let i = 0; i <= steps; i++) {
@@ -426,6 +429,30 @@ function frameOf(r: Run): Frame {
     lens.push(len(sub(v[i + 1], v[i])));
   }
   return { v, dirs, lens, ns: floorNormals(dirs) };
+}
+
+/** Trecho com o eixo deslocado `u` (m) para a esquerda do sentido dele, no plano (cantos em meia-esquadria). */
+function shiftRun(r: Run, u: number): Run {
+  const v = r.vertices;
+  const hl = (i: number): Vec3 | null => {
+    if (i < 0 || i + 1 >= v.length) return null;
+    const d = sub(v[i + 1], v[i]);
+    const h = Math.hypot(d[0], d[2]);
+    return h < 1e-6 ? null : leftOf([d[0] / h, 0, d[2] / h]);
+  };
+  const vertices = v.map((p, i) => {
+    let a: Vec3 | null = null;
+    for (let k = i - 1; k >= 0 && !a; k--) a = hl(k);
+    let b: Vec3 | null = null;
+    for (let k = i; k + 1 < v.length && !b; k++) b = hl(k);
+    const n1 = a ?? b;
+    const n2 = b ?? a;
+    if (!n1 || !n2) return p;
+    const m = norm(add(n1, n2));
+    const c = Math.max(0.25, dot(m, n1));
+    return add(p, mul(m, u / c));
+  });
+  return { ...r, vertices };
 }
 
 interface EndCut {
@@ -508,7 +535,10 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
     return out;
   }
   const byId = new Map(runs.map((r) => [r.id, r]));
-  const frames = new Map<number, Frame>(trays.map((r) => [r.id, frameOf(r)]));
+  // Redução à direita/esquerda: o trecho menor desloca para alinhar a parede reta com a do maior.
+  const lay = ductLayout(runs);
+  const offU = (r: Run) => lay.offset.get(r.id)?.u ?? 0;
+  const frames = new Map<number, Frame>(trays.map((r) => [r.id, frameOf(offU(r) ? shiftRun(r, offU(r)) : r)]));
   const cuts = new Map<number, [EndCut, EndCut]>();
   const openings = new Map<number, Map<number, Opening[]>>();
   const extra: { runId: number; piece: TrayPiece }[] = [];
@@ -539,13 +569,15 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
     } else {
       const W = fit.size.width;
       const H = fit.size.height;
-      const Lr = Math.min(Math.max(100, ((W - w) / 2) * 1.5 + 100), segLen * 0.8);
+      const Lr = Math.min(trayReducerLength(r, W, w), segLen * 0.8);
       const big = profilesOf(W, H, spec);
       const small = profilesOf(w, h, spec);
+      // Ponta menor deslocada na redução com parede reta (u: esquerda do sentido do trecho).
+      const shift = mul(leftOf(d), offU(r) * 1000 * (atStart ? 1 : -1));
       big.forEach((pb, i) => {
         const ps = small[i];
         if (!ps || ps.pts.length !== pb.pts.length) return;
-        sweep(mb, [ringAt([0, 0, 0], u, n, pb), ringAt(mul(d, Lr), u, n, ps)], ps, col);
+        sweep(mb, [ringAt([0, 0, 0], u, n, pb), ringAt(add(mul(d, Lr), shift), u, n, ps)], ps, col);
       });
       const c = cuts.get(r.id) ?? [{ trim: 0 }, { trim: 0 }];
       c[atStart ? 0 : 1] = { trim: Lr };
@@ -584,6 +616,40 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
     const hc = color(host);
 
     if (isTrayRun(branch)) {
+      // Junção 45°: o ramal inclinado termina na parede da principal (sem raio), com a peça cobrindo
+      // o encontro (fundo e paredes) e a ponta reta.
+      if (Math.abs(dot(away, e)) > 0.3 && Math.abs(dot(away, n)) < 0.3 && Math.abs(dot(away, e)) < 0.9) {
+        const side = Math.sign(dot(away, u)) || 1;
+        const us = mul(u, side);
+        const ca = dot(away, us);
+        if (ca < 0.3) continue;
+        const wb = branch.size.width;
+        const hb = branch.size.height;
+        const ub = lateral(away, n);
+        // Onde as bordas do ramal tocam a parede da principal (distância ao longo do ramal).
+        const ts = [-1, 1].map((sg) => (W / 2 - dot(mul(ub, (sg * wb) / 2), us)) / ca);
+        const nk = trayNeck(host);
+        const trim = Math.max(...ts) + Math.max(nk, 50);
+        if (firstLen < trim + 20) continue;
+        const c = cuts.get(branch.id) ?? [{ trim: 0 }, { trim: 0 }];
+        c[atStart ? 0 : 1] = { trim };
+        cuts.set(branch.id, c);
+        const E = [-1, 1].map((sg, i) => add(mul(ub, (sg * wb) / 2), mul(away, ts[i])));
+        const T = [-1, 1].map((sg) => add(mul(ub, (sg * wb) / 2), mul(away, trim)));
+        const along = E.map((q) => dot(q, e));
+        const ho = openings.get(host.id) ?? new Map<number, Opening[]>();
+        ho.set(k, [...(ho.get(k) ?? []), { s0: s + Math.min(...along), s1: s + Math.max(...along), side }]);
+        openings.set(host.id, ho);
+        const mb = new MeshBuilder();
+        const fl = mul(n, -H / 2);
+        const bc = color(branch);
+        const up = mul(n, hb);
+        if (!spec.ladder) mb.quad(add(fl, E[0]), add(fl, T[0]), add(fl, T[1]), add(fl, E[1]), bc);
+        for (let i = 0; i < 2; i++) mb.quad(add(fl, E[i]), add(fl, T[i]), add(add(fl, T[i]), up), add(add(fl, E[i]), up), bc);
+        extra.push({ runId: branch.id, piece: { kind: "te", index: fit.index, position: mul(p, 1 / 1000), mesh: mb.build() } });
+        out.handled.add(key);
+        continue;
+      }
       if (Math.abs(dot(away, e)) > 0.3) continue;
       // Tê vertical de subida/descida: o ramal nasce no topo (ou sob o fundo) da principal.
       if (Math.abs(dot(away, n)) > 0.7) {
@@ -599,8 +665,11 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
       if (Math.abs(dot(away, n)) > 0.3) continue;
       const wb = branch.size.width;
       const hb = branch.size.height;
-      const R = spec.radius === null ? 0 : (trayBendRadius(host.typeId, Math.min(W, wb)) ?? 0);
-      const trim = W / 2 + R;
+      // Raio do tê (ou da cruzeta) pela largura da principal, ou o fixo; tê/cruzeta retos sem raio.
+      const cross = fit.tray?.kind === "te" && fit.tray.cross;
+      const R = spec.radius === null ? 0 : (trayPieceRadius(host, cross ? "cruzeta" : "te-h", W) ?? 0);
+      const nk = spec.radius === null ? 0 : trayNeck(host);
+      const trim = W / 2 + R + nk;
       if (firstLen < trim + 20) continue;
       const side = Math.sign(dot(away, u)) || 1;
       const c = cuts.get(branch.id) ?? [{ trim: 0 }, { trim: 0 }];
@@ -655,7 +724,13 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
           const rw = LADDER_RUNG.width / 2;
           rect(mb, add(fl, add(mul(n, LADDER_RUNG.height), mul(away, W / 2 + R - rw))), e, wb / 2, away, rw, bc);
         } else rect(mb, add(fl, mul(away, W / 2 + R / 2)), e, wb / 2, away, R / 2, bc);
-      } else {
+      }
+      if (spec.radius !== null && nk > 0) {
+        // Ponta reta da peça no ramal.
+        const a0 = add(p, mul(away, W / 2 + R));
+        straight(mb, p, { a: a0, b: add(a0, mul(away, nk)), d: away, n, u: lateral(away, n), jointStart: false, jointEnd: false, openings: [] }, profilesOf(wb, hb, traySpecOf(branch)), wb, hb, { ...traySpecOf(branch), pitch: 1e9 }, bc);
+      }
+      if (R <= 0 && spec.radius === null) {
         // Perfilado: junção T sob o fundo.
         rect(
           mb,
@@ -726,8 +801,35 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
     const pr = profilesOf(w, h, spec);
     const col = color(r);
     const n = f.v.length;
+    const tm = trayModelOf(r);
+    // Cotovelo (perfilado e construção reta): meia-esquadria.
+    const mitered = spec.radius === null || tm.build === "reta";
+    const neck = trayNeck(r);
+    /** Recuo do trecho reto em cada vértice: `trim` antes (fim do trecho que chega), `trimOut` depois. */
     const trim = new Array(n).fill(0);
+    const trimOut = new Array(n).fill(0);
+    const arcT = new Array(n).fill(0);
     const radius = new Array(n).fill(0);
+    const segsAt = new Array(n).fill(0);
+    // Desvio: duas curvas horizontais de 45° opostas e próximas (≤ 0,6 m) formam uma peça.
+    const turnAt = (i: number) => {
+      if (i < 1 || i >= n - 1) return 0;
+      const a = f.dirs[i - 1];
+      const b = f.dirs[i];
+      if (Math.abs(a[1]) > 0.1 || Math.abs(b[1]) > 0.1) return 0;
+      const ang = (Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180) / Math.PI;
+      if (Math.abs(ang - 45) > 3) return 0;
+      return a[2] * b[0] - a[0] * b[2] > 0 ? 1 : -1;
+    };
+    const offFirst = new Set<number>();
+    if (!mitered || spec.radius !== null)
+      for (let k = 1; k < n - 2; k++) {
+        const t = turnAt(k);
+        if (t !== 0 && turnAt(k + 1) === -t && f.lens[k] <= 600 + 1e-3) {
+          offFirst.add(k);
+          k++;
+        }
+      }
     for (let i = 1; i < n - 1; i++) {
       const d1 = f.dirs[i - 1];
       const d2 = f.dirs[i];
@@ -738,44 +840,56 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
         f.lens[i - 1] * (i - 1 === 0 ? 0.9 : 0.5),
         f.lens[i] * (i + 1 === n - 1 ? 0.9 : 0.5),
       );
-      if (spec.radius === null) {
-        trim[i] = Math.min(JOINT, cap);
+      const nIn = norm(sub(d2, mul(d1, dot(d1, d2))));
+      const vertical = Math.abs(nIn[1]) > 0.5 || Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5;
+      if (spec.radius === null || (mitered && !vertical)) {
+        // Perfilado: junção curta; cotovelo reto da eletrocalha: a peça vai até a ponta reta.
+        const leg = spec.radius === null ? JOINT : (w / 2) * Math.tan(theta / 2) + Math.max(neck, 50);
+        trim[i] = trimOut[i] = Math.min(leg, cap);
         continue;
       }
-      const nIn = norm(sub(d2, mul(d1, dot(d1, d2))));
       const u1 = lateral(d1, f.ns[i - 1]);
       const ext =
         Math.abs(dot(nIn, u1)) * (w / 2) +
         Math.abs(dot(nIn, f.ns[i - 1])) * (h / 2);
-      // Raio da peça pela largura e pela direção (curva vertical × horizontal), como no catálogo.
-      const vertical = Math.abs(nIn[1]) > 0.5 || Math.abs(d1[1]) > 0.5 || Math.abs(d2[1]) > 0.5;
-      let R = ext + (trayBendRadius(r.typeId, w, vertical) ?? spec.radius);
+      // Raio da peça pela largura e pelo tipo (horizontal; vertical interna: fundo do lado de dentro,
+      // subindo a partir do horizontal; externa), como no catálogo, ou o raio fixo.
+      const inner = Math.abs(d1[1]) <= 0.5 ? nIn[1] > 0 : d1[1] < 0;
+      const piece = !vertical ? "curva-h" : inner ? "curva-v-int" : "curva-v-ext";
+      const ri = trayPieceRadius(r, piece, w) ?? (tm.build === "reta" ? 0 : trayBendRadius(r.typeId, w, vertical) ?? spec.radius);
+      let R = ext + ri;
       let tr = R * Math.tan(theta / 2);
       if (tr > cap) {
         tr = cap;
         R = tr / Math.tan(theta / 2);
       }
-      trim[i] = tr;
+      arcT[i] = tr;
       radius[i] = R;
+      segsAt[i] = traySegments(r, (theta * 180) / Math.PI);
+      const nk = Math.max(0, Math.min(neck, cap - tr));
+      trim[i] = tr + (offFirst.has(i - 1) ? 0 : nk);
+      trimOut[i] = tr + (offFirst.has(i) ? 0 : nk);
     }
     const endCut = cuts.get(r.id);
     if (endCut) {
-      trim[0] = endCut[0].trim;
-      trim[n - 1] = endCut[1].trim;
+      trim[0] = trimOut[0] = endCut[0].trim;
+      trim[n - 1] = trimOut[n - 1] = endCut[1].trim;
     }
     const pieces: TrayPiece[] = [];
     let fit = 0;
     const ho = openings.get(r.id);
     for (let k = 0; k + 1 < n; k++) {
       const d = f.dirs[k];
-      const a = add(f.v[k], mul(d, trim[k]));
+      const a = add(f.v[k], mul(d, trimOut[k]));
       const b = sub(f.v[k + 1], mul(d, trim[k + 1]));
       const nn = f.ns[k];
       const m = new MeshBuilder();
       const miterAt = (i: number): [Vec3, Vec3] | undefined =>
-        spec.radius === null && i > 0 && i < n - 1 && trim[i] > 0
+        i > 0 && i < n - 1 && trim[i] > 0 && arcT[i] === 0
           ? [f.v[i], norm(add(f.dirs[i - 1], f.dirs[i]))]
           : undefined;
+      // Trecho dentro do desvio: faz parte da peça (sem emendas).
+      const inOffset = offFirst.has(k);
       straight(
         m,
         a,
@@ -785,12 +899,12 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
           d,
           n: nn,
           u: lateral(d, nn),
-          jointStart: trim[k] > 0,
-          jointEnd: trim[k + 1] > 0,
+          jointStart: trimOut[k] > 0 && !inOffset,
+          jointEnd: trim[k + 1] > 0 && !inOffset,
           openings: (ho?.get(k) ?? []).map((o) => ({
             ...o,
-            s0: o.s0 - trim[k],
-            s1: o.s1 - trim[k],
+            s0: o.s0 - trimOut[k],
+            s1: o.s1 - trimOut[k],
           })),
         },
         pr,
@@ -810,18 +924,31 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
       const j = k + 1;
       if (j < n - 1 && trim[j] > 0) {
         const cm = new MeshBuilder();
-        if (spec.radius !== null) {
+        if (arcT[j] > 0) {
+          // Ponta reta antes e depois do arco (peças com pescoço).
+          const d1 = f.dirs[j - 1];
+          const d2 = f.dirs[j];
+          const n1 = trim[j] - arcT[j];
+          const n2 = trimOut[j] - arcT[j];
+          const flat = { ...spec, pitch: 1e9 };
+          if (n1 > 0.5)
+            straight(cm, b, { a: b, b: add(b, mul(d1, n1)), d: d1, n: f.ns[j - 1], u: lateral(d1, f.ns[j - 1]), jointStart: false, jointEnd: false, openings: [] }, pr, w, h, flat, col);
           bend(
             cm,
-            [0, 0, 0],
-            f.dirs[j - 1],
-            f.dirs[j],
+            mul(d1, n1),
+            d1,
+            d2,
             f.ns[j - 1],
             f.ns[j],
             radius[j],
             pr,
             col,
+            segsAt[j],
           );
+          if (n2 > 0.5) {
+            const e0 = add(f.v[j], mul(d2, arcT[j]));
+            straight(cm, b, { a: e0, b: add(e0, mul(d2, n2)), d: d2, n: f.ns[j], u: lateral(d2, f.ns[j]), jointStart: false, jointEnd: false, openings: [] }, pr, w, h, flat, col);
+          }
         } else {
           // Perfilado: dois toquinhos em meia-esquadria formando a junção.
           const mi = miterAt(j)!;
@@ -857,7 +984,7 @@ export function trayModels(runs: Run[], S?: InstallSettings): TrayModels {
               col,
             );
           st(b, f.v[j], d1, f.ns[j - 1], undefined, mi);
-          st(f.v[j], add(f.v[j], mul(d2, trim[j])), d2, f.ns[j], mi, undefined);
+          st(f.v[j], add(f.v[j], mul(d2, trimOut[j])), d2, f.ns[j], mi, undefined);
         }
         pieces.push({
           kind: "curva",

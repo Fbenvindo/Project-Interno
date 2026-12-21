@@ -1,5 +1,7 @@
 // Arranjo dos dutos para o desenho (planta e 3D): deslocamento do eixo nas reduções excêntricas e
 // no trecho que segue da divisão tipo 1, recuo/avanço das pontas na divisão e a geometria dela.
+// Vale também para as reduções à direita/esquerda das eletrocalhas (parede reta).
+import { trayKindOf, trayModelOf } from "./bandejamento";
 import { ductModelOf, isDuctRun, splitInnerRadius } from "./dutos";
 import {
   distance,
@@ -75,7 +77,8 @@ export function ductLayout(runs: Run[]): DuctLayout {
     cur[start ? 0 : 1] += t;
     out.trim.set(r.id, cur);
   };
-  if (!runs.some(isDuctRun)) {
+  const isTrayRed = (r: Run) => !!trayKindOf(r.typeId) && trayModelOf(r).reducer !== "concentrica";
+  if (!runs.some((r) => isDuctRun(r) || isTrayRed(r))) {
     cache.set(runs, out);
     return out;
   }
@@ -83,7 +86,17 @@ export function ductLayout(runs: Run[]): DuctLayout {
   const loc = runLocator(runs);
   for (const f of runFittings(runs)) {
     const r = byId.get(f.runId);
-    if (!r || !isDuctRun(r)) continue;
+    if (!r) continue;
+    if (f.kind === "reducao" && isTrayRed(r)) {
+      // Eletrocalha: redução com a parede reta à direita/esquerda (vendo do maior para o menor).
+      const { start } = endInfo(r, f.position);
+      const dW = Math.max(0, f.size.width - r.size.width) / 2000;
+      const s = start ? 1 : -1;
+      const right = trayModelOf(r).reducer === "direita";
+      out.offset.set(r.id, { u: (right ? -s : s) * dW, v: 0 });
+      continue;
+    }
+    if (!isDuctRun(r)) continue;
     if (f.kind === "reducao" && f.hostId != null) {
       // Excêntrica: o menor desloca para a face reta ficar alinhada com a do maior.
       const m = ductModelOf(r)!;

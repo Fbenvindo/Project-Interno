@@ -668,7 +668,7 @@ export interface Fitting {
   tray?: TrayFittingShape;
   /** Tê: trecho principal; redução: o trecho maior. */
   hostId?: number;
-  /** Segunda metade de uma cruzeta: a peça já foi contada no outro ramal. */
+  /** Segunda metade de uma cruzeta (ou de um desvio): a peça já foi contada na outra. */
   secondary?: boolean;
 }
 
@@ -742,6 +742,37 @@ export function runFittings(runs: Run[]): Fitting[] {
   const loc = runLocator(runs);
   for (const r of runs) {
     let j = 0;
+    // Desvio (bandejas): duas curvas horizontais de 45° em sentidos opostos com até 0,6 m entre elas.
+    const turnAt = (i: number): number => {
+      const v = r.vertices;
+      if (i < 1 || i >= v.length - 1) return 0;
+      const a = norm(sub(v[i], v[i - 1]));
+      const b = norm(sub(v[i + 1], v[i]));
+      if (Math.abs(a[1]) > 0.1 || Math.abs(b[1]) > 0.1) return 0;
+      const ang = (Math.acos(Math.min(1, Math.max(-1, dot(a, b)))) * 180) / Math.PI;
+      if (Math.abs(ang - 45) > 3) return 0;
+      // Esquerda (em planta) de a: (a.z, 0, −a.x).
+      return a[2] * b[0] - a[0] * b[2] > 0 ? 1 : -1;
+    };
+    const offsetPair = (i: number): "first" | "second" | null => {
+      if (!isTrayType(r.typeId)) return null;
+      const v = r.vertices;
+      const pair = (k: number) => {
+        const t1 = turnAt(k);
+        const t2 = turnAt(k + 1);
+        return t1 !== 0 && t2 === -t1 && distance(v[k], v[k + 1]) <= 0.6;
+      };
+      // Pareia da esquerda para a direita: 45° → 45° → 45° forma um desvio e sobra uma curva.
+      let k = 1;
+      while (k < v.length - 2) {
+        if (pair(k)) {
+          if (k === i) return "first";
+          if (k + 1 === i) return "second";
+          k += 2;
+        } else k++;
+      }
+      return null;
+    };
     for (let i = 1; i < r.vertices.length - 1; i++) {
       const d1 = norm(sub(r.vertices[i], r.vertices[i - 1]));
       const d2 = norm(sub(r.vertices[i + 1], r.vertices[i]));
@@ -757,7 +788,13 @@ export function runFittings(runs: Run[]): Fitting[] {
         // Fundo para cima nos horizontais: interna quando a curva sobe a partir deles (ou chega descendo).
         const inner = Math.abs(d1[1]) <= 0.5 ? nIn[1] > 0 : d1[1] < 0;
         tray = { kind: "curva", angle: rounded, vertical, inner };
+        const op = vertical ? null : offsetPair(i);
+        if (op) {
+          const first = op === "first" ? i : i - 1;
+          tray.offset = turnAt(first) > 0 ? "esquerda" : "direita";
+        }
       }
+      const secondHalf = !!tray && tray.kind === "curva" && !!tray.offset && offsetPair(i) === "second";
       out.push({
         runId: r.id,
         index: j++,
@@ -769,6 +806,7 @@ export function runFittings(runs: Run[]): Fitting[] {
         system: r.system,
         label: tray ? trayFittingLabel(r, tray) : `Curva ${rounded}°`,
         tray,
+        ...(secondHalf ? { secondary: true } : {}),
       });
     }
     const type = RUN_TYPE_BY_ID[r.typeId];
@@ -834,6 +872,9 @@ export function runFittings(runs: Run[]): Fitting[] {
           return dot(aw, away) < -0.9;
         });
         tray = { kind: "te", tee, cross: !!twin };
+        // Ramal inclinado (≈ 45°) no principal: junção à direita/esquerda do sentido dele.
+        if (tee === "horizontal" && Math.abs(dot(away, e)) > 0.5)
+          tray.junction = e[2] * away[0] - e[0] * away[2] > 0 ? "esquerda" : "direita";
         if (twin && twin.id < r.id) {
           out.push({ runId: r.id, index: j++, kind: "te", position: hit.point, angle: 90, size: host.size, typeId: host.typeId, system: host.system, label: trayFittingLabel(host, tray), tray, secondary: true, hostId: host.id });
           continue;
