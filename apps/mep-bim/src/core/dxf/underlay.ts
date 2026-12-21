@@ -6,6 +6,7 @@ import type { P2 } from "../plan/section";
 import { newGuid } from "../points";
 import { num, str } from "../ifcExport";
 import { aciHex, type DxfDrawing } from "./readDxf";
+import type { UnderlayRef } from "./basePoint";
 
 export interface UnderlayLayer {
   name: string;
@@ -27,6 +28,8 @@ export interface Underlay {
   /** Posição no projeto: p' = R(rotação)·p + deslocamento (m, rad). */
   offset: P2;
   rotation: number;
+  /** Ponto base e ponto de direção no desenho: com eles a posição segue o ponto base do projeto. */
+  ref?: UnderlayRef;
   /** Mostra com as cores do DWG; senão, em cinza (meio-tom). */
   colored: boolean;
   /**

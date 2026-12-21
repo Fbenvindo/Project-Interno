@@ -5,6 +5,7 @@ import type { DxfDrawing } from "../../../core/dxf/readDxf";
 import { openDrawings } from "../platform";
 import type { OpenedFile } from "../../../shared/ipc";
 import { guessUnitToM, readDrawingFile, UNIT_OPTIONS } from "./readDrawing";
+import { suggestLevel } from "../../../core/dxf/basePoint";
 
 export interface DwgFloorInput {
   name: string;
@@ -51,10 +52,16 @@ export function NovoProjetoDwg({ onCancel, onCreate }: { onCancel: () => void; o
       const unit = guessUnitToM(d);
       const lines = d.items.filter((i) => i.k === "pl").length;
       const unitLabel = UNIT_OPTIONS.find((u) => u.value === unit)?.label ?? `${unit} m`;
+      // Cota do pavimento pelas marcas de nível da planta (o valor mais frequente), para conferir.
+      const lv = suggestLevel(d.items.flatMap((i) => (i.k === "pl" ? [] : [i.text])));
+      const lvText = lv ? lv.level.toFixed(2).replace(".", ",") : null;
       patch(key, {
         drawing: d,
         unitToM: unit,
-        status: `${lines.toLocaleString("pt-BR")} linhas, ${d.layers.length} camadas · ${d.unitToM ? `unidade do arquivo: ${unitLabel}` : `unidade não informada no arquivo: ${unitLabel} (confira)`}`,
+        ...(lvText ? { elevText: lvText, elevation: lv!.level } : {}),
+        status: `${lines.toLocaleString("pt-BR")} linhas, ${d.layers.length} camadas · ${d.unitToM ? `unidade do arquivo: ${unitLabel}` : `unidade não informada no arquivo: ${unitLabel} (confira)`}${
+          lv ? ` · cota pelas marcas de nível: ${lv.level >= 0 ? "+" : ""}${lvText} m (${lv.count} de ${lv.total}; confira)` : ""
+        }`,
         error: false,
       });
     } catch (e) {
@@ -181,7 +188,8 @@ export function NovoProjetoDwg({ onCancel, onCreate }: { onCancel: () => void; o
         </div>
         <p className="muted small">
           Pavimento sem planta também pode: ele fica vazio, e a planta pode ser posta depois em Modelo › Fundos DWG. As alturas piso a piso vêm das cotas e vão
-          para o Perfil do empreendimento.
+          para o Perfil do empreendimento. Depois, em Modelo › Fundos DWG, alinhe as plantas pelo ponto base para que todos os pavimentos fiquem na mesma
+          posição.
         </p>
         {msg && <p className="small fail-text">{msg}</p>}
         <div className="btn-row" style={{ justifyContent: "flex-end" }}>

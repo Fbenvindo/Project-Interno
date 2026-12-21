@@ -17,6 +17,7 @@ import type { DoorOverride } from "./plan/build";
 import { readArch, writeArch, type ArchElement } from "./arch";
 import { EMPTY_CDE, EMPTY_CODING, type CdeData } from "./cde";
 import type { GeorefSettings } from "./georef";
+import type { BasePoint } from "./dxf/basePoint";
 import { refsFromFile, refsToFile, syncDraftIds, type DraftEntity } from "./draft";
 import { migrateViews, type ViewDef } from "./views";
 import type { SheetDef } from "./viewDrawing";
@@ -70,6 +71,8 @@ export interface ProjectData {
   underlays?: Underlay[];
   /** Projeto sem IFC: pavimentos do modelo base gerado. */
   base?: DwgBase | null;
+  /** Ponto base do projeto: posiciona os fundos DWG de todos os pavimentos. */
+  basePoint?: BasePoint | null;
   /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
   groups?: GroupData;
   /** Ajustes dos pavimentos: nível do modelo → pavimento do modelo cujo andar ele integra ("" = andar próprio). */
@@ -132,6 +135,7 @@ export interface ProjectFile extends LocacaoFile {
   arquitetura?: Omit<ArchElement, "id">[];
   gestao?: CdeData;
   fundos?: Underlay[];
+  pontoBase?: BasePoint;
   pavimentos?: Record<string, string>;
   carimbo?: Record<string, unknown>;
   zonasAmbientes?: Record<string, unknown>;
@@ -196,6 +200,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.doors && Object.keys(data.doors).length ? { portas: data.doors } : {}),
     ...(data.arch?.length ? { arquitetura: writeArch(data.arch) } : {}),
     ...(data.underlays?.length ? { fundos: data.underlays } : {}),
+    ...(data.basePoint ? { pontoBase: data.basePoint } : {}),
     ...(data.floorMap && Object.keys(data.floorMap).length ? { pavimentos: data.floorMap } : {}),
     ...(data.stamp && Object.values(data.stamp).some((v) => v) ? { carimbo: data.stamp } : {}),
     ...(data.spaceZones && Object.keys(data.spaceZones).length ? { zonasAmbientes: data.spaceZones } : {}),
@@ -279,6 +284,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
           }
         : EMPTY_CDE,
     underlays: readUnderlays(file.fundos),
+    basePoint: readBasePoint(file.pontoBase),
     floorMap:
       file.pavimentos && typeof file.pavimentos === "object"
         ? Object.fromEntries(Object.entries(file.pavimentos).filter(([, v]) => typeof v === "string"))
@@ -295,6 +301,12 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
 }
 
 /** Fundos DWG gravados no projeto (descarta os malformados). */
+function readBasePoint(v: unknown): BasePoint | null {
+  const ok = (p: unknown): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === "number" && Number.isFinite(x));
+  const b = v as BasePoint | undefined;
+  return b && typeof b === "object" && ok(b.p) && ok(b.q) ? { p: b.p, q: b.q } : null;
+}
+
 function readUnderlays(list: unknown): Underlay[] {
   if (!Array.isArray(list)) return [];
   return list.filter(

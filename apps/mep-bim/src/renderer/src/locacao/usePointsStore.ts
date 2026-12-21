@@ -22,6 +22,7 @@ import type { DoorOverride } from "../../../core/plan/build";
 import type { ArchElement } from "../../../core/arch";
 import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
+import { realignAll, type BasePoint } from "../../../core/dxf/basePoint";
 import { EMPTY_GROUPS, syncGroupTransforms, type GroupData } from "../../../core/groups";
 import { collapseUnits, expandUnits } from "../../../core/unidadeVirtual";
 
@@ -55,6 +56,8 @@ interface ProjectState {
   underlays: Underlay[];
   /** Projeto sem IFC: pavimentos do modelo base gerado (null = o modelo base é um IFC). */
   base: DwgBase | null;
+  /** Ponto base do projeto: posiciona os fundos DWG de todos os pavimentos. */
+  basePoint?: BasePoint | null;
   /** Grupos de instalações repetidas (banheiros, apartamentos, pavimentos). */
   groups: GroupData;
   /** Ajustes dos pavimentos: nível do modelo → pavimento cujo andar ele integra ("" = andar próprio). */
@@ -237,6 +240,11 @@ export function usePointsStore() {
   const setCde = useCallback((fn: (c: CdeData) => CdeData, key: string | null = null) => commit((cur) => ({ ...cur, cde: fn(cur.cde ?? EMPTY_CDE) }), key && `cde:${key}`), [commit]);
   /** Fundos DWG/DXF (camadas, posição) e o modelo base de projeto DWG. */
   const setUnderlays = useCallback((fn: (u: Underlay[]) => Underlay[], key: string | null = null) => commit((cur) => ({ ...cur, underlays: fn(cur.underlays ?? []) }), key && `fd:${key}`), [commit]);
+  /** Ponto base (e os fundos reposicionados por ele) numa só alteração. */
+  const setBasePoint = useCallback(
+    (b: BasePoint | null, fn?: (u: Underlay[]) => Underlay[]) => commit((cur) => ({ ...cur, basePoint: b, underlays: fn ? fn(cur.underlays ?? []) : b ? realignAll(cur.underlays ?? [], b) : (cur.underlays ?? []) })),
+    [commit],
+  );
   const setBase = useCallback((b: DwgBase | null) => commit((cur) => ({ ...cur, base: b })), [commit]);
   const setSpaceZones = useCallback(
     (fn: (s: Record<string, SpaceZone>) => Record<string, SpaceZone>) => commit((cur) => ({ ...cur, spaceZones: fn(cur.spaceZones ?? {}) })),
@@ -301,6 +309,7 @@ export function usePointsStore() {
       cde: h.present.cde ?? EMPTY_CDE,
       underlays: h.present.underlays ?? [],
       base: h.present.base ?? null,
+      basePoint: h.present.basePoint ?? null,
       groups: view.groups ?? EMPTY_GROUPS,
       floorMap: h.present.floorMap ?? NO_MAP,
       stamp: h.present.stamp ?? NO_STAMP,
@@ -339,6 +348,7 @@ export function usePointsStore() {
       setCde,
       setUnderlays,
       setBase,
+      setBasePoint,
       setFloorMap,
       setStamp,
       setSpaceZones,
@@ -348,7 +358,7 @@ export function usePointsStore() {
       undo,
       redo,
     }),
-    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
+    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setBasePoint, setFloorMap, setStamp, setSpaceZones, setArchFixtures, reset, markSaved, undo, redo],
   );
 }
 

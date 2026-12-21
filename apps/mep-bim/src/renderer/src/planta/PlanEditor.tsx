@@ -74,6 +74,8 @@ interface Props {
   fitSignal?: number;
   /** Ferramenta de desenho/modificação/vista ativa (substitui a seleção comum). */
   planTool?: PlanTool | null;
+  /** Só o modelo IFC, sem o fundo DWG do pavimento (ao indicar o ponto base no modelo). */
+  forceModel?: boolean;
   /** Vista aberta (null = planta de trabalho do pavimento). */
   viewDef?: ViewDef | null;
   /** Disciplinas do projeto (filtro das vistas de documentação). */
@@ -242,7 +244,7 @@ function useMemoCache(cache: { deps: unknown[]; value: BaseDrawing }[], fn: () =
   }, deps);
 }
 
-export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy, onContinueRun, onContext }: Props) {
+export function PlanEditor({ viewer, model, store, storey, cutHeight, selection, elementById, onPick, onPickMany, dark, fitSignal, planTool, forceModel = false, viewDef = null, projectDisciplines = [], beams, range, hidden, mepStyle, realSymbols, ghost, doors, onMoveBy, onContinueRun, onContext }: Props) {
   const rightDown = useRef<{ x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const cs = model.coordinates;
@@ -284,12 +286,13 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       });
     // Ambientes entram para o lado de abertura das portas (o texto dos ambientes é da outra camada).
     // Fundo DWG no pavimento: ele é a referência e o modelo IFC não entra na planta.
-    const noModel = underlayHidesModel(store.underlays, storey);
+    const noModel = !forceModel && underlayHidesModel(store.underlays, storey);
     const d = cachedBuildPlan({ elements: noModel ? [] : elements, meshes, cs, storeyLevels: model.storeyLevels, storey, cutHeight, points: [], runs: [], scale: SCALE, disciplines, labels, beams, range, spaces: noModel ? [] : model.spaces, doors, roomLabels: false });
     // Fundo DWG/DXF do pavimento, por baixo do modelo (vale para o encaixe e as faces de parede).
-    const under = underlayPrims(store.underlays, storey, SCALE);
+    // Ao indicar o ponto base no modelo, só o modelo (o DWG pode estar longe e encolher a vista).
+    const under = forceModel ? [] : underlayPrims(store.underlays, storey, SCALE);
     return under.length ? { ...d, prims: [...under, ...d.prims], bounds: boundsOf([...under, ...d.prims]) } : d;
-  }, [isIso, viewDef?.storey, isIso ? viewDef?.name : null, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays]);
+  }, [isIso, viewDef?.storey, isIso ? viewDef?.name : null, model, elements, meshes, cs, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, doors, isSection, isSection ? points : null, isSection ? runs : null, viewDef?.cut, viewDef?.iso, viewDef?.labels, SCALE, [...disciplines].sort().join(), beams?.mode, beams?.show, beams?.text, store.underlays, forceModel]);
   // Indicações (eixos, cortes, nomes dos ambientes): visibilidade geral e da vista.
   const shows = (k: AnnotationKind) => annotationShown(k, store.visibility, viewDef?.hidden);
   const showGrids = shows("eixos");
@@ -322,7 +325,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
         scale: SCALE,
         disciplines,
         labels,
-        spaces: underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
+        spaces: !forceModel && underlayHidesModel(store.underlays, storey) ? [] : model.spaces,
         boxes,
         installSettings: store.installSettings,
         drafts: drafts,
@@ -345,7 +348,7 @@ export function PlanEditor({ viewer, model, store, storey, cutHeight, selection,
       prims = [...prims, ...drafts.filter((x) => !x.view && sameFloor(model.storeyLevels, x.storey, storey)).flatMap((x) => draftPrims(x, SCALE).map((q) => ({ ...q, id: undefined })))];
     return { ...d, prims };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boxes, cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
+  }, [boxes, cs, model, storey, cutHeight, range?.type, range?.base, range?.below, range?.above, range?.cut, points, runs, drafts, store.views, isSection, viewDef, SCALE, disciplines, draftView, mepStyle, realSymbols, store.underlays, forceModel, showGrids, store.visibility, showCuts, showRooms, showRoomAreas, store.disciplines, showClearance, baseFull]);
   // Recorte da vista (retângulo ou poligonal): o editor mostra só o interior, como a folha.
   // Ampliação sem recorte editado: a região dela é o recorte (o editor mostra só o interior, como a folha).
   const crop = useMemo(() => {

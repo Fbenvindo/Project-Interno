@@ -2,7 +2,9 @@
 // dos itens de parede), a posição (deslocamento e rotação) e a unidade. Em projeto feito só com DWG,
 // também os pavimentos do modelo base.
 import { useState } from "react";
-import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
+import { underlayBounds, type DwgBase, type Underlay } from "../../../core/dxf/underlay";
+import { alignToBase, overlapWithModel, rescaleUnderlay, type BasePoint, type Bounds2 } from "../../../core/dxf/basePoint";
+import type { FundoPick } from "./useBaseTool";
 import { UNIT_OPTIONS } from "./readDrawing";
 
 interface Props {
@@ -14,6 +16,17 @@ interface Props {
   onAdd: (storey: string, replaceId?: string) => Promise<string>;
   /** Projeto DWG: acrescenta um pavimento ao modelo base. */
   onAddFloor?: (name: string, elevation: number) => Promise<void>;
+  /** Ponto base do projeto (referência comum de todos os fundos). */
+  basePoint: BasePoint | null;
+  /** Limites do modelo IFC na planta (null em projeto só DWG). */
+  modelBounds: Bounds2 | null;
+  /** Indicação em andamento na planta. */
+  picking: FundoPick | null;
+  notice: { ok: boolean; text: string } | null;
+  onPickBase: () => void;
+  onAlign: (u: Underlay) => void;
+  onCancelPick: () => void;
+  onClearBase: () => void;
 }
 
 const num = (s: string) => {
@@ -22,19 +35,7 @@ const num = (s: string) => {
 };
 const f2 = (v: number) => (Math.round(v * 1000) / 1000).toString().replace(".", ",");
 
-/** Reescala a geometria do fundo (troca de unidade). */
-function rescale(u: Underlay, unitToM: number): Underlay {
-  const k = unitToM / u.unitToM;
-  const r = (v: number) => Math.round(v * k * 1000) / 1000;
-  return {
-    ...u,
-    unitToM,
-    lines: u.lines.map((ln) => ({ ...ln, p: ln.p.map(r) })),
-    texts: u.texts.map((t) => ({ ...t, p: [r(t.p[0]), r(t.p[1])] as [number, number], h: r(t.h) })),
-  };
-}
-
-export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFloor }: Props) {
+export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFloor, basePoint, modelBounds, picking, notice, onPickBase, onAlign, onCancelPick, onClearBase }: Props) {
   const [storey, setStorey] = useState(storeys[0] ?? "");
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -82,6 +83,46 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
         {msg && <p className={`small ${msg.ok ? "ok-text" : "fail-text"}`}>{msg.text}</p>}
       </section>
 
+      <section className="card">
+        <h3>Ponto base do projeto</h3>
+        <p className="muted small">
+          A referência comum de todas as plantas: o ponto base (ex.: cruzamento dos eixos A-1) e um segundo ponto que dá a direção (ex.: eixo A-5). Cada DWG é
+          alinhado pelos mesmos dois pontos, e todos os pavimentos ficam na mesma posição{base ? "" : " (e sobre o modelo IFC)"}. A distância entre os pontos confere a
+          unidade do desenho.
+        </p>
+        {basePoint ? (
+          <div className="small">
+            Ponto base em <b>({f2(basePoint.p[0])}; {f2(basePoint.p[1])}) m</b> · direção {f2((Math.atan2(basePoint.q[1] - basePoint.p[1], basePoint.q[0] - basePoint.p[0]) * 180) / Math.PI)}° · distância{" "}
+            {f2(Math.hypot(basePoint.q[0] - basePoint.p[0], basePoint.q[1] - basePoint.p[1]))} m
+          </div>
+        ) : (
+          <div className="muted small">
+            Ainda não definido. {base ? "Alinhe o primeiro DWG: ele define o ponto base." : "Indique-o no modelo IFC, ou alinhe um DWG que já esteja no lugar."}
+          </div>
+        )}
+        <div className="btn-row">
+          {!base && (
+            <button className="btn" disabled={!!picking} onClick={onPickBase} title="Dois cliques na planta, com encaixe no modelo IFC">
+              {basePoint ? "Redefinir no modelo…" : "Definir no modelo…"}
+            </button>
+          )}
+          {basePoint && (
+            <button className="link danger-link" disabled={!!picking} onClick={() => window.confirm("Remover o ponto base? Os fundos ficam onde estão.") && onClearBase()}>
+              remover
+            </button>
+          )}
+        </div>
+        {picking && (
+          <p className="small">
+            Indique os dois pontos na planta.{" "}
+            <button className="link" onClick={onCancelPick}>
+              cancelar
+            </button>
+          </p>
+        )}
+        {notice && <p className={`small ${notice.ok ? "ok-text" : "fail-text"}`}>{notice.text}</p>}
+      </section>
+
       {underlays.length === 0 && <p className="muted small">Nenhum fundo ainda.</p>}
       {storeys
         .filter((s) => underlays.some((u) => u.storey === s))
@@ -107,6 +148,21 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
                       <input type="checkbox" checked={u.hideModel !== false} onChange={(e) => set(u.id, { hideModel: e.target.checked })} />
                       Usar só o DWG na planta (sem o modelo IFC)
                     </label>
+                    <div className="inline-row small">
+                      <span className={`grow ${u.ref ? "ok-text" : "muted"}`}>{u.ref ? "Alinhado ao ponto base" : "Posição manual"}</span>
+                      <button className="btn" disabled={!!picking} onClick={() => onAlign(u)} title="Dois cliques no DWG: o ponto base e o ponto de direção">
+                        {basePoint ? "Alinhar ao ponto base…" : "Definir ponto base por este DWG…"}
+                      </button>
+                    </div>
+                    {(() => {
+                      const ub = modelBounds && underlayBounds(u);
+                      const ov = ub && modelBounds ? overlapWithModel(ub, modelBounds) : null;
+                      return ov && ov.overlap < 0.2 ? (
+                        <p className="small fail-text">
+                          O desenho está fora do modelo IFC (centros a {f2(ov.distance)} m). Alinhe-o ao ponto base.
+                        </p>
+                      ) : null;
+                    })()}
                     <div className="muted small">
                       {u.lines.length.toLocaleString("pt-BR")} linhas · {visible} de {u.layers.length} camadas visíveis · {walls} de parede
                     </div>
@@ -115,7 +171,15 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
                         <div className="form-grid">
                           <label>
                             Unidade do desenho
-                            <select value={u.unitToM} onChange={(e) => set(u.id, (x) => rescale(x, Number(e.target.value)))}>
+                            <select
+                              value={u.unitToM}
+                              onChange={(e) =>
+                                set(u.id, (x) => {
+                                  const y = rescaleUnderlay(x, Number(e.target.value));
+                                  return basePoint && y.ref ? alignToBase(y, y.ref, basePoint) : y;
+                                })
+                              }
+                            >
                               {UNIT_OPTIONS.map((o) => (
                                 <option key={o.value} value={o.value}>
                                   {o.label}
@@ -125,15 +189,15 @@ export function FundosPanel({ underlays, storeys, base, onChange, onAdd, onAddFl
                           </label>
                           <label>
                             Rotação (°)
-                            <input defaultValue={f2((u.rotation * 180) / Math.PI)} onBlur={(e) => !Number.isNaN(num(e.target.value)) && set(u.id, { rotation: (num(e.target.value) * Math.PI) / 180 }, `rot:${u.id}`)} />
+                            <input key={`r${u.rotation}`} defaultValue={f2((u.rotation * 180) / Math.PI)} onBlur={(e) => !Number.isNaN(num(e.target.value)) && num(e.target.value) !== Math.round(((u.rotation * 180) / Math.PI) * 1000) / 1000 && set(u.id, { rotation: (num(e.target.value) * Math.PI) / 180, ref: undefined }, `rot:${u.id}`)} />
                           </label>
                           <label>
                             Deslocamento X (m)
-                            <input defaultValue={f2(u.offset[0])} onBlur={(e) => !Number.isNaN(num(e.target.value)) && set(u.id, { offset: [num(e.target.value), u.offset[1]] }, `dx:${u.id}`)} />
+                            <input key={`x${u.offset[0]}`} defaultValue={f2(u.offset[0])} onBlur={(e) => !Number.isNaN(num(e.target.value)) && num(e.target.value) !== Math.round(u.offset[0] * 1000) / 1000 && set(u.id, { offset: [num(e.target.value), u.offset[1]], ref: undefined }, `dx:${u.id}`)} />
                           </label>
                           <label>
                             Deslocamento Y (m)
-                            <input defaultValue={f2(u.offset[1])} onBlur={(e) => !Number.isNaN(num(e.target.value)) && set(u.id, { offset: [u.offset[0], num(e.target.value)] }, `dy:${u.id}`)} />
+                            <input key={`y${u.offset[1]}`} defaultValue={f2(u.offset[1])} onBlur={(e) => !Number.isNaN(num(e.target.value)) && num(e.target.value) !== Math.round(u.offset[1] * 1000) / 1000 && set(u.id, { offset: [u.offset[0], num(e.target.value)], ref: undefined }, `dy:${u.id}`)} />
                           </label>
                         </div>
                         <label className="inline-row small">
