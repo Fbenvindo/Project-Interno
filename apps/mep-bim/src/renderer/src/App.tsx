@@ -2820,7 +2820,7 @@ export function App() {
           />
         );
       case "luminotecnico":
-        return <LuminotecnicoPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} onSelectPoints={selectPoints} />;
+        return <LuminotecnicoPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} onSelectPoints={selectPoints} elements={allElements} viewer={viewer} onVer3D={() => setView("3d")} />;
       case "fundos":
         return (
           <FundosPanel

@@ -6,6 +6,7 @@ import { COMPONENT_BY_ID } from "../../../core/library";
 import {
   calcularAmbiente,
   corLux,
+  corLuxRgb,
   ESCALA_LUX,
   fontesDeLuz,
   PARAM_FOTOMETRIA,
@@ -19,10 +20,22 @@ import {
   lerFotometria,
   type Fotometria,
 } from "../../../core/luz/fotometria";
+import {
+  calcularRadiosidade,
+  obstaculosDoModelo,
+  quadsDoMapa,
+  type SuperficiesMapa,
+} from "../../../core/luz/radiosidade";
 import type { Prim } from "../../../core/plan/drawing";
 import type { PlacedPoint } from "../../../core/points";
 import { centroid, spaceLabel } from "../../../core/spaces";
+import type { ElementInfo, Vec3 } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
+import type { Viewer } from "../viewer/Viewer";
+import type {
+  PedidoRadiosidade,
+  RespostaRadiosidade,
+} from "./radiosidadeWorker";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { PlanTool } from "../planta/planTool";
 
@@ -32,7 +45,46 @@ interface Props {
   storey: string;
   onTool: (t: PlanTool | null) => void;
   onSelectPoints: (ids: number[]) => void;
+  elements: ElementInfo[];
+  viewer: Viewer | null;
+  /** Mostra a vista 3D. */
+  onVer3D: () => void;
 }
+
+// Um worker para o cálculo completo; sem worker (ambiente sem suporte), roda na própria página.
+let worker: Worker | null = null;
+let semWorker = false;
+const ouvintes = new Set<(m: RespostaRadiosidade) => void>();
+function enviar(p: PedidoRadiosidade) {
+  if (!worker && !semWorker) {
+    try {
+      worker = new Worker(new URL("./radiosidadeWorker.ts", import.meta.url), {
+        type: "module",
+      });
+      worker.onmessage = (ev: MessageEvent<RespostaRadiosidade>) =>
+        ouvintes.forEach((f) => f(ev.data));
+    } catch {
+      semWorker = true;
+    }
+  }
+  if (worker) return worker.postMessage(p);
+  let i = 0;
+  const passo = () => {
+    const t = p.tarefas[i++];
+    if (!t) return ouvintes.forEach((f) => f({ id: p.id, tipo: "fim" }));
+    const r = calcularRadiosidade(
+      t.space,
+      p.fontes,
+      p.cfg,
+      t.piso,
+      p.obstaculos,
+    );
+    ouvintes.forEach((f) => f({ id: p.id, tipo: "ambiente", r }));
+    setTimeout(passo, 0);
+  };
+  setTimeout(passo, 0);
+}
+let seq = 0;
 
 const f0 = (v: number) => Math.round(v).toLocaleString("pt-BR");
 const f2 = (v: number) =>
@@ -119,6 +171,9 @@ export function LuminotecnicoPanel({
   storey,
   onTool,
   onSelectPoints,
+  elements,
+  viewer,
+  onVer3D,
 }: Props) {
   const cfg = store.luminotecnica;
   const set = store.setLuminotecnica;
@@ -140,7 +195,7 @@ export function LuminotecnicoPanel({
     () => fontesDeLuz(store.points, cfg.fotometrias, cs),
     [store.points, cfg.fotometrias, cs],
   );
-  const resultados = useMemo<ResultadoAmbiente[]>(
+  const tarefas = useMemo(
     () =>
       espacos.map((s) => {
         // Piso pelo pavimento quando o volume do IfcSpace está fora dele (arquivos com o volume deslocado).
@@ -151,10 +206,134 @@ export function LuminotecnicoPanel({
           nivel != null && (s.floorY < nivel - 0.5 || s.floorY > nivel + 2)
             ? nivel
             : s.floorY;
-        return calcularAmbiente(s, fontes, cfg, piso);
+        return { space: s, piso };
       }),
-    [espacos, fontes, cfg, model.storeyLevels],
+    [espacos, model.storeyLevels],
   );
+  // Cálculo rápido (na hora) e o completo, por radiosidade, que chega depois do worker.
+  const rapidos = useMemo<ResultadoAmbiente[]>(
+    () => tarefas.map((t) => calcularAmbiente(t.space, fontes, cfg, t.piso)),
+    [tarefas, fontes, cfg],
+  );
+  const [completo, setCompleto] = useState(true);
+  const [comObstaculos, setComObstaculos] = useState(true);
+  const todosObstaculos = useMemo(
+    () => obstaculosDoModelo(elements, cs),
+    [elements, cs],
+  );
+  const [rad, setRad] = useState<{
+    id: number;
+    porId: Record<string, ResultadoAmbiente>;
+    faltam: number;
+    erro?: string;
+  }>({ id: 0, porId: {}, faltam: 0 });
+  useEffect(() => {
+    const ouvir = (m: RespostaRadiosidade) =>
+      setRad((cur) => {
+        if (m.id !== cur.id) return cur;
+        if (m.tipo === "ambiente")
+          return {
+            ...cur,
+            porId: { ...cur.porId, [m.r.space.globalId]: m.r },
+            faltam: Math.max(0, cur.faltam - 1),
+          };
+        if (m.tipo === "erro") return { ...cur, faltam: 0, erro: m.msg };
+        return { ...cur, faltam: 0 };
+      });
+    ouvintes.add(ouvir);
+    return () => {
+      ouvintes.delete(ouvir);
+    };
+  }, []);
+  useEffect(() => {
+    const id = ++seq;
+    const comLuz = tarefas.filter((_, i) => rapidos[i].luminarias > 0);
+    setRad({ id, porId: {}, faltam: completo ? comLuz.length : 0 });
+    if (!completo || !comLuz.length) return;
+    // Espera a edição parar antes de recalcular.
+    const t = setTimeout(
+      () =>
+        enviar({
+          id,
+          tarefas: comLuz,
+          fontes,
+          cfg,
+          obstaculos: comObstaculos ? todosObstaculos : [],
+        }),
+      400,
+    );
+    return () => clearTimeout(t);
+  }, [tarefas, rapidos, fontes, cfg, completo, comObstaculos, todosObstaculos]);
+  const resultados = useMemo(
+    () => rapidos.map((r) => rad.porId[r.space.globalId] ?? r),
+    [rapidos, rad],
+  );
+  const nObstaculos = useMemo(() => {
+    const ids = new Set<number>();
+    for (const r of resultados) {
+      if (!r.luminarias) continue;
+      const xs = r.space.polygon.map((p) => p[0]);
+      const ys = r.space.polygon.map((p) => p[1]);
+      for (const k of todosObstaculos)
+        if (
+          k.max[0] > Math.min(...xs) &&
+          k.min[0] < Math.max(...xs) &&
+          k.max[1] > Math.min(...ys) &&
+          k.min[1] < Math.max(...ys) &&
+          k.max[2] > r.piso &&
+          k.min[2] < r.piso + r.alto
+        )
+          ids.add(k.id ?? -1);
+    }
+    return ids.size;
+  }, [resultados, todosObstaculos]);
+
+  // Mapa em 3D: superfícies coloridas na cena, com corte acima do ambiente para ver por cima.
+  const [mapa3d, setMapa3d] = useState(false);
+  const [sup, setSup] = useState<SuperficiesMapa>({
+    plano: true,
+    piso: false,
+    paredes: true,
+    teto: false,
+  });
+  const [cortar, setCortar] = useState(true);
+  useEffect(() => {
+    if (!viewer || !mapa3d) return;
+    const quads = quadsDoMapa(resultados, sup);
+    viewer.setLightMap(
+      quads.map((q) => ({
+        p: q.p.map((c) => cs.ifcToWorld(c)),
+        c: q.e.map(corLuxRgb),
+      })),
+    );
+    return () => viewer.setLightMap(null);
+  }, [viewer, mapa3d, resultados, sup, cs]);
+  const topo = useMemo(() => {
+    const com = resultados.filter((r) => r.luminarias);
+    return com.length ? Math.max(...com.map((r) => r.piso + r.alto)) : null;
+  }, [resultados]);
+  useEffect(() => {
+    if (!viewer || !mapa3d || !cortar || topo == null || viewer.hasExtraClip())
+      return;
+    const p = cs.ifcToWorld([0, 0, topo - 0.05]);
+    viewer.setExtraClip([{ normal: [0, -1, 0], point: p }]);
+    return () => viewer.setExtraClip(null);
+  }, [viewer, mapa3d, cortar, topo, cs]);
+  const ver3d = () => {
+    setMapa3d(true);
+    onVer3D();
+    const com = resultados.filter((r) => r.luminarias);
+    if (!viewer || !com.length) return;
+    const pts: Vec3[] = com.flatMap((r) =>
+      r.space.polygon.flatMap(([x, y]) => [
+        cs.ifcToWorld([x, y, r.piso]),
+        cs.ifcToWorld([x, y, r.piso + r.alto]),
+      ]),
+    );
+    const min = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))) as Vec3;
+    const max = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k]))) as Vec3;
+    setTimeout(() => viewer.fitBounds(min, max, [1, 1.4, 1]), 50);
+  };
 
   const carregar = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -444,15 +623,77 @@ export function LuminotecnicoPanel({
 
       <section className="card">
         <h3>Ambientes</h3>
-        <div className="btn-row">
+        <label className="check-row small">
+          <input
+            type="checkbox"
+            checked={completo}
+            onChange={(e) => setCompleto(e.target.checked)}
+          />
+          Cálculo completo: reflexões entre piso, paredes e teto (radiosidade)
+        </label>
+        <label className="check-row small">
+          <input
+            type="checkbox"
+            checked={comObstaculos}
+            disabled={!completo}
+            onChange={(e) => setComObstaculos(e.target.checked)}
+          />
+          Sombra dos obstáculos do modelo (pilares, vigas, mobiliário)
+          {completo && comObstaculos ? ` · ${nObstaculos} nos ambientes` : ""}
+        </label>
+        <p className="small muted lt-status">
+          {!completo
+            ? "Cálculo rápido: luz direta ponto a ponto e reflexão média da sala."
+            : rad.erro
+              ? `Falha no cálculo completo: ${rad.erro}`
+              : rad.faltam > 0
+                ? `Calculando reflexões… faltam ${rad.faltam} ambiente(s) (valores provisórios do cálculo rápido).`
+                : "Reflexões calculadas por radiosidade."}
+        </p>
+        <div className="btn-row wrap">
           <button
             className={`btn ${mapa ? "primary" : ""}`}
             onClick={() => setMapa(!mapa)}
           >
             {mapa ? "Ocultar mapa na planta" : "Mapa na planta"}
           </button>
+          <button
+            className={`btn ${mapa3d ? "primary" : ""}`}
+            onClick={() => (mapa3d ? setMapa3d(false) : ver3d())}
+          >
+            {mapa3d ? "Ocultar mapa 3D" : "Mapa em 3D"}
+          </button>
         </div>
-        {mapa && (
+        {mapa3d && (
+          <div className="lt-sup small">
+            {(
+              [
+                ["plano", "Plano de trabalho"],
+                ["piso", "Piso"],
+                ["paredes", "Paredes"],
+                ["teto", "Teto"],
+              ] as const
+            ).map(([k, rot]) => (
+              <label key={k} className="check-row">
+                <input
+                  type="checkbox"
+                  checked={sup[k]}
+                  onChange={(e) => setSup({ ...sup, [k]: e.target.checked })}
+                />
+                {rot}
+              </label>
+            ))}
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={cortar}
+                onChange={(e) => setCortar(e.target.checked)}
+              />
+              Cortar acima dos ambientes
+            </label>
+          </div>
+        )}
+        {(mapa || mapa3d) && (
           <div className="lt-escala small">
             {ESCALA_LUX.map((v) => (
               <span key={v}>

@@ -140,6 +140,23 @@ export function fontesDeLuz(
   return out;
 }
 
+/** Intensidade (cd) da fonte na direção (dx, dy, dz) que sai dela. */
+export function intensidadeNaDirecao(
+  f: FonteLuz,
+  dx: number,
+  dy: number,
+  dz: number,
+): number {
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  const gama = (Math.acos(Math.max(-1, Math.min(1, -dz / d))) * 180) / Math.PI;
+  // Plano C: ângulo a partir do eixo da luminária, anti-horário visto de cima.
+  const lx = dx * f.eixo[0] + dy * f.eixo[1];
+  const ly = -dx * f.eixo[1] + dy * f.eixo[0];
+  const C =
+    Math.hypot(lx, ly) < 1e-9 ? 0 : (Math.atan2(ly, lx) * 180) / Math.PI;
+  return intensidade(f.fot, C, gama);
+}
+
 /** Iluminância direta (lx) num ponto do plano horizontal voltado para cima. */
 export function iluminanciaDireta(
   fontes: FonteLuz[],
@@ -177,7 +194,11 @@ export interface ResultadoAmbiente {
   eMin: number;
   eMax: number;
   u0: number;
-  /** Parcela refletida (lx, igual na malha). */
+  /** Cota do plano de trabalho e do piso (cena) e pé-direito usado (m). */
+  zPlano: number;
+  piso: number;
+  alto: number;
+  /** Parcela refletida (lx): média na malha. */
   eRefletida: number;
   luminarias: number;
   potencia: number;
@@ -186,6 +207,10 @@ export interface ResultadoAmbiente {
   atende: boolean;
   /** Luminárias do tipo mais usado que dariam a iluminância pedida (null = sem luminárias). */
   sugeridas: number | null;
+  /** rapido: reflexão média; radiosidade: reflexões entre as superfícies e obstáculos. */
+  metodo: "rapido" | "radiosidade";
+  /** Superfícies do ambiente com a iluminância de cada parte (só na radiosidade). */
+  patches?: { tipo: "piso" | "teto" | "parede"; cantos: Vec3[]; e: number }[];
 }
 
 /** Passo da malha pela maior dimensão do ambiente (EN 12464-1): p = 0,2 · 5^log10(d). */
@@ -244,13 +269,26 @@ function semFaixa(poly: P2[], passo: number): P2[] {
 }
 
 /** Calcula um ambiente. `fontes`: todas as luminárias com fotometria do projeto. */
-export function calcularAmbiente(
+/** Dados comuns do cálculo de um ambiente: pedido, plano de trabalho, luminárias e malha. */
+export interface PreparoAmbiente {
+  space: Space;
+  req: { lux: number; u0: number; fonte: string };
+  piso: number;
+  alto: number;
+  zPlano: number;
+  dentro: FonteLuz[];
+  malha: P2[];
+  passo: number;
+  area: number;
+}
+
+export function prepararAmbiente(
   space: Space,
   fontes: FonteLuz[],
   cfg: Luminotecnica,
   /** Cota do piso (cena); ausente = a do IfcSpace. */
   piso = space.floorY,
-): ResultadoAmbiente {
+): PreparoAmbiente {
   const amb = cfg.ambientes[space.globalId] ?? {};
   const sug = requisitoDoAmbiente(space.name || space.number);
   const req = {
@@ -271,18 +309,18 @@ export function calcularAmbiente(
   );
   const { pts, passo } = malhaDoAmbiente(space.polygon);
   const area = space.area || polygonArea(space.polygon);
-  // Parcela refletida: fluxo dividido (Sumpner) com as refletâncias médias da sala.
-  const paredes = perimetro(space.polygon) * alto;
-  const sup = 2 * area + paredes;
-  const rho =
-    (cfg.refl.teto * area + cfg.refl.piso * area + cfg.refl.paredes * paredes) /
-    (sup || 1);
-  const fluxo = dentro.reduce((s, f) => s + f.fot.fluxo, 0);
-  const eRefletida =
-    sup > 0 && rho < 1 ? ((fluxo * rho) / (sup * (1 - rho))) * cfg.fm : 0;
-  const e = pts.map(
-    (p) => iluminanciaDireta(dentro, p[0], p[1], zPlano) * cfg.fm + eRefletida,
-  );
+  return { space, req, piso, alto, zPlano, dentro, malha: pts, passo, area };
+}
+
+/** Estatísticas do ambiente a partir das iluminâncias da malha. */
+export function resumirAmbiente(
+  pr: PreparoAmbiente,
+  e: number[],
+  eRefletida: number,
+  metodo: ResultadoAmbiente["metodo"],
+  patches?: ResultadoAmbiente["patches"],
+): ResultadoAmbiente {
+  const { dentro, req, area } = pr;
   const n = e.length || 1;
   const eMed = e.reduce((s, v) => s + v, 0) / n;
   const eMin = e.length ? Math.min(...e) : 0;
@@ -295,10 +333,13 @@ export function calcularAmbiente(
       ? Math.max(1, Math.ceil((dentro.length * req.lux) / eMed))
       : null;
   return {
-    space,
-    malha: pts,
+    space: pr.space,
+    malha: pr.malha,
     e,
-    passo,
+    passo: pr.passo,
+    zPlano: pr.zPlano,
+    piso: pr.piso,
+    alto: pr.alto,
     eMed,
     eMin,
     eMax,
@@ -310,7 +351,36 @@ export function calcularAmbiente(
     req,
     atende,
     sugeridas,
+    metodo,
+    patches,
   };
+}
+
+/**
+ * Cálculo rápido: luz direta ponto a ponto e parcela refletida média (fluxo dividido, igual em
+ * toda a sala). O cálculo completo (reflexões por radiosidade e obstáculos) está em radiosidade.ts.
+ */
+export function calcularAmbiente(
+  space: Space,
+  fontes: FonteLuz[],
+  cfg: Luminotecnica,
+  piso = space.floorY,
+): ResultadoAmbiente {
+  const pr = prepararAmbiente(space, fontes, cfg, piso);
+  const { area, alto, dentro, zPlano } = pr;
+  // Parcela refletida: fluxo dividido (Sumpner) com as refletâncias médias da sala.
+  const paredes = perimetro(space.polygon) * alto;
+  const sup = 2 * area + paredes;
+  const rho =
+    (cfg.refl.teto * area + cfg.refl.piso * area + cfg.refl.paredes * paredes) /
+    (sup || 1);
+  const fluxo = dentro.reduce((s, f) => s + f.fot.fluxo, 0);
+  const eRefletida =
+    sup > 0 && rho < 1 ? ((fluxo * rho) / (sup * (1 - rho))) * cfg.fm : 0;
+  const e = pr.malha.map(
+    (p) => iluminanciaDireta(dentro, p[0], p[1], zPlano) * cfg.fm + eRefletida,
+  );
+  return resumirAmbiente(pr, e, eRefletida, "rapido");
 }
 
 /** Escala de cores falsas (lx): azul (pouco) → verde → amarelo → vermelho (muito). */
@@ -326,6 +396,21 @@ const CORES = [
   "#e8590c",
   "#c92a2a",
 ];
+/** Cor contínua (r, g, b em 0–1) na mesma escala, para os mapas em 3D. */
+export function corLuxRgb(e: number): [number, number, number] {
+  const hex = (h: string) =>
+    [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  if (e <= ESCALA_LUX[0]) return hex(CORES[0]) as [number, number, number];
+  for (let i = 0; i < ESCALA_LUX.length - 1; i++)
+    if (e < ESCALA_LUX[i + 1]) {
+      const t = (e - ESCALA_LUX[i]) / (ESCALA_LUX[i + 1] - ESCALA_LUX[i]);
+      const a = hex(CORES[i]);
+      const b = hex(CORES[i + 1]);
+      return a.map((v, j) => v + (b[j] - v) * t) as [number, number, number];
+    }
+  return hex(CORES[CORES.length - 1]) as [number, number, number];
+}
+
 export function corLux(e: number): string {
   let i = 0;
   while (i < ESCALA_LUX.length - 1 && e >= ESCALA_LUX[i + 1]) i++;

@@ -116,6 +116,8 @@ export class Viewer {
   private runsGroup = new THREE.Group();
   private staticPreviewGroup = new THREE.Group();
   private spacesGroup = new THREE.Group();
+  /** Mapa de iluminâncias (cálculo luminotécnico), com cor por vértice. */
+  private lightMapGroup = new THREE.Group();
   private shiftDown = false;
   private clipPlanes: THREE.Plane[] = [];
   private placementListeners = new Set<() => void>();
@@ -226,7 +228,7 @@ export class Viewer {
     // Os Mesh de cada elemento ficam na camada de seleção (não desenhados); os blocos desenham o modelo.
     this.raycaster.layers.enableAll();
     this.scene.add(this.batches.group);
-    this.scene.add(this.modelGroup, this.pointsGroup, this.runsGroup, this.previewGroup, this.staticPreviewGroup, this.spacesGroup, this.measureGroup);
+    this.scene.add(this.modelGroup, this.pointsGroup, this.runsGroup, this.previewGroup, this.staticPreviewGroup, this.spacesGroup, this.measureGroup, this.lightMapGroup);
     this.measureGroup.renderOrder = 999;
     this.measureLabelsEl = document.createElement("div");
     this.measureLabelsEl.className = "measure-labels";
@@ -670,6 +672,38 @@ export class Viewer {
         fill.renderOrder = 3;
         this.spacesGroup.add(fill);
       }
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Mapa de iluminâncias: quadriláteros (4 cantos na cena) com uma cor (r, g, b em 0–1) por canto.
+   * null remove.
+   */
+  setLightMap(quads: { p: Vec3[]; c: [number, number, number][] }[] | null) {
+    for (const o of this.lightMapGroup.children) {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    }
+    this.lightMapGroup.clear();
+    if (quads?.length) {
+      const pos: number[] = [];
+      const col: number[] = [];
+      for (const q of quads)
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          pos.push(...q.p[k]);
+          col.push(...q.c[k]);
+        }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geom.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      const mesh = new THREE.Mesh(
+        geom,
+        new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      );
+      mesh.renderOrder = 2;
+      this.lightMapGroup.add(mesh);
     }
     this.requestRender();
   }

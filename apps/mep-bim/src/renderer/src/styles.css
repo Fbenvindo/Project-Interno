@@ -3803,3 +3803,5 @@ h3 {
 .lt-linha { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .lt-linha .grow { flex: 1; text-align: left; }
 .lt-item input.lt-lux { width: 52px; }
+.lt-sup { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0; }
+.lt-status { margin: 4px 0; }
