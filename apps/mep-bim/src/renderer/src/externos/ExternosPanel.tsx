@@ -18,11 +18,17 @@ import {
   sugerirElemento,
   todasOcorrencias,
   blocosNaoEletricos,
+  potenciaDe,
+  potenciaDoNome,
   type EletricaExterna,
   type GrupoExterno,
   type Ocorrencia,
 } from "../../../core/eletricaExterna";
-import { COMPONENTS, COMPONENT_BY_ID } from "../../../core/library";
+import {
+  COMPONENTS,
+  COMPONENT_BY_ID,
+  type ComponentDef,
+} from "../../../core/library";
 import type { Prim } from "../../../core/plan/drawing";
 import type { P2 } from "../../../core/plan/section";
 import { spaceAt, spaceLabel } from "../../../core/spaces";
@@ -41,12 +47,15 @@ interface Props {
   onTool: (t: PlanTool | null) => void;
   onMessage: (m: string) => void;
   onSelectPoints: (ids: number[]) => void;
+  /** Plano do forro/laje (Y da cena) acima de um ponto, para as luminárias de teto. */
+  teto?: (def: ComponentDef, x: number, z: number, floorY: number) => number;
 }
 
 /** Elementos do app que podem substituir os pontos externos. */
 const ELEMENTOS = COMPONENTS.filter(
   (c) => c.group === "Tomadas e comandos" && !c.id.startsWith("caixa-"),
 );
+const LUMINARIAS = COMPONENTS.filter((c) => c.group === "Iluminação");
 const WALLS = new Set(["IFCWALL", "IFCWALLSTANDARDCASE", "IFCCURTAINWALL"]);
 const COR_OK = "#2f9e44";
 const COR_PEND = "#e8590c";
@@ -101,6 +110,7 @@ export function ExternosPanel({
   onTool,
   onMessage,
   onSelectPoints,
+  teto,
 }: Props) {
   const estado = store.eletricaExterna;
   const cs = model.coordinates;
@@ -155,8 +165,9 @@ export function ExternosPanel({
             facesParedesIfc(walls, cs, lv),
           );
         },
+        teto,
       ),
-    [ocorrencias, estado, grupos, levels, cs, store.underlays, walls],
+    [ocorrencias, estado, grupos, levels, cs, store.underlays, walls, teto],
   );
   const pontosPorGuid = useMemo(
     () => new Map(store.points.map((p) => [p.guid, p])),
@@ -471,14 +482,15 @@ export function ExternosPanel({
 
   return (
     <div className="panel-body externos">
-      <h2>Pontos elétricos externos</h2>
+      <h2>Pontos elétricos e luminárias externos</h2>
       <p className="muted small">
-        Tomadas, interruptores e pontos de força de arquivos de outros
-        escritórios — os IFC do projeto (e vínculos) e os fundos DWG — trocados
-        pelos elementos do app. No IFC, pela categoria e pelo tipo; no DWG, pelo
-        nome do bloco ou por um símbolo recortado na planta (o app acha os
-        iguais pelas linhas, em qualquer rotação). Os originais ficam ocultos e
-        ligados aos pontos novos.
+        Tomadas, interruptores, pontos de força e luminárias de arquivos de
+        outros escritórios (arquitetura, luminotécnica, decoração) — os IFC do
+        projeto (e vínculos) e os fundos DWG — trocados pelos elementos do app.
+        No IFC, pela categoria e pelo tipo; no DWG, pelo nome do bloco ou por um
+        símbolo recortado na planta (o app acha os iguais pelas linhas, em
+        qualquer rotação). Os originais ficam ocultos e ligados aos pontos
+        novos.
       </p>
 
       <section className="card">
@@ -552,8 +564,8 @@ export function ExternosPanel({
                 <th>Grupo</th>
                 <th className="num">Qtd.</th>
                 <th>Elemento do app</th>
-                <th title="mm; vazio = do IFC, do atributo do bloco ou a padrão do elemento">
-                  Altura
+                <th title="Altura (mm; nas luminárias de teto, abaixo do forro) e potência de cada item (W). Vazio = do arquivo ou a padrão do elemento">
+                  Altura / W
                 </th>
                 <th />
               </tr>
@@ -594,16 +606,31 @@ export function ExternosPanel({
                       }
                     >
                       <option value="">— não substituir —</option>
-                      {ELEMENTOS.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
+                      <optgroup label="Tomadas e comandos">
+                        {ELEMENTOS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Iluminação">
+                        {LUMINARIAS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </td>
                   <td>
                     <input
                       placeholder="auto"
+                      title={
+                        COMPONENT_BY_ID[g.componentId ?? ""]?.mounting ===
+                        "teto"
+                          ? "Afastamento abaixo do forro (mm)"
+                          : "Altura (mm)"
+                      }
                       value={g.altura ?? ""}
                       onChange={(e) => {
                         const v = e.target.value.trim();
@@ -614,6 +641,30 @@ export function ExternosPanel({
                         });
                       }}
                     />
+                    {COMPONENT_BY_ID[g.componentId ?? ""]?.params.some(
+                      (x) => x.name === "Potência",
+                    ) && (
+                      <input
+                        className="ext-pot"
+                        title="Potência de cada item (W). Vazio = a da nota, do atributo, do nome do tipo ou a padrão do elemento"
+                        placeholder={(() => {
+                          const o = porGrupo.get(g.key)?.[0];
+                          const p = o
+                            ? potenciaDe(o, { ...g, potencia: null })
+                            : potenciaDoNome(g.nome);
+                          return p ? `${p} W` : "W";
+                        })()}
+                        value={g.potencia ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          salvarGrupo(g, {
+                            potencia: v
+                              ? Number(v.replace(",", ".")) || null
+                              : null,
+                          });
+                        }}
+                      />
+                    )}
                   </td>
                   <td>
                     {g.origem === "simbolo" && (
@@ -684,7 +735,11 @@ export function ExternosPanel({
           camadas de parede do DWG). Altura: a da tabela; senão a do IFC, do
           atributo ALTURA do bloco ou da nota ligada ao símbolo ("h=0,50m");
           senão a padrão do elemento. Potência e tensão da nota vão para o
-          ponto. Os circuitos dados aos pontos ficam nas revisões.
+          ponto. Luminárias de teto ficam no forro (ou na laje) do modelo; a
+          altura da tabela é o afastamento abaixo dele. Potência: a da tabela;
+          senão a da nota, do atributo POT do bloco ou do nome do tipo ("12W").
+          Depois, circuite em Elétrica › Circuitos (circuitação automática ou
+          selecionando os inseridos); os circuitos ficam nas revisões.
         </p>
       </section>
     </div>

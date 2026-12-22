@@ -3780,3 +3780,6 @@ h3 {
 .ext-table td input {
   width: 100%;
 }
+.ext-table input.ext-pot {
+  margin-top: 3px;
+}
