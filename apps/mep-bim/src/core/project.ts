@@ -19,6 +19,7 @@ import { EMPTY_CDE, EMPTY_CODING, type CdeData } from "./cde";
 import type { GeorefSettings } from "./georef";
 import type { BasePoint } from "./dxf/basePoint";
 import { eletricaExternaVazia, lerEletricaExterna, type EletricaExterna } from "./eletricaExterna";
+import { lerLuminotecnica, luminotecnicaVazia, type Luminotecnica } from "./luz/calculo";
 import { refsFromFile, refsToFile, syncDraftIds, type DraftEntity } from "./draft";
 import { migrateViews, type ViewDef } from "./views";
 import type { SheetDef } from "./viewDrawing";
@@ -86,6 +87,8 @@ export interface ProjectData {
   archFixtures?: PecasArquitetura;
   /** Pontos elétricos de arquivos externos. */
   eletricaExterna?: EletricaExterna;
+  /** Cálculo luminotécnico: arquivos fotométricos e parâmetros. */
+  luminotecnica?: Luminotecnica;
 }
 
 interface StoredCircuit {
@@ -144,6 +147,7 @@ export interface ProjectFile extends LocacaoFile {
   zonasAmbientes?: Record<string, unknown>;
   pecasArquitetura?: unknown;
   pontosExternos?: unknown;
+  luminotecnica?: unknown;
   modeloBase?: DwgBase;
   variantes?: Record<string, string>;
   grupos?: StoredGroups;
@@ -210,6 +214,7 @@ export function serializeProject(data: ProjectData, cs: CoordinateSystem, modelN
     ...(data.spaceZones && Object.keys(data.spaceZones).length ? { zonasAmbientes: data.spaceZones } : {}),
     ...(!pecasArquiteturaVazia(data.archFixtures) ? { pecasArquitetura: data.archFixtures } : {}),
     ...(!eletricaExternaVazia(data.eletricaExterna) ? { pontosExternos: data.eletricaExterna } : {}),
+    ...(!luminotecnicaVazia(data.luminotecnica) ? { luminotecnica: data.luminotecnica } : {}),
     ...(data.base ? { modeloBase: data.base } : {}),
     ...(() => {
       const g = data.groups && writeGroups(pruneGroups(data.groups, data.points, data.runs), (v) => cs.worldToIfc(v).map(round6) as Vec3);
@@ -301,6 +306,7 @@ export function deserializeProject(json: unknown, cs: CoordinateSystem): Project
         : {},
     archFixtures: lerPecasArquitetura(file.pecasArquitetura),
     eletricaExterna: lerEletricaExterna(file.pontosExternos),
+    luminotecnica: lerLuminotecnica(file.luminotecnica),
     stamp: file.carimbo && typeof file.carimbo === "object" ? Object.fromEntries(Object.entries(file.carimbo).filter(([, v]) => typeof v === "string")) : {},
     base: file.modeloBase && file.modeloBase.tipo === "dwg" && Array.isArray(file.modeloBase.pavimentos) ? file.modeloBase : null,
   };

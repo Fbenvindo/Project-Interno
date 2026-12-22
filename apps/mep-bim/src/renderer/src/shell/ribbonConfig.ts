@@ -91,6 +91,7 @@ export type ToolSpec =
   | { kind: "gestao" }
   | { kind: "fundos" }
   | { kind: "externos" }
+  | { kind: "luminotecnico" }
   | { kind: "programa"; section: "tipos" | "ambientes" };
 
 export type Tool = ToolSpec & { n: number };
@@ -467,6 +468,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       buttons: [
         { key: "circuitos", label: "Circuitos", icon: "circuito", tool: { kind: "circuitos" }, needsModel: true },
         { key: "externos-lum", label: "Pontos e luminárias externos", icon: "luminaria", tool: { kind: "externos" }, needsModel: true },
+        { key: "luminotecnico", label: "Cálculo luminotécnico", icon: "luminaria", tool: { kind: "luminotecnico" }, needsModel: true },
         { key: "queda", label: "Queda de tensão", icon: "calculo", tool: { kind: "calc", which: "eletrica" } },
       ],
     },

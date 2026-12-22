@@ -24,6 +24,7 @@ import { EMPTY_CDE, type CdeData } from "../../../core/cde";
 import type { DwgBase, Underlay } from "../../../core/dxf/underlay";
 import { realignAll, type BasePoint } from "../../../core/dxf/basePoint";
 import { ELETRICA_EXTERNA_VAZIA, type EletricaExterna } from "../../../core/eletricaExterna";
+import { LUMINOTECNICA_PADRAO, type Luminotecnica } from "../../../core/luz/calculo";
 import { EMPTY_GROUPS, syncGroupTransforms, type GroupData } from "../../../core/groups";
 import { collapseUnits, expandUnits } from "../../../core/unidadeVirtual";
 
@@ -71,6 +72,7 @@ interface ProjectState {
   archFixtures?: PecasArquitetura;
   /** Pontos elétricos de arquivos externos: grupos (elemento do app) e vínculos. */
   eletricaExterna?: EletricaExterna;
+  luminotecnica?: Luminotecnica;
 }
 
 export type ProjectSnapshot = ProjectState;
@@ -262,6 +264,11 @@ export function usePointsStore() {
     (fn: (s: EletricaExterna) => EletricaExterna) => commit((cur) => ({ ...cur, eletricaExterna: fn(cur.eletricaExterna ?? ELETRICA_EXTERNA_VAZIA) })),
     [commit],
   );
+  const setLuminotecnica = useCallback(
+    (fn: (s: Luminotecnica) => Luminotecnica, key: string | null = null) =>
+      commit((cur) => ({ ...cur, luminotecnica: fn(cur.luminotecnica ?? LUMINOTECNICA_PADRAO) }), key && `lt:${key}`),
+    [commit],
+  );
   const setArchFixtures = useCallback(
     (fn: (s: PecasArquitetura) => PecasArquitetura) => commit((cur) => ({ ...cur, archFixtures: fn(cur.archFixtures ?? PECAS_ARQ_VAZIO) })),
     [commit],
@@ -324,6 +331,8 @@ export function usePointsStore() {
       archFixtures: h.present.archFixtures ?? PECAS_ARQ_VAZIO,
       eletricaExterna: h.present.eletricaExterna ?? ELETRICA_EXTERNA_VAZIA,
       setEletricaExterna,
+      luminotecnica: h.present.luminotecnica ?? LUMINOTECNICA_PADRAO,
+      setLuminotecnica,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       dirty: h.present !== h.saved,
@@ -367,7 +376,7 @@ export function usePointsStore() {
       undo,
       redo,
     }),
-    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setBasePoint, setFloorMap, setStamp, setSpaceZones, setArchFixtures, setEletricaExterna, reset, markSaved, undo, redo],
+    [h, view, add, update, remove, addRuns, updateRuns, removeRuns, addCircuits, updateCircuits, removeCircuits, assignPoints, mutate, mutateStored, setProgram, setLinks, setGeoref, setDrafts, setViews, setSheets, setDisciplines, setChoices, setInstallSettings, setProfile, setVisibility, setDoors, setArch, setCde, setUnderlays, setBase, setBasePoint, setFloorMap, setStamp, setSpaceZones, setArchFixtures, setEletricaExterna, setLuminotecnica, reset, markSaved, undo, redo],
   );
 }
 

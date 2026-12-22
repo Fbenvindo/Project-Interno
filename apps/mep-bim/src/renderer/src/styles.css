@@ -3783,3 +3783,23 @@ h3 {
 .ext-table input.ext-pot {
   margin-top: 3px;
 }
+
+/* Cálculo luminotécnico */
+.lt-fot { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); }
+.lt-fot .lt-nome { font-weight: 600; }
+.lt-polar { flex: none; color: var(--muted); }
+.lt-polar .lt-grid { fill: none; stroke: currentColor; stroke-width: 0.01; opacity: 0.5; }
+.lt-polar .lt-c0 { fill: rgba(242, 164, 31, 0.25); stroke: #e8590c; stroke-width: 0.03; }
+.lt-polar .lt-c90 { fill: none; stroke: #2166d1; stroke-width: 0.03; stroke-dasharray: 0.08 0.05; }
+.lt-params { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.lt-params label { display: flex; flex-direction: column; gap: 2px; }
+.lt-params input { width: 100%; }
+.lt-escala { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
+.lt-escala span { display: inline-flex; gap: 3px; align-items: center; }
+.lt-escala i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; opacity: 0.8; }
+.lt-lista { display: flex; flex-direction: column; }
+.lt-item { padding: 6px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.lt-item select { width: 100%; }
+.lt-linha { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.lt-linha .grow { flex: 1; text-align: left; }
+.lt-item input.lt-lux { width: 52px; }
