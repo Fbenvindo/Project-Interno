@@ -13,6 +13,7 @@ import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { ifcSubstituidos } from "../../core/eletricaExterna";
 import { ExternosPanel } from "./externos/ExternosPanel";
 import { LuminotecnicoPanel } from "./luz/LuminotecnicoPanel";
+import { CfdPanel } from "./cfd/CfdPanel";
 import type { PlanTool } from "./planta/planTool";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
 import { addToRule, annotationOn, setAnnotation, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
@@ -187,6 +188,7 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
   externos: "Tomadas, interruptores, força e luminárias de IFC e DWG externos trocados pelos elementos do app",
   luminotecnico: "Iluminância por ambiente com os arquivos IES/LDT dos fabricantes",
+  cfd: "Caso OpenFOAM do ambiente: escoamento do ar e temperatura com os terminais do projeto",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
 
@@ -2216,7 +2218,7 @@ export function App() {
     setTimeout(() => setFitSignal((n) => n + 1), 120);
   }, []);
   const [extTool, setExtTool] = useState<PlanTool | null>(null);
-  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" || tool.kind === "luminotecnico" ? extTool : null;
+  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" || tool.kind === "luminotecnico" || tool.kind === "cfd" ? extTool : null;
 
   // Medição no 3D: cliques no modelo (com encaixe), Enter ou duplo clique encerra.
   const measuring3d = tool.kind === "desenho" && isMeasureCmd(tool.cmd) && view === "3d";
@@ -2819,6 +2821,8 @@ export function App() {
             teto={resolveCeiling ? (d, x, z, f) => resolveCeiling(d, DEFAULT_CEILING, x, z, f) : undefined}
           />
         );
+      case "cfd":
+        return <CfdPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} elements={allElements} />;
       case "luminotecnico":
         return <LuminotecnicoPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} onSelectPoints={selectPoints} elements={allElements} viewer={viewer} onVer3D={() => setView("3d")} />;
       case "fundos":

@@ -8,7 +8,8 @@ export interface OpenedFile {
 
 export interface SaveRequest {
   defaultName: string;
-  content: string;
+  /** Texto (UTF-8) ou bytes (ex.: .zip). */
+  content: string | Uint8Array;
   filters: { name: string; extensions: string[] }[];
   /** Grava direto neste arquivo do projeto (.seb/.json), sem diálogo ("Salvar"). */
   path?: string;

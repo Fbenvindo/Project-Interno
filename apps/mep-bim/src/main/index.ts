@@ -354,7 +354,7 @@ ipcMain.handle("file:save", async (_e, req: SaveRequest): Promise<string | null>
   if (req.path) {
     const ext = extname(req.path).toLowerCase();
     if ((ext === ".seb" || ext === ".json") && !isReadOnly(req.path)) {
-      await writeFile(req.path, req.content, "utf8");
+      await writeFile(req.path, req.content, typeof req.content === "string" ? "utf8" : undefined);
       return req.path;
     }
   }
@@ -365,7 +365,8 @@ ipcMain.handle("file:save", async (_e, req: SaveRequest): Promise<string | null>
   });
   if (res.canceled || !res.filePath) return null;
   if (await refuseReadOnly(res.filePath)) return null;
-  await writeFile(res.filePath, req.content, "utf8");
+  if (typeof req.content === "string") await writeFile(res.filePath, req.content, "utf8");
+  else await writeFile(res.filePath, req.content);
   return res.filePath;
 });
 

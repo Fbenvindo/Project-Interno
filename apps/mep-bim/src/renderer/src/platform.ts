@@ -65,7 +65,10 @@ export async function readIfcPath(path: string | null): Promise<OpenedFile | nul
 
 export async function saveFile(req: SaveRequest): Promise<string | null> {
   if (desktop) return desktop.saveFile(req);
-  const blob = new Blob([req.content], { type: "text/plain;charset=utf-8" });
+  const blob =
+    typeof req.content === "string"
+      ? new Blob([req.content], { type: "text/plain;charset=utf-8" })
+      : new Blob([req.content as BlobPart], { type: "application/octet-stream" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = req.defaultName;
