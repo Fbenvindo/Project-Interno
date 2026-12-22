@@ -216,6 +216,18 @@ space("04", "Área de serviço", 8500 + h, 4500 + h, 10000 - h, 8000 - h);
 space("05", "Escritório", h, 4500 + h, 6000 - h, 8000 - h);
 add(`IFCRELAGGREGATES('${guid()}',$,$,$,${ref(tipo.id)},${list(spaces)})`);
 
+// Janelas (vão na espessura da parede externa, peitoril em z): IfcWindow do IFC4 com altura e largura.
+function janela(name, cx, cy, z, w, hgt) {
+  const geom = box(cx, cy, z, w, 50, hgt);
+  const id = add(`IFCWINDOW('${guid()}',$,'${name}',$,$,${ref(geom.placement)},${ref(geom.shape)},$,${num(hgt)},${num(w)},.WINDOW.,.SLIDING.,$)`);
+  tipo.elements.push(id);
+}
+janela("Janela sala", 3000, 0, 900, 3000, 1400);
+janela("Janela cozinha", 8000, 0, 1100, 1600, 1000);
+janela("Janela banheiro", 7250, 8000, 1600, 600, 600);
+janela("Janela área de serviço", 9250, 8000, 1100, 800, 1000);
+janela("Janela escritório", 3000, 8000, 1000, 2400, 1200);
+
 for (const s of storeys) {
   if (s.elements.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid()}',$,$,$,${list(s.elements)},${ref(s.id)})`);
 }

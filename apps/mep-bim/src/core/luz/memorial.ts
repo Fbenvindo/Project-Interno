@@ -1,16 +1,20 @@
 // Memorial de cálculo luminotécnico em folhas A4 (SVG por página, em mm): parâmetros, luminárias e
 // arquivos fotométricos (com a curva polar), resumo por ambiente e uma página por ambiente com o
-// mapa de iluminâncias, as luminárias e os resultados (Em, Emín, Emáx, U0, UGR, W/m²).
+// mapa de iluminâncias, as luminárias e os resultados (Em, Emín, Emáx, U0, UGR, W/m²); com a luz
+// natural, o resumo do FLD (NBR 15575) e o mapa de cada ambiente com janelas.
 import type { P2 } from "../plan/section";
 import { polygonArea, spaceLabel } from "../spaces";
 import {
+  corFld,
   corLux,
+  ESCALA_FLD,
   ESCALA_LUX,
   type FonteLuz,
   type Luminotecnica,
   type ResultadoAmbiente,
 } from "./calculo";
 import { eficiencia, intensidade, type Fotometria } from "./fotometria";
+import type { ResultadoNatural } from "./radiosidade";
 import type { ResultadoUgr } from "./ugr";
 
 export interface DadosMemorial {
@@ -26,6 +30,8 @@ export interface DadosMemorial {
   }[];
   /** Tipos de luminária do pavimento: rótulo, quantidade e fotometria. */
   tipos: { label: string; qtd: number; fot: Fotometria | null }[];
+  /** Luz natural (FLD) dos ambientes do pavimento, quando calculada. */
+  natural?: ResultadoNatural[];
 }
 
 const W = 210;
@@ -111,7 +117,9 @@ function rodape(p: Pagina, d: DadosMemorial) {
   p.t(
     M + 4,
     H - M - 4,
-    "Luz direta ponto a ponto pelas curvas fotométricas; reflexões por radiosidade (superfícies foscas); UGR pela CIE 117. Estimativa de projeto.",
+    "Luz direta pelas curvas fotométricas; reflexões por radiosidade; UGR pela CIE 117" +
+      (d.natural?.length ? "; luz natural com céu encoberto CIE" : "") +
+      ". Estimativa de projeto.",
     2.2,
     `fill="#555"`,
   );
@@ -233,15 +241,47 @@ function situacao(a: DadosMemorial["ambientes"][number]): {
 }
 
 /** Mapa de iluminâncias do ambiente numa caixa (x, y, w, h) em mm. */
+interface MapaDados {
+  space: ResultadoAmbiente["space"];
+  malha: P2[];
+  passo: number;
+  valores: number[];
+  zPlano: number;
+  piso: number;
+}
+interface MapaEscala {
+  valores: number[];
+  cor: (v: number) => string;
+  fmt: (v: number) => string;
+  unidade: string;
+}
+const ESC_LUX: MapaEscala = {
+  valores: ESCALA_LUX,
+  cor: corLux,
+  fmt: f0,
+  unidade: "valores em lx",
+};
+const ESC_FLD: MapaEscala = {
+  valores: ESCALA_FLD,
+  cor: corFld,
+  fmt: f1,
+  unidade: "FLD em %",
+};
+
 function mapa(
   p: Pagina,
-  a: DadosMemorial["ambientes"][number],
+  r: MapaDados,
+  esc0: MapaEscala,
+  marcas: {
+    fontes?: FonteLuz[];
+    ugr?: ResultadoUgr | null;
+    janelas?: { a: P2; b: P2 }[];
+  },
   x: number,
   y: number,
   w: number,
   h: number,
 ) {
-  const { r } = a;
   const poly = r.space.polygon;
   const xs = poly.map((q) => q[0]);
   const ys = poly.map((q) => q[1]);
@@ -264,7 +304,7 @@ function mapa(
   const hp = (r.passo / 2) * k;
   r.malha.forEach((q, i) => {
     const [cx, cy] = P(q);
-    p.rect(cx - hp, cy - hp, 2 * hp, 2 * hp, corLux(r.e[i]));
+    p.rect(cx - hp, cy - hp, 2 * hp, 2 * hp, esc0.cor(r.valores[i]));
   });
   p.raw(
     `<polygon points="${poly
@@ -281,12 +321,17 @@ function mapa(
       p.t(
         cx,
         cy + 0.7,
-        f0(r.e[i]),
+        esc0.fmt(r.valores[i]),
         Math.min(2, hp * 0.7),
         `text-anchor="middle" fill="#111"`,
       );
     });
-  for (const f of a.fontes) {
+  for (const j of marcas.janelas ?? []) {
+    const [ax, ay] = P(j.a);
+    const [bx, by] = P(j.b);
+    p.line(ax, ay, bx, by, 1.2, "#1971c2");
+  }
+  for (const f of marcas.fontes ?? []) {
     const [cx, cy] = P([f.p[0], f.p[1]]);
     p.raw(
       `<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="1.1" fill="#fff" stroke="#000" stroke-width="0.25"/>`,
@@ -294,7 +339,7 @@ function mapa(
     p.line(cx - 0.8, cy - 0.8, cx + 0.8, cy + 0.8, 0.2);
     p.line(cx - 0.8, cy + 0.8, cx + 0.8, cy - 0.8, 0.2);
   }
-  for (const o of a.ugr?.observadores ?? []) {
+  for (const o of marcas.ugr?.observadores ?? []) {
     const [cx, cy] = P([o.p[0], o.p[1]]);
     p.raw(
       `<path d="M ${(cx + o.d[0] * 2.4).toFixed(2)} ${(cy - o.d[1] * 2.4).toFixed(2)} L ${(cx - o.d[1] * 1).toFixed(2)} ${(cy - o.d[0] * 1).toFixed(2)} L ${(cx + o.d[1] * 1).toFixed(2)} ${(cy + o.d[0] * 1).toFixed(2)} Z" fill="#7048e8"/>`,
@@ -303,24 +348,36 @@ function mapa(
   p.t(
     x + w,
     y + h + 10,
-    `Escala 1:${esc} · plano de trabalho a ${f2(r.zPlano - r.piso)} m · valores em lx`,
+    `Escala 1:${esc} · plano de trabalho a ${f2(r.zPlano - r.piso)} m · ${esc0.unidade}`,
     2.3,
     `text-anchor="end" fill="#555"`,
   );
   // Legenda de cores.
-  ESCALA_LUX.forEach((v, i) => {
+  esc0.valores.forEach((v, i) => {
     const lx = x + i * 13;
-    p.rect(lx, y + h + 1.5, 3.5, 3.5, corLux(v), "#888", 0.1);
-    p.t(lx + 4.5, y + h + 4.4, String(v), 2.2);
+    p.rect(lx, y + h + 1.5, 3.5, 3.5, esc0.cor(v), "#888", 0.1);
+    p.t(lx + 4.5, y + h + 4.4, v.toLocaleString("pt-BR"), 2.2);
   });
 }
+
+const NIVEL_15575 = {
+  M: "mínimo (≥ 0,5 %)",
+  I: "intermediário (≥ 1 %)",
+  S: "superior (≥ 1,5 %)",
+  "-": "não atende (< 0,5 %)",
+} as const;
 
 /** Páginas do memorial (cada uma um SVG A4). */
 export function memorialSvg(d: DadosMemorial): string[] {
   const ambientes = d.ambientes.filter((a) => a.r.luminarias > 0);
   const resumoPorPagina = 24;
   const nResumo = Math.max(1, Math.ceil(d.ambientes.length / resumoPorPagina));
-  const total = 1 + (nResumo - 1) + ambientes.length;
+  const nat = d.natural ?? [];
+  const comJanela = nat.filter((r) => r.janelas.length);
+  const nNat = nat.length
+    ? Math.max(1, Math.ceil(nat.length / 30)) + comJanela.length
+    : 0;
+  const total = 1 + (nResumo - 1) + ambientes.length + nNat;
   const pages: string[] = [];
 
   // Página 1: parâmetros, luminárias e resumo.
@@ -444,7 +501,16 @@ export function memorialSvg(d: DadosMemorial): string[] {
     const q = new Pagina();
     const r = a.r;
     cabecalho(q, d, n++, total, spaceLabel(r.space));
-    mapa(q, a, M + 6, M + 30, W - 2 * M - 12, 150);
+    mapa(
+      q,
+      { ...r, valores: r.e },
+      ESC_LUX,
+      { fontes: a.fontes, ugr: a.ugr },
+      M + 6,
+      M + 30,
+      W - 2 * M - 12,
+      150,
+    );
     const s = situacao(a);
     let yy = M + 30 + 150 + 16;
     const area = r.space.area || polygonArea(r.space.polygon);
@@ -514,6 +580,162 @@ export function memorialSvg(d: DadosMemorial): string[] {
     );
     rodape(q, d);
     pages.push(q.svg());
+  }
+
+  // Luz natural: resumo e uma página por ambiente com janelas.
+  if (nat.length) {
+    const pn = d.cfg.natural;
+    const colsN = [
+      { h: "Ambiente", w: 44 },
+      { h: "Janelas m²", w: 17, a: "end" as const },
+      { h: "% piso", w: 12, a: "end" as const },
+      { h: "FLD méd.", w: 15, a: "end" as const },
+      { h: "FLD mín.", w: 15, a: "end" as const },
+      { h: "Centro", w: 13, a: "end" as const },
+      { h: "≥ 2 %", w: 12, a: "end" as const },
+      { h: "Em ≈", w: 15, a: "end" as const },
+      { h: "NBR 15575", w: 29 },
+    ];
+    const linhasN = nat.map((r) => {
+      const area = r.space.area || polygonArea(r.space.polygon);
+      const tem = r.janelas.length > 0;
+      return {
+        v: [
+          spaceLabel(r.space).slice(0, 30),
+          tem ? f2(r.areaJanelas) : "—",
+          tem ? f0((r.areaJanelas / (area || 1)) * 100) : "—",
+          tem ? `${f1(r.fldMed)} %` : "—",
+          tem ? `${f1(r.fldMin)} %` : "—",
+          r.fldCentro != null && tem ? `${f1(r.fldCentro)} %` : "—",
+          tem ? `${f0(r.acima2 * 100)} %` : "—",
+          tem ? `${f0((r.fldMed * pn.eExt) / 100)} lx` : "—",
+          r.nivel ? NIVEL_15575[r.nivel].split(" (")[0] : "não se aplica",
+        ],
+        cor: [
+          ,
+          ,
+          ,
+          ,
+          ,
+          ,
+          ,
+          ,
+          r.nivel === "-" ? "#c92a2a" : r.nivel ? "#0b7a3e" : "#555",
+        ] as string[],
+      };
+    });
+    let resto = linhasN;
+    let primeira = true;
+    while (resto.length) {
+      const q = new Pagina();
+      cabecalho(q, d, n++, total, "Luz natural");
+      let yy = M + 32;
+      if (primeira) {
+        const parN: [string, string][] = [
+          [
+            "Céu",
+            `encoberto CIE (luminância 1:3 do horizonte ao zênite); externo de projeto ${f0(pn.eExt)} lx`,
+          ],
+          [
+            "Janelas",
+            `vãos dos IfcWindow; vidro ${f0(pn.vidro * 100)}% do vão · transmissão ${f0(pn.tau * 100)}% · manutenção ${f0(pn.sujeira * 100)}%`,
+          ],
+          ["Solo externo", `refletância ${f0(pn.solo * 100)}%`],
+          [
+            "Método",
+            "luz direta do céu por elemento de janela + reflexões internas por radiosidade",
+          ],
+          [
+            "NBR 15575-1",
+            "FLD no centro do ambiente, a 0,75 m: M ≥ 0,5 %, I ≥ 1 %, S ≥ 1,5 %",
+          ],
+        ];
+        for (const [k, v] of parN) {
+          q.t(M + 4, yy, `${k}:`, 2.8, `fill="#555"`);
+          q.t(M + 34, yy, v, 2.8);
+          yy += 5;
+        }
+        yy += 4;
+      }
+      const cabe = primeira ? 30 : 40;
+      tabela(q, M + 4, yy, colsN, resto.slice(0, cabe));
+      resto = resto.slice(cabe);
+      primeira = false;
+      rodape(q, d);
+      pages.push(q.svg());
+    }
+    for (const r of comJanela) {
+      const q = new Pagina();
+      cabecalho(q, d, n++, total, `${spaceLabel(r.space)} — luz natural`);
+      mapa(
+        q,
+        { ...r, valores: r.fld },
+        ESC_FLD,
+        { janelas: r.janelas },
+        M + 6,
+        M + 30,
+        W - 2 * M - 12,
+        150,
+      );
+      const area = r.space.area || polygonArea(r.space.polygon);
+      const yy = tabela(
+        q,
+        M + 4,
+        M + 30 + 150 + 16,
+        [
+          { h: "Resultado", w: 62 },
+          { h: "Valor", w: 38 },
+          { h: "Observação", w: 72 },
+        ],
+        [
+          {
+            v: [
+              "Janelas",
+              `${r.janelas.length} · ${f2(r.areaJanelas)} m²`,
+              `${f0((r.areaJanelas / (area || 1)) * 100)} % da área do piso`,
+            ],
+          },
+          {
+            v: [
+              "FLD médio / mínimo / máximo",
+              `${f1(r.fldMed)} / ${f1(r.fldMin)} / ${f1(r.fldMax)} %`,
+              "",
+            ],
+          },
+          {
+            v: [
+              "FLD no centro",
+              r.fldCentro != null ? `${f1(r.fldCentro)} %` : "—",
+              r.nivel
+                ? `NBR 15575: ${NIVEL_15575[r.nivel]}`
+                : "NBR 15575 não se aplica",
+            ],
+            cor: [
+              "",
+              "",
+              r.nivel === "-" ? "#c92a2a" : r.nivel ? "#0b7a3e" : "#555",
+            ],
+          },
+          {
+            v: [
+              "Área com FLD ≥ 2 %",
+              `${f0(r.acima2 * 100)} %`,
+              "da malha do plano de trabalho",
+            ],
+          },
+          {
+            v: [
+              "Iluminância média",
+              `≈ ${f0((r.fldMed * pn.eExt) / 100)} lx`,
+              `com ${f0(pn.eExt)} lx externos (céu encoberto)`,
+            ],
+          },
+        ],
+      );
+      q.t(M + 4, yy + 5, "▬ janela", 2.3, `fill="#1971c2"`);
+      rodape(q, d);
+      pages.push(q.svg());
+    }
   }
   return pages;
 }
