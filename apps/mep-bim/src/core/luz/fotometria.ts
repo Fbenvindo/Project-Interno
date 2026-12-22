@@ -32,6 +32,11 @@ export interface Fotometria {
   g: number[];
   /** Intensidade (cd) por plano C (linha) e ângulo γ (coluna). */
   cd: number[][];
+  /**
+   * Área luminosa (m): comprimento ao longo do plano C90, largura ao longo do C0 (0 = circular,
+   * com diâmetro = comprimento) e altura. Ausente em arquivos sem as dimensões (UGR estimado).
+   */
+  area?: { comprimento: number; largura: number; altura: number };
 }
 
 const num = (s: string) => Number(s.replace(",", "."));
@@ -73,10 +78,10 @@ export function lerIes(texto: string, arquivo = "luminaria.ies"): Fotometria {
   const nV = next();
   const nH = next();
   const tipo = next();
-  next(); // unidade
-  next();
-  next();
-  next(); // dimensões
+  const unidade = next(); // 1 = pés, 2 = metros
+  const larg = next();
+  const comp = next();
+  const alt = next();
   const fatorReator = next();
   next(); // fator fotométrico (reservado)
   const watts = next();
@@ -98,10 +103,56 @@ export function lerIes(texto: string, arquivo = "luminaria.ies"): Fotometria {
     fluxoLampadas: lmLamp > 0 ? nLamp * lmLamp : 0,
     fluxo: 0,
     ...normalizar(simetria, c, g, cd),
+    area: areaIes(unidade, larg, comp, alt),
   };
   fot.fluxo = Math.round(fluxoTotal(fot));
   fot.id = idDe(fot);
   return fot;
+}
+
+function areaLdt(comp: number, larg: number, alt: number): Fotometria["area"] {
+  if (!(comp > 0)) return undefined;
+  return {
+    comprimento: comp / 1000,
+    largura: Math.max(0, larg) / 1000,
+    altura: Math.max(0, alt) / 1000,
+  };
+}
+
+/** Área projetada (m²) da abertura luminosa vista na direção (C, γ) em graus. */
+export function areaProjetada(f: Fotometria, C: number, gama: number): number {
+  const a = f.area ?? { comprimento: 0.3, largura: 0.3, altura: 0 };
+  const g = (gama * Math.PI) / 180;
+  const c = (C * Math.PI) / 180;
+  const cg = Math.abs(Math.cos(g));
+  const sg = Math.abs(Math.sin(g));
+  if (!a.largura) {
+    const d = a.comprimento;
+    return (Math.PI * d * d * cg) / 4 + d * a.altura * sg;
+  }
+  // Base l × w; faces laterais l × h (normal no plano C0) e w × h (normal no plano C90).
+  return (
+    a.comprimento * a.largura * cg +
+    a.comprimento * a.altura * sg * Math.abs(Math.cos(c)) +
+    a.largura * a.altura * sg * Math.abs(Math.sin(c))
+  );
+}
+
+/** Abertura luminosa do IES: medida negativa = circular (LM-63-2002). */
+function areaIes(
+  unidade: number,
+  larg: number,
+  comp: number,
+  alt: number,
+): Fotometria["area"] {
+  const k = unidade === 1 ? 0.3048 : 1;
+  const w = Math.abs(larg) * k;
+  const l = Math.abs(comp) * k;
+  const h = Math.abs(alt) * k;
+  if (!(w > 0 || l > 0)) return undefined;
+  if (larg < 0 || comp < 0 || !w || !l)
+    return { comprimento: Math.max(w, l), largura: 0, altura: h };
+  return { comprimento: l, largura: w, altura: h };
 }
 
 function simetriaIes(c: number[]): Simetria {
@@ -124,6 +175,11 @@ export function lerLdt(texto: string, arquivo = "luminaria.ldt"): Fotometria {
   if (!(mc > 0 && ng > 0) || isym < 0 || isym > 4)
     throw new Error(`${arquivo}: não é um arquivo EULUMDAT válido.`);
   const conv = num(at(24)) || 1;
+  // Área luminosa (mm): comprimento/diâmetro, largura (0 = circular), alturas C0/C90/C180/C270.
+  const l16 = () => num(at(16)) || 0;
+  const l17 = () => num(at(17)) || 0;
+  const alturasLdt = () =>
+    [18, 19, 20, 21].map((k) => num(at(k)) || 0).reduce((a, b) => a + b, 0) / 4;
   const n = num(at(26));
   let linha = 27;
   const lampadas: { fluxo: number; w: number }[] = [];
@@ -177,6 +233,7 @@ export function lerLdt(texto: string, arquivo = "luminaria.ldt"): Fotometria {
     fluxoLampadas: phi,
     fluxo: 0,
     ...normalizar(simetria, c, g, vals),
+    area: areaLdt(l16(), l17(), alturasLdt()),
   };
   fot.fluxo = Math.round(fluxoTotal(fot));
   fot.id = idDe(fot);

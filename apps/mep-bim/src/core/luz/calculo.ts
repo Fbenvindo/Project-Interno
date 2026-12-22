@@ -26,6 +26,8 @@ export interface AmbienteLuz {
   lux?: number;
   /** Uniformidade pedida (Emín/Emédia). */
   u0?: number;
+  /** Limite de UGR (null = sem exigência). */
+  ugr?: number | null;
   /** Altura do plano de trabalho (m). */
   plano?: number;
 }
@@ -64,36 +66,43 @@ export function requisitoDoAmbiente(nome: string): {
   lux: number;
   u0: number;
   fonte: string;
+  /** Limite de UGR (EN 12464-1); null = sem exigência (residências). */
+  ugr: number | null;
 } {
   const t = norm(nome);
-  const r = (lux: number, u0: number, fonte: string) => ({ lux, u0, fonte });
+  const r = (lux: number, u0: number, fonte: string, ugr: number | null) => ({
+    lux,
+    u0,
+    fonte,
+    ugr,
+  });
   if (/reuniao|meeting|escritorio|office|estacao de trabalho|coworking/.test(t))
-    return r(500, 0.6, "Escritórios");
+    return r(500, 0.6, "Escritórios", 19);
   if (/sala de aula|\baula\b|classe/.test(t))
-    return r(300, 0.6, "Salas de aula");
-  if (/laborat/.test(t)) return r(500, 0.6, "Laboratórios");
+    return r(300, 0.6, "Salas de aula", 19);
+  if (/laborat/.test(t)) return r(500, 0.6, "Laboratórios", 19);
   if (/cozinha industrial|cozinha restaurante|cocção|coccao|preparo/.test(t))
-    return r(500, 0.6, "Cozinhas (restaurante)");
-  if (/recepcao|atendimento|balcao/.test(t)) return r(300, 0.6, "Recepção");
-  if (/loja|venda|varejo|showroom/.test(t)) return r(300, 0.4, "Lojas");
+    return r(500, 0.6, "Cozinhas (restaurante)", 22);
+  if (/recepcao|atendimento|balcao/.test(t)) return r(300, 0.6, "Recepção", 22);
+  if (/loja|venda|varejo|showroom/.test(t)) return r(300, 0.4, "Lojas", 22);
   if (/restaurante|refeit|salao|cantina/.test(t))
-    return r(200, 0.4, "Restaurantes e refeitórios");
+    return r(200, 0.4, "Restaurantes e refeitórios", 22);
   if (/circula|corredor|\bhall\b|passagem|galeria/.test(t))
-    return r(100, 0.4, "Circulação");
-  if (/escada/.test(t)) return r(150, 0.4, "Escadas");
+    return r(100, 0.4, "Circulação", 28);
+  if (/escada/.test(t)) return r(150, 0.4, "Escadas", 25);
   if (/banh|\bwc\b|sanit|lavabo|vestiar|ducha/.test(t))
-    return r(200, 0.4, "Sanitários e vestiários");
-  if (/garagem|estaciona/.test(t)) return r(75, 0.4, "Garagens");
+    return r(200, 0.4, "Sanitários e vestiários", 25);
+  if (/garagem|estaciona/.test(t)) return r(75, 0.4, "Garagens", 25);
   if (/deposito|almox|\bdml\b|estoque|arquivo morto/.test(t))
-    return r(100, 0.4, "Depósitos");
+    return r(100, 0.4, "Depósitos", 25);
   if (/tecnica|maquinas|\bqgbt\b|\bshaft\b|gerador/.test(t))
-    return r(200, 0.4, "Salas técnicas");
-  if (/cozinha|copa/.test(t)) return r(300, 0.4, "Cozinhas (residência)");
-  if (/area de servico|lavanderia/.test(t)) return r(200, 0.4, "Serviço");
-  if (/quarto|dormit|suite/.test(t)) return r(150, 0.4, "Dormitórios");
+    return r(200, 0.4, "Salas técnicas", 25);
+  if (/cozinha|copa/.test(t)) return r(300, 0.4, "Cozinhas (residência)", null);
+  if (/area de servico|lavanderia/.test(t)) return r(200, 0.4, "Serviço", null);
+  if (/quarto|dormit|suite/.test(t)) return r(150, 0.4, "Dormitórios", null);
   if (/sala|estar|jantar|living|home/.test(t))
-    return r(150, 0.4, "Salas (residência)");
-  return r(300, 0.4, "Geral");
+    return r(150, 0.4, "Salas (residência)", null);
+  return r(300, 0.4, "Geral", 22);
 }
 
 /** Luminária pronta para o cálculo: posição e eixos na planta do projeto (m). */
@@ -203,14 +212,23 @@ export interface ResultadoAmbiente {
   luminarias: number;
   potencia: number;
   wm2: number;
-  req: { lux: number; u0: number; fonte: string };
+  req: { lux: number; u0: number; fonte: string; ugr: number | null };
   atende: boolean;
   /** Luminárias do tipo mais usado que dariam a iluminância pedida (null = sem luminárias). */
   sugeridas: number | null;
   /** rapido: reflexão média; radiosidade: reflexões entre as superfícies e obstáculos. */
   metodo: "rapido" | "radiosidade";
   /** Superfícies do ambiente com a iluminância de cada parte (só na radiosidade). */
-  patches?: { tipo: "piso" | "teto" | "parede"; cantos: Vec3[]; e: number }[];
+  patches?: {
+    tipo: "piso" | "teto" | "parede";
+    cantos: Vec3[];
+    /** Centro e normal para dentro do ambiente, refletância. */
+    c: Vec3;
+    n: Vec3;
+    rho: number;
+    area: number;
+    e: number;
+  }[];
 }
 
 /** Passo da malha pela maior dimensão do ambiente (EN 12464-1): p = 0,2 · 5^log10(d). */
@@ -272,7 +290,7 @@ function semFaixa(poly: P2[], passo: number): P2[] {
 /** Dados comuns do cálculo de um ambiente: pedido, plano de trabalho, luminárias e malha. */
 export interface PreparoAmbiente {
   space: Space;
-  req: { lux: number; u0: number; fonte: string };
+  req: { lux: number; u0: number; fonte: string; ugr: number | null };
   piso: number;
   alto: number;
   zPlano: number;
@@ -295,6 +313,7 @@ export function prepararAmbiente(
     lux: amb.lux ?? sug.lux,
     u0: amb.u0 ?? sug.u0,
     fonte: amb.lux != null ? "Informada" : sug.fonte,
+    ugr: amb.ugr !== undefined ? amb.ugr : sug.ugr,
   };
   const zPlano = piso + (amb.plano ?? cfg.plano);
   // Só as luminárias do ambiente (as paredes barram as de fora): pelo pavimento quando os dois
