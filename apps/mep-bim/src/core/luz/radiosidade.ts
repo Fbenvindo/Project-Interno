@@ -414,6 +414,10 @@ export function calcularRadiosidade(
     patches.map((p, i) => ({
       tipo: p.tipo,
       cantos: p.cantos,
+      c: p.c,
+      n: p.n,
+      rho: p.rho,
+      area: p.area,
       e: e[i] * cfg.fm,
     })),
   );

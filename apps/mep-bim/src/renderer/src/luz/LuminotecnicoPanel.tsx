@@ -10,6 +10,7 @@ import {
   ESCALA_LUX,
   fontesDeLuz,
   PARAM_FOTOMETRIA,
+  prepararAmbiente,
   requisitoDoAmbiente,
   type Luminotecnica,
   type ResultadoAmbiente,
@@ -26,6 +27,8 @@ import {
   quadsDoMapa,
   type SuperficiesMapa,
 } from "../../../core/luz/radiosidade";
+import { memorialSvg } from "../../../core/luz/memorial";
+import { calcularUgr } from "../../../core/luz/ugr";
 import type { Prim } from "../../../core/plan/drawing";
 import type { PlacedPoint } from "../../../core/points";
 import { centroid, spaceLabel } from "../../../core/spaces";
@@ -37,6 +40,7 @@ import type {
   RespostaRadiosidade,
 } from "./radiosidadeWorker";
 import type { PointsStore } from "../locacao/usePointsStore";
+import { savePdf } from "../platform";
 import type { PlanTool } from "../planta/planTool";
 
 interface Props {
@@ -93,6 +97,11 @@ const f2 = (v: number) =>
     maximumFractionDigits: 2,
   });
 const num = (s: string) => Number(s.replace(",", "."));
+const f1 = (v: number) =>
+  v.toLocaleString("pt-BR", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
 
 /** Luminárias do pavimento agrupadas por elemento do app e potência. */
 interface TipoLum {
@@ -268,6 +277,60 @@ export function LuminotecnicoPanel({
     () => rapidos.map((r) => rad.porId[r.space.globalId] ?? r),
     [rapidos, rad],
   );
+  // UGR de cada ambiente (com as luminárias dele) e a situação final (Em, U0 e UGR).
+  const ugrs = useMemo(
+    () =>
+      resultados.map((r) => {
+        const dentro = prepararAmbiente(r.space, fontes, cfg, r.piso).dentro;
+        return {
+          dentro,
+          ugr: r.luminarias ? calcularUgr(r, dentro, cfg) : null,
+        };
+      }),
+    [resultados, fontes, cfg],
+  );
+  const situacao = (i: number): { txt: string; ok: boolean } | null => {
+    const r = resultados[i];
+    if (!r.luminarias) return null;
+    const u = ugrs[i].ugr?.max;
+    if (r.eMed < r.req.lux)
+      return { txt: `≈ ${r.sugeridas} lum. para ${r.req.lux} lx`, ok: false };
+    if (r.u0 < r.req.u0 - 1e-9) return { txt: "Uniformidade baixa", ok: false };
+    if (r.req.ugr != null && u != null && u > r.req.ugr + 1e-9)
+      return { txt: "Ofuscamento acima do limite", ok: false };
+    return { txt: "Atende", ok: true };
+  };
+  const [gerando, setGerando] = useState(false);
+  const memorial = async () => {
+    setGerando(true);
+    try {
+      const pages = memorialSvg({
+        projeto: store.stamp?.empreendimento || "",
+        pavimento: storey,
+        data: new Date().toLocaleDateString("pt-BR"),
+        autor: store.stamp?.responsavel,
+        cfg,
+        ambientes: resultados.map((r, i) => ({
+          r,
+          ugr: ugrs[i].ugr,
+          fontes: ugrs[i].dentro,
+        })),
+        tipos: tipos.map((t) => ({
+          label: t.label,
+          qtd: t.ids.length,
+          fot: cfg.fotometrias.find((f) => f.id === t.fot) ?? null,
+        })),
+      });
+      await savePdf({
+        defaultName: `Memorial luminotecnico - ${storey}.pdf`,
+        svg: pages.join(""),
+        widthMm: 210,
+        heightMm: 297,
+      });
+    } finally {
+      setGerando(false);
+    }
+  };
   const nObstaculos = useMemo(() => {
     const ids = new Set<number>();
     for (const r of resultados) {
@@ -390,7 +453,10 @@ export function LuminotecnicoPanel({
       fotometrias: c.fotometrias.filter((f) => f.id !== id),
     }));
 
-  const setAmb = (gid: string, patch: { lux?: number; u0?: number }) =>
+  const setAmb = (
+    gid: string,
+    patch: { lux?: number; u0?: number; ugr?: number },
+  ) =>
     set((c) => {
       const cur = { ...(c.ambientes[gid] ?? {}), ...patch };
       for (const k of Object.keys(cur) as (keyof typeof cur)[])
@@ -450,7 +516,7 @@ export function LuminotecnicoPanel({
         text: `Em ${f0(r.eMed)} lx · U0 ${f2(r.u0)}`,
         height: 0.22,
         anchor: "middle",
-        color: r.atende ? "#0b7a3e" : "#c92a2a",
+        color: situacao(resultados.indexOf(r))?.ok ? "#0b7a3e" : "#c92a2a",
         weight: 0.25,
         layer: "PREVIEW",
       });
@@ -477,10 +543,11 @@ export function LuminotecnicoPanel({
       <h2>Cálculo luminotécnico</h2>
       <p className="muted small">
         Carregue os arquivos IES ou LDT dos fabricantes, escolha a fotometria de
-        cada tipo de luminária e veja a iluminância de cada ambiente: luz direta
-        ponto a ponto no plano de trabalho pela curva do arquivo, mais a parcela
-        refletida pelas superfícies, com o fator de manutenção. É uma estimativa
-        de projeto: confira no DIALux ou no Relux antes de emitir.
+        cada tipo de luminária e veja a iluminância e o ofuscamento (UGR) de
+        cada ambiente, com memorial em PDF: luz direta ponto a ponto no plano de
+        trabalho pela curva do arquivo, mais a parcela refletida pelas
+        superfícies, com o fator de manutenção. É uma estimativa de projeto:
+        confira no DIALux ou no Relux antes de emitir.
       </p>
 
       <section className="card">
@@ -663,6 +730,20 @@ export function LuminotecnicoPanel({
           >
             {mapa3d ? "Ocultar mapa 3D" : "Mapa em 3D"}
           </button>
+          <button
+            className="btn"
+            disabled={
+              gerando || rad.faltam > 0 || !resultados.some((r) => r.luminarias)
+            }
+            title={
+              rad.faltam > 0
+                ? "Aguarde o cálculo completo"
+                : "Memorial de cálculo em PDF (A4): parâmetros, luminárias, resumo e mapa de cada ambiente"
+            }
+            onClick={() => void memorial()}
+          >
+            {gerando ? "Gerando…" : "Memorial em PDF"}
+          </button>
         </div>
         {mapa3d && (
           <div className="lt-sup small">
@@ -711,24 +792,19 @@ export function LuminotecnicoPanel({
         )}
         {espacos.length > 0 && (
           <div className="lt-lista">
-            {resultados.map((r) => {
+            {resultados.map((r, i) => {
               const gid = r.space.globalId;
+              const st = situacao(i);
+              const ugr = ugrs[i].ugr;
               const sug = requisitoDoAmbiente(r.space.name || r.space.number);
               const amb = cfg.ambientes[gid] ?? {};
-              const estado = !r.luminarias
-                ? null
-                : r.atende
-                  ? "Atende"
-                  : r.eMed < r.req.lux
-                    ? `≈ ${r.sugeridas} lum. para ${r.req.lux} lx`
-                    : "Uniformidade baixa";
               return (
                 <div key={gid} className="lt-item small">
                   <div className="lt-linha">
                     <strong className="grow">{spaceLabel(r.space)}</strong>
-                    {estado && (
-                      <span className={r.atende ? "ok-text" : "fail-text"}>
-                        {estado}
+                    {st && (
+                      <span className={st.ok ? "ok-text" : "fail-text"}>
+                        {st.txt}
                       </span>
                     )}
                   </div>
@@ -772,6 +848,28 @@ export function LuminotecnicoPanel({
                         })
                       }
                     />
+                    <span>
+                      · UGR{" "}
+                      <b>
+                        {ugr?.max != null ? f1(ugr.max) : "—"}
+                        {ugr?.estimado ? "*" : ""}
+                      </b>{" "}
+                      de
+                    </span>
+                    <input
+                      className="lt-lux"
+                      key={`g${amb.ugr ?? ""}`}
+                      defaultValue={amb.ugr ?? ""}
+                      placeholder={sug.ugr != null ? String(sug.ugr) : "—"}
+                      title="Limite de UGR (EN 12464-1); vazio = o sugerido pelo ambiente"
+                      onBlur={(e) =>
+                        setAmb(gid, {
+                          ugr: e.target.value.trim()
+                            ? num(e.target.value)
+                            : undefined,
+                        })
+                      }
+                    />
                   </div>
                 </div>
               );
@@ -782,7 +880,9 @@ export function LuminotecnicoPanel({
           Iluminância pedida sugerida pelo nome do ambiente (NBR ISO/CIE
           8995-1); troque quando o projeto pedir outra. Malha no plano de
           trabalho com o passo da EN 12464-1, sem a faixa de 0,5 m junto às
-          paredes; só contam as luminárias dentro do ambiente.
+          paredes; só contam as luminárias dentro do ambiente. UGR pela CIE 117
+          com observadores sentados junto às paredes e no centro; * = área
+          luminosa estimada (o arquivo não traz as dimensões).
         </p>
       </section>
     </div>
