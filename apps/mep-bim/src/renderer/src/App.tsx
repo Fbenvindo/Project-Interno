@@ -12,6 +12,7 @@ import { clearPlanBases, enablePlanBaseStore, loadPlanBases } from "./planta/pla
 import { idsSubstituidos } from "../../core/hidr/substituicao";
 import { ifcSubstituidos } from "../../core/eletricaExterna";
 import { ExternosPanel } from "./externos/ExternosPanel";
+import { LuminotecnicoPanel } from "./luz/LuminotecnicoPanel";
 import type { PlanTool } from "./planta/planTool";
 import { PecasArquitetura } from "./locacao/PecasArquitetura";
 import { addToRule, annotationOn, setAnnotation, clearHidden, elementKey, ghostIds, hasIsolate, hiddenIds, isolateRule, lockedIds, MODEL_HOST, MODEL_PROJECT, toggleRule, type HideRules } from "../../core/visibility";
@@ -184,7 +185,8 @@ const TOOL_HINT: Record<ToolSpec["kind"], string> = {
   desenho: "Siga as instruções sobre a planta · Enter conclui · Esc cancela",
   gestao: "Codificação ISO 19650, revisões, estados e emissões (GRD) das folhas e dos modelos",
   fundos: "Plantas DWG/DXF de fundo por pavimento: camadas visíveis, camadas de parede (encaixe), posição e unidade",
-  externos: "Tomadas, interruptores e força de IFC e DWG externos trocados pelos elementos do app",
+  externos: "Tomadas, interruptores, força e luminárias de IFC e DWG externos trocados pelos elementos do app",
+  luminotecnico: "Iluminância por ambiente com os arquivos IES/LDT dos fabricantes",
   arq: "Desenhe na planta (encaixe e ortogonal valem) · Enter ou botão direito termina · Esc volta a Selecionar",
 };
 
@@ -1446,7 +1448,7 @@ export function App() {
       const cur = modelRef.current;
       if (!store.base || !cur) return;
       const base: DwgBase = { ...store.base, pavimentos: [...store.base.pavimentos, { name, elevation }].sort((a, b) => a.elevation - b.elevation) };
-      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, basePoint: store.basePoint, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures, eletricaExterna: store.eletricaExterna }, cur.coordinates, fileName);
+      const snapshot = serializeProject({ points: store.stored.points, runs: store.stored.runs, circuits: store.circuits, program: store.program, links: store.links, georef: store.georef, drafts: store.drafts, views: store.views, sheets: store.sheets, disciplines: store.disciplines, choices: store.choices, installSettings: store.installSettings, profile: store.profile, visibility: store.visibility, doors: store.doors, arch: store.arch, cde: store.cde, underlays: store.underlays, base, basePoint: store.basePoint, groups: store.stored.groups, floorMap: store.floorMap, stamp: store.stamp, spaceZones: store.spaceZones, archFixtures: store.archFixtures, eletricaExterna: store.eletricaExterna, luminotecnica: store.luminotecnica }, cur.coordinates, fileName);
       const pf = projectFile;
       const m = await openFile({ name: baseIfcName(base), path: null, data: new TextEncoder().encode(baseIfc(base)) }, { skipConfirm: true });
       if (!m) throw new Error("Não foi possível refazer o modelo base.");
@@ -2214,7 +2216,7 @@ export function App() {
     setTimeout(() => setFitSignal((n) => n + 1), 120);
   }, []);
   const [extTool, setExtTool] = useState<PlanTool | null>(null);
-  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" ? extTool : null;
+  const planTool = tool.kind === "desenho" ? draft.tool : tool.kind === "arq" ? archTool : tool.kind === "fundos" ? baseTool : tool.kind === "externos" || tool.kind === "luminotecnico" ? extTool : null;
 
   // Medição no 3D: cliques no modelo (com encaixe), Enter ou duplo clique encerra.
   const measuring3d = tool.kind === "desenho" && isMeasureCmd(tool.cmd) && view === "3d";
@@ -2817,6 +2819,8 @@ export function App() {
             teto={resolveCeiling ? (d, x, z, f) => resolveCeiling(d, DEFAULT_CEILING, x, z, f) : undefined}
           />
         );
+      case "luminotecnico":
+        return <LuminotecnicoPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} onSelectPoints={selectPoints} elements={allElements} viewer={viewer} onVer3D={() => setView("3d")} />;
       case "fundos":
         return (
           <FundosPanel
