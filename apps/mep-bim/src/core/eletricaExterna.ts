@@ -14,6 +14,7 @@ import {
   type UnderlayInsert,
 } from "./dxf/underlay";
 import type { ComponentDef } from "./library";
+import { DEFAULT_CEILING, elevationFor, type CeilingMount } from "./placement";
 import type { CoordinateSystem } from "./math";
 import type { P2 } from "./plan/section";
 import {
@@ -44,6 +45,8 @@ export interface GrupoExterno {
   componentId: string | null;
   /** Altura de montagem (mm); null = a do elemento no IFC ou a padrão do elemento do app. */
   altura: number | null;
+  /** Potência de cada item do grupo (W); null = a da nota, do atributo, do nome ou a padrão. */
+  potencia?: number | null;
   simbolo?: SimboloRecortado;
   /** Miniatura: polilinhas (x, y) locais em m, centradas. */
   miniatura?: number[][];
@@ -113,6 +116,8 @@ const IFC_ELETRICOS = new Set([
   "IFCELECTRICAPPLIANCE",
   "IFCJUNCTIONBOX",
   "IFCELECTRICDISTRIBUTIONBOARD",
+  "IFCLIGHTFIXTURE",
+  "IFCLAMP",
 ]);
 const IFC_GENERICOS = new Set([
   "IFCFLOWTERMINAL",
@@ -124,8 +129,12 @@ const IFC_GENERICOS = new Set([
 ]);
 const SEM_ENERGIA =
   /\bdados\b|rj ?45|telefon|\btv\b|antena|logica|\bdata\b|cftv|interfone|\bsom\b/;
-const PALAVRA_ELETRICA =
-  /tomada|interruptor|socket|outlet|receptacle|switch|\btu[ge]\b|ponto de forca|forca|quadro de distribuicao|\bqd[a-z]?\b|disjuntor/;
+/** Luminárias (nome do tipo no IFC ou do bloco no DWG). */
+const PALAVRA_LUMINARIA =
+  /lumin|\blum[_\s\d-]|light ?fixture|\blamp|lampada|down ?light|\bspots?\b|plafon|pendente|arandela|balizador|fita (de )?led|perfil (de )?led|\bled\b|refletor|projetor|emergencia|lustre|ponto de luz/;
+const PALAVRA_ELETRICA = new RegExp(
+  `tomada|interruptor|socket|outlet|receptacle|switch|\\btu[ge]\\b|ponto de forca|forca|quadro de distribuicao|\\bqd[a-z]?\\b|disjuntor|${PALAVRA_LUMINARIA.source}`,
+);
 
 /** Nome do tipo usado no agrupamento. */
 const tipoDe = (
@@ -169,12 +178,23 @@ export function ocorrenciasIfc(
     ];
     const q = cs.worldToIfc(c);
     const floor = levelBelow(levels, c[1]);
+    // Peças alongadas (luminárias lineares): o eixo maior na planta dá a rotação.
+    const q1 = cs.worldToIfc([e.bbox.max[0], c[1], c[2]]);
+    const q2 = cs.worldToIfc([c[0], c[1], e.bbox.max[2]]);
+    const ax = Math.hypot(q1[0] - q[0], q1[1] - q[1]);
+    const az = Math.hypot(q2[0] - q[0], q2[1] - q[1]);
+    const rot =
+      az > ax * 1.5
+        ? Math.atan2(q2[1] - q[1], q2[0] - q[0])
+        : ax > az * 1.5
+          ? Math.atan2(q1[1] - q[1], q1[0] - q[0])
+          : 0;
     out.push({
       key: e.globalId,
       grupo: `ifc:${e.ifcType}|${tipoDe(e)}`,
       origem: "ifc",
       centro: [q[0], q[1]],
-      rot: 0,
+      rot: r3(rot),
       storey: storeyAt(floor + 0.01, levels) ?? e.storey,
       alturaIfc: Math.round(((c[1] - floor) * 1000) / 10) * 10,
       elemento: e.expressID,
@@ -196,6 +216,8 @@ const IFC_LABEL: Record<string, string> = {
   IFCELECTRICAPPLIANCE: "Equipamento elétrico",
   IFCJUNCTIONBOX: "Caixa de passagem",
   IFCELECTRICDISTRIBUTIONBOARD: "Quadro",
+  IFCLIGHTFIXTURE: "Luminária",
+  IFCLAMP: "Lâmpada",
 };
 
 /** Nome legível do grupo. */
@@ -239,8 +261,8 @@ export function nomeBloco(nome: string): string {
   return (m ? m[1] : nome).trim();
 }
 
-/** Maior lado de um bloco que ainda é símbolo de ponto (m); maiores são mobiliário, xref, carimbo. */
-const LADO_MAX_PONTO = 1.2;
+/** Maior lado de um bloco que ainda é símbolo de ponto ou luminária (m); maiores são xref, carimbo. */
+const LADO_MAX_PONTO = 2.5;
 
 const NAO_ELETRICO =
   /agua|esgoto|afria|aquente|agsto|hidr|sanit|\bgas\b|dreno|ralo|registro|cadeira|mesa|sofa|porta|janela|\bdoor|window|chair|table|guarda-corpo|parede/;
@@ -907,6 +929,15 @@ export function sugerirElemento(nome: string): string | null {
     if (/bipolar/.test(t)) return "interruptor-bipolar";
     return "interruptor-simples";
   }
+  if (/^ifc:ifc(lightfixture|lamp)/.test(t) || PALAVRA_LUMINARIA.test(t)) {
+    if (/emergencia|emergency|\bbloco autonomo/.test(t)) return "emergencia";
+    if (/arandela|wall ?light|balizador/.test(t)) return "arandela";
+    if (/linear|perfil|fita|tubular|calha|\b1[,.]?2\s?m\b|1200/.test(t))
+      return "lum-linear-1200";
+    if (/embutir|recessed|painel|panel|600\s?x\s?600|60\s?x\s?60|625/.test(t))
+      return "lum-embutir-6060";
+    return "lum-sobrepor-300";
+  }
   if (
     /\btue\b|forca|\bpf\b|ar[\s-]?cond|chuveiro|industrial|20\s?a\b|32\s?a\b/.test(
       t,
@@ -928,9 +959,47 @@ export function sugerirElemento(nome: string): string | null {
 
 // ---- Plano e criação dos pontos -----------------------------------------------------------------
 
+/** Potência escrita no nome do tipo ("Downlight LED 12W", "Painel 40 W"), em W. */
+export function potenciaDoNome(nome: string): number | null {
+  const m = /(\d+(?:[.,]\d+)?)\s*(k?)w\b/i.exec(nome);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")) * (m[2] ? 1000 : 1);
+  return v > 0 ? Math.round(v * 10) / 10 : null;
+}
+
+/** Potência num atributo do bloco (POT, POTENCIA, POWER, W). */
+export function potenciaDosAtributos(
+  attribs: Record<string, string> | undefined,
+): number | null {
+  if (!attribs) return null;
+  for (const [k, v] of Object.entries(attribs)) {
+    if (!/^(pot|potencia|potência|power|w|watts?)$/i.test(k.trim())) continue;
+    const p = potenciaDoNome(/w\b/i.test(v) ? v : `${v} W`);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** Potência do item: a do grupo, da nota, do atributo ou do nome do tipo (W); null = a padrão. */
+export function potenciaDe(
+  o: Ocorrencia,
+  g: Pick<GrupoExterno, "potencia" | "nome">,
+): number | null {
+  return (
+    g.potencia ??
+    o.nota?.potencia ??
+    potenciaDosAtributos(o.attribs) ??
+    potenciaDoNome(g.nome)
+  );
+}
+
 export interface PlanoExterno {
   ocorrencia: Ocorrencia;
   def: ComponentDef;
+  /** Potência do item (W), quando vier do grupo, da nota, do atributo ou do nome. */
+  potencia?: number;
+  /** Itens de teto: referência no forro. */
+  ceiling?: CeilingMount;
   situacao: "nova" | "mantida" | "movida";
   position: Vec3;
   rotation: number;
@@ -1049,6 +1118,8 @@ export function planejarExternos(
   levels: StoreyLevel[],
   cs: CoordinateSystem,
   paredes: (storey: string | null) => [P2, P2][],
+  /** Plano de referência (Y da cena) de um item de teto: face do forro ou da laje no modelo. */
+  teto?: (def: ComponentDef, x: number, z: number, floorY: number) => number,
 ): {
   planos: PlanoExterno[];
   removidas: { key: string; vinculo: VinculoExterno }[];
@@ -1091,7 +1162,30 @@ export function planejarExternos(
       }
     }
     const w = cs.ifcToWorld([centro[0], centro[1], 0]);
-    const y = def.mounting === "teto" ? refLevel : refLevel + h / 1000;
+    let y = refLevel + h / 1000;
+    let height = def.mounting === "parede" ? h : def.defaultHeight;
+    let ref = refLevel;
+    let ceiling: CeilingMount | undefined;
+    if (def.mounting === "teto") {
+      // Teto: no forro (ou laje) do modelo; a altura da tabela é o afastamento abaixo dele.
+      ceiling = { ...DEFAULT_CEILING };
+      ref =
+        teto?.(def, w[0], w[2], refLevel) ??
+        refLevel + DEFAULT_CEILING.level / 1000;
+      const doIfc =
+        o.origem === "ifc" && o.alturaIfc != null
+          ? Math.max(
+              0,
+              Math.round(
+                (ref - refLevel - o.alturaIfc / 1000 - def.size[2] / 2000) *
+                  100,
+              ) * 10,
+            )
+          : null;
+      height = g.altura ?? doIfc ?? def.defaultHeight;
+      y = elevationFor(def, ref, height);
+    } else if (def.mounting === "piso") y = refLevel + h / 1000;
+    const potencia = potenciaDe(o, g);
     const old = estado.vinculos[o.key];
     planos.push({
       ocorrencia: o,
@@ -1104,10 +1198,12 @@ export function planejarExternos(
           : "mantida",
       position: [w[0], y, w[2]],
       rotation,
-      height: def.mounting === "parede" ? h : def.defaultHeight,
-      refLevel,
+      height,
+      refLevel: ref,
       storey: o.storey,
       naParede,
+      ...(potencia ? { potencia } : {}),
+      ...(ceiling ? { ceiling } : {}),
     });
   }
   const removidas = Object.entries(estado.vinculos)
@@ -1158,10 +1254,14 @@ export function criarPontosExternos(
       params: {
         ...defaultParams(def),
         ...paramsDaNota(def, pl.ocorrencia.nota),
+        ...(pl.potencia && def.params.some((x) => x.name === "Potência")
+          ? { Potência: pl.potencia }
+          : {}),
         ...(extra?.(pl) ?? {}),
         [PARAM_ORIGEM_EXTERNA]: pl.ocorrencia.key,
       },
       ...(asm ? { assembly: asm } : {}),
+      ...(pl.ceiling ? { ceiling: pl.ceiling } : {}),
     };
     all.push(p);
     pontos.push(p);

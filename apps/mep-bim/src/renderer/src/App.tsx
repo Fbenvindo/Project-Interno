@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DISCIPLINE_BY_ID, DISCIPLINES, getTypeLabel } from "../../core/disciplines";
 import { COMPONENT_BY_ID } from "../../core/library";
+import { DEFAULT_CEILING } from "../../core/placement";
 import { pointProperties, pointToElement, type PlacedPoint } from "../../core/points";
 import type { Circuit } from "../../core/circuits";
 import type { Discipline, ElementInfo, Vec3 } from "../../core/types";
@@ -2813,6 +2814,7 @@ export function App() {
             onTool={setExtTool}
             onMessage={files.setMessage}
             onSelectPoints={selectPoints}
+            teto={resolveCeiling ? (d, x, z, f) => resolveCeiling(d, DEFAULT_CEILING, x, z, f) : undefined}
           />
         );
       case "fundos":
