@@ -42,7 +42,30 @@ export interface Luminotecnica {
   plano: number;
   /** Por ambiente (GlobalId do IfcSpace). */
   ambientes: Record<string, AmbienteLuz>;
+  /** Luz natural (céu encoberto CIE). */
+  natural: ParametrosNatural;
 }
+
+export interface ParametrosNatural {
+  /** Transmissão luminosa do vidro (0–1). */
+  tau: number;
+  /** Fração de vidro na janela (o resto é caixilho). */
+  vidro: number;
+  /** Fator de manutenção do vidro (sujeira). */
+  sujeira: number;
+  /** Refletância do solo externo. */
+  solo: number;
+  /** Iluminância externa de projeto, céu encoberto (lx). */
+  eExt: number;
+}
+
+export const NATURAL_PADRAO: ParametrosNatural = {
+  tau: 0.7,
+  vidro: 0.8,
+  sujeira: 0.9,
+  solo: 0.2,
+  eExt: 10000,
+};
 
 export const LUMINOTECNICA_PADRAO: Luminotecnica = {
   fotometrias: [],
@@ -50,6 +73,7 @@ export const LUMINOTECNICA_PADRAO: Luminotecnica = {
   refl: { teto: 0.7, paredes: 0.5, piso: 0.2 },
   plano: 0.75,
   ambientes: {},
+  natural: NATURAL_PADRAO,
 };
 
 /** Parâmetro do ponto com o id da fotometria. */
@@ -415,26 +439,37 @@ const CORES = [
   "#e8590c",
   "#c92a2a",
 ];
-/** Cor contínua (r, g, b em 0–1) na mesma escala, para os mapas em 3D. */
-export function corLuxRgb(e: number): [number, number, number] {
+/** Escala de cores do fator de luz diurna (%). */
+export const ESCALA_FLD = [0, 0.5, 1, 1.5, 2, 3, 5, 7.5, 10];
+
+function rgbNaEscala(v: number, escala: number[]): [number, number, number] {
   const hex = (h: string) =>
-    [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-  if (e <= ESCALA_LUX[0]) return hex(CORES[0]) as [number, number, number];
-  for (let i = 0; i < ESCALA_LUX.length - 1; i++)
-    if (e < ESCALA_LUX[i + 1]) {
-      const t = (e - ESCALA_LUX[i]) / (ESCALA_LUX[i + 1] - ESCALA_LUX[i]);
+    [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [
+      number,
+      number,
+      number,
+    ];
+  if (v <= escala[0]) return hex(CORES[0]);
+  for (let i = 0; i < escala.length - 1; i++)
+    if (v < escala[i + 1]) {
+      const t = (v - escala[i]) / (escala[i + 1] - escala[i]);
       const a = hex(CORES[i]);
       const b = hex(CORES[i + 1]);
-      return a.map((v, j) => v + (b[j] - v) * t) as [number, number, number];
+      return a.map((x, j) => x + (b[j] - x) * t) as [number, number, number];
     }
-  return hex(CORES[CORES.length - 1]) as [number, number, number];
+  return hex(CORES[CORES.length - 1]);
 }
-
-export function corLux(e: number): string {
+function corNaEscala(v: number, escala: number[]): string {
   let i = 0;
-  while (i < ESCALA_LUX.length - 1 && e >= ESCALA_LUX[i + 1]) i++;
+  while (i < escala.length - 1 && v >= escala[i + 1]) i++;
   return CORES[i];
 }
+
+/** Cor contínua (r, g, b em 0–1) na mesma escala, para os mapas em 3D. */
+export const corLuxRgb = (e: number) => rgbNaEscala(e, ESCALA_LUX);
+export const corLux = (e: number) => corNaEscala(e, ESCALA_LUX);
+export const corFldRgb = (v: number) => rgbNaEscala(v, ESCALA_FLD);
+export const corFld = (v: number) => corNaEscala(v, ESCALA_FLD);
 
 /** Leitura do estado gravado no projeto (tolerante a campos ausentes). */
 export function lerLuminotecnica(v: unknown): Luminotecnica {
@@ -461,6 +496,13 @@ export function lerLuminotecnica(v: unknown): Luminotecnica {
     plano: n(o.plano, LUMINOTECNICA_PADRAO.plano),
     ambientes:
       o.ambientes && typeof o.ambientes === "object" ? o.ambientes : {},
+    natural: {
+      tau: n(o.natural?.tau, NATURAL_PADRAO.tau),
+      vidro: n(o.natural?.vidro, NATURAL_PADRAO.vidro),
+      sujeira: n(o.natural?.sujeira, NATURAL_PADRAO.sujeira),
+      solo: n(o.natural?.solo, NATURAL_PADRAO.solo),
+      eExt: n(o.natural?.eExt, NATURAL_PADRAO.eExt),
+    },
   };
 }
 
@@ -473,4 +515,7 @@ export const luminotecnicaVazia = (l: Luminotecnica | null | undefined) =>
     l.plano === LUMINOTECNICA_PADRAO.plano &&
     l.refl.teto === LUMINOTECNICA_PADRAO.refl.teto &&
     l.refl.paredes === LUMINOTECNICA_PADRAO.refl.paredes &&
-    l.refl.piso === LUMINOTECNICA_PADRAO.refl.piso);
+    l.refl.piso === LUMINOTECNICA_PADRAO.refl.piso &&
+    (Object.keys(NATURAL_PADRAO) as (keyof ParametrosNatural)[]).every(
+      (k) => (l.natural?.[k] ?? NATURAL_PADRAO[k]) === NATURAL_PADRAO[k],
+    ));

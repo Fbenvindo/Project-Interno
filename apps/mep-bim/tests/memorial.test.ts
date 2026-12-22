@@ -7,7 +7,10 @@ import {
 } from "../src/core/luz/calculo";
 import { lerIes } from "../src/core/luz/fotometria";
 import { memorialSvg } from "../src/core/luz/memorial";
-import { calcularRadiosidade } from "../src/core/luz/radiosidade";
+import {
+  calcularLuzNatural,
+  calcularRadiosidade,
+} from "../src/core/luz/radiosidade";
 import { calcularUgr } from "../src/core/luz/ugr";
 import type { Space } from "../src/core/spaces";
 
@@ -99,5 +102,45 @@ describe("memorial", () => {
     const abre = (pag.match(/<svg/g) ?? []).length;
     expect(abre).toBe(1);
     expect(pag.endsWith("</svg>")).toBe(true);
+  });
+});
+
+describe("memorial com luz natural", () => {
+  it("acrescenta o resumo do FLD e o mapa dos ambientes com janela", () => {
+    const espacos = [sala("A", "Dormitório", 0), sala("B", "Depósito", 6)];
+    const janela = { min: [2, -0.15, 1], max: [4, -0.05, 2.2] } as const;
+    const natural = espacos.map((s) =>
+      calcularLuzNatural(
+        s,
+        LUMINOTECNICA_PADRAO,
+        [{ min: [...janela.min], max: [...janela.max] }],
+        0,
+        [],
+        { maxPatches: 150 },
+      ),
+    );
+    const pages = memorialSvg({
+      projeto: "Casa",
+      pavimento: "Térreo",
+      data: "22/12/2026",
+      cfg: LUMINOTECNICA_PADRAO,
+      ambientes: espacos.map((s) => ({
+        r: calcularRadiosidade(s, [], LUMINOTECNICA_PADRAO, 0, [], {
+          maxPatches: 100,
+        }),
+        ugr: null,
+        fontes: [],
+      })),
+      tipos: [],
+      natural,
+    });
+    // Capa + resumo da luz natural + mapa do dormitório (o depósito não tem janela).
+    expect(pages).toHaveLength(3);
+    expect(pages[1]).toContain("Luz natural");
+    expect(pages[1]).toContain("NBR 15575");
+    expect(pages[1]).toContain("não se aplica");
+    expect(pages[2]).toContain("A Dormitório — luz natural");
+    expect(pages[2]).toContain("FLD em %");
+    expect(pages[2]).toContain("3/3");
   });
 });

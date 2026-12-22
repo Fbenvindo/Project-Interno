@@ -6,7 +6,10 @@ import { COMPONENT_BY_ID } from "../../../core/library";
 import {
   calcularAmbiente,
   corLux,
+  corFld,
+  corFldRgb,
   corLuxRgb,
+  ESCALA_FLD,
   ESCALA_LUX,
   fontesDeLuz,
   PARAM_FOTOMETRIA,
@@ -22,9 +25,12 @@ import {
   type Fotometria,
 } from "../../../core/luz/fotometria";
 import {
+  calcularLuzNatural,
   calcularRadiosidade,
+  janelasDoModelo,
   obstaculosDoModelo,
   quadsDoMapa,
+  type ResultadoNatural,
   type SuperficiesMapa,
 } from "../../../core/luz/radiosidade";
 import { memorialSvg } from "../../../core/luz/memorial";
@@ -55,35 +61,55 @@ interface Props {
   onVer3D: () => void;
 }
 
-// Um worker para o cálculo completo; sem worker (ambiente sem suporte), roda na própria página.
-let worker: Worker | null = null;
+// Um worker por cálculo (luminárias e luz natural, para um não cancelar o outro); sem worker
+// (ambiente sem suporte), roda na própria página.
+const workers: Partial<Record<"art" | "nat", Worker>> = {};
 let semWorker = false;
 const ouvintes = new Set<(m: RespostaRadiosidade) => void>();
 function enviar(p: PedidoRadiosidade) {
-  if (!worker && !semWorker) {
+  const canal = p.janelas ? "nat" : "art";
+  if (!workers[canal] && !semWorker) {
     try {
-      worker = new Worker(new URL("./radiosidadeWorker.ts", import.meta.url), {
+      const w = new Worker(new URL("./radiosidadeWorker.ts", import.meta.url), {
         type: "module",
       });
-      worker.onmessage = (ev: MessageEvent<RespostaRadiosidade>) =>
+      w.onmessage = (ev: MessageEvent<RespostaRadiosidade>) =>
         ouvintes.forEach((f) => f(ev.data));
+      workers[canal] = w;
     } catch {
       semWorker = true;
     }
   }
-  if (worker) return worker.postMessage(p);
+  const w = workers[canal];
+  if (w) return w.postMessage(p);
   let i = 0;
   const passo = () => {
     const t = p.tarefas[i++];
     if (!t) return ouvintes.forEach((f) => f({ id: p.id, tipo: "fim" }));
-    const r = calcularRadiosidade(
-      t.space,
-      p.fontes,
-      p.cfg,
-      t.piso,
-      p.obstaculos,
-    );
-    ouvintes.forEach((f) => f({ id: p.id, tipo: "ambiente", r }));
+    const m: RespostaRadiosidade = p.janelas
+      ? {
+          id: p.id,
+          tipo: "natural",
+          r: calcularLuzNatural(
+            t.space,
+            p.cfg,
+            p.janelas,
+            t.piso,
+            p.obstaculos,
+          ),
+        }
+      : {
+          id: p.id,
+          tipo: "ambiente",
+          r: calcularRadiosidade(
+            t.space,
+            p.fontes,
+            p.cfg,
+            t.piso,
+            p.obstaculos,
+          ),
+        };
+    ouvintes.forEach((f) => f(m));
     setTimeout(passo, 0);
   };
   setTimeout(passo, 0);
@@ -211,13 +237,16 @@ export function LuminotecnicoPanel({
         const nivel = model.storeyLevels.find(
           (l) => l.name === s.storey,
         )?.level;
-        const piso =
+        const pisoCena =
           nivel != null && (s.floorY < nivel - 0.5 || s.floorY > nivel + 2)
             ? nivel
             : s.floorY;
+        // floorY e os níveis estão na cena; luminárias, janelas e obstáculos, nas coordenadas do
+        // projeto (com a translação vertical da coordenação, quando houver).
+        const piso = cs.worldToIfc([0, pisoCena, 0])[2];
         return { space: s, piso };
       }),
-    [espacos, model.storeyLevels],
+    [espacos, model.storeyLevels, cs],
   );
   // Cálculo rápido (na hora) e o completo, por radiosidade, que chega depois do worker.
   const rapidos = useMemo<ResultadoAmbiente[]>(
@@ -320,6 +349,7 @@ export function LuminotecnicoPanel({
           qtd: t.ids.length,
           fot: cfg.fotometrias.find((f) => f.id === t.fot) ?? null,
         })),
+        natural: natural ? naturais : undefined,
       });
       await savePdf({
         defaultName: `Memorial luminotecnico - ${storey}.pdf`,
@@ -352,6 +382,93 @@ export function LuminotecnicoPanel({
   }, [resultados, todosObstaculos]);
 
   // Mapa em 3D: superfícies coloridas na cena, com corte acima do ambiente para ver por cima.
+  // Luz natural (FLD), calculada no outro worker para todos os ambientes do pavimento.
+  const [natural, setNatural] = useState(false);
+  const [grandeza, setGrandeza] = useState<"artificial" | "natural">(
+    "artificial",
+  );
+  const todasJanelas = useMemo(
+    () => janelasDoModelo(elements, cs),
+    [elements, cs],
+  );
+  const [nat, setNat] = useState<{
+    id: number;
+    porId: Record<string, ResultadoNatural>;
+    faltam: number;
+  }>({ id: 0, porId: {}, faltam: 0 });
+  useEffect(() => {
+    const ouvir = (m: RespostaRadiosidade) =>
+      setNat((cur) => {
+        if (m.id !== cur.id) return cur;
+        if (m.tipo === "natural")
+          return {
+            ...cur,
+            porId: { ...cur.porId, [m.r.space.globalId]: m.r },
+            faltam: Math.max(0, cur.faltam - 1),
+          };
+        if (m.tipo === "ambiente") return cur;
+        return { ...cur, faltam: 0 };
+      });
+    ouvintes.add(ouvir);
+    return () => {
+      ouvintes.delete(ouvir);
+    };
+  }, []);
+  const cfgNat = useMemo(
+    () => ({ ...cfg, fotometrias: [], ambientes: {} }),
+    // Só o que muda a luz natural.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cfg.natural, cfg.refl, cfg.plano],
+  );
+  useEffect(() => {
+    const id = ++seq;
+    setNat({ id, porId: {}, faltam: natural ? tarefas.length : 0 });
+    if (!natural || !tarefas.length) return;
+    const t = setTimeout(
+      () =>
+        enviar({
+          id,
+          tarefas,
+          fontes: [],
+          cfg: cfgNat,
+          obstaculos: comObstaculos ? todosObstaculos : [],
+          janelas: todasJanelas,
+        }),
+      400,
+    );
+    return () => clearTimeout(t);
+  }, [natural, tarefas, cfgNat, comObstaculos, todosObstaculos, todasJanelas]);
+  const naturais = useMemo(
+    () =>
+      tarefas
+        .map((t) => nat.porId[t.space.globalId])
+        .filter((r): r is ResultadoNatural => !!r),
+    [tarefas, nat],
+  );
+  const verNatural = natural && grandeza === "natural";
+  // O que vai para o mapa em 3D: as luminárias ou o FLD (no mesmo formato).
+  const vista3d = useMemo<ResultadoAmbiente[]>(
+    () =>
+      verNatural
+        ? naturais
+            .filter((r) => r.janelas.length)
+            .map(
+              (r) =>
+                ({
+                  space: r.space,
+                  luminarias: 1,
+                  malha: r.malha,
+                  e: r.fld,
+                  passo: r.passo,
+                  piso: r.piso,
+                  alto: r.alto,
+                  zPlano: r.zPlano,
+                  patches: r.patches,
+                }) as unknown as ResultadoAmbiente,
+            )
+        : resultados.filter((r) => r.luminarias),
+    [verNatural, naturais, resultados],
+  );
   const [mapa3d, setMapa3d] = useState(false);
   const [sup, setSup] = useState<SuperficiesMapa>({
     plano: true,
@@ -362,19 +479,21 @@ export function LuminotecnicoPanel({
   const [cortar, setCortar] = useState(true);
   useEffect(() => {
     if (!viewer || !mapa3d) return;
-    const quads = quadsDoMapa(resultados, sup);
+    const quads = quadsDoMapa(vista3d, sup);
+    const cor = verNatural ? corFldRgb : corLuxRgb;
     viewer.setLightMap(
       quads.map((q) => ({
         p: q.p.map((c) => cs.ifcToWorld(c)),
-        c: q.e.map(corLuxRgb),
+        c: q.e.map(cor),
       })),
     );
     return () => viewer.setLightMap(null);
-  }, [viewer, mapa3d, resultados, sup, cs]);
-  const topo = useMemo(() => {
-    const com = resultados.filter((r) => r.luminarias);
-    return com.length ? Math.max(...com.map((r) => r.piso + r.alto)) : null;
-  }, [resultados]);
+  }, [viewer, mapa3d, vista3d, verNatural, sup, cs]);
+  const topo = useMemo(
+    () =>
+      vista3d.length ? Math.max(...vista3d.map((r) => r.piso + r.alto)) : null,
+    [vista3d],
+  );
   useEffect(() => {
     if (!viewer || !mapa3d || !cortar || topo == null || viewer.hasExtraClip())
       return;
@@ -385,7 +504,7 @@ export function LuminotecnicoPanel({
   const ver3d = () => {
     setMapa3d(true);
     onVer3D();
-    const com = resultados.filter((r) => r.luminarias);
+    const com = vista3d;
     if (!viewer || !com.length) return;
     const pts: Vec3[] = com.flatMap((r) =>
       r.space.polygon.flatMap(([x, y]) => [
@@ -477,6 +596,85 @@ export function LuminotecnicoPanel({
       return;
     }
     const prims: Prim[] = [];
+    if (verNatural) {
+      for (const r of naturais) {
+        if (!r.janelas.length) continue;
+        const h = r.passo / 2;
+        r.malha.forEach(([x, y], i) =>
+          prims.push({
+            t: "poly",
+            pts: [
+              [x - h, y - h],
+              [x + h, y - h],
+              [x + h, y + h],
+              [x - h, y + h],
+            ],
+            closed: true,
+            weight: 0,
+            fill: corFld(r.fld[i]),
+            color: corFld(r.fld[i]),
+            opacity: 0.55,
+            layer: "PREVIEW",
+          }),
+        );
+        if (r.malha.length <= 150)
+          r.malha.forEach(([x, y], i) =>
+            prims.push({
+              t: "text",
+              p: [x, y],
+              text: f1(r.fld[i]),
+              height: Math.min(0.12, r.passo * 0.3),
+              anchor: "middle",
+              color: "#111",
+              layer: "PREVIEW",
+            }),
+          );
+        for (const j of r.janelas)
+          prims.push({
+            t: "line",
+            a: j.a,
+            b: j.b,
+            color: "#1971c2",
+            weight: 0.6,
+            layer: "PREVIEW",
+          });
+        // Rótulo na faixa de 0,5 m junto à parede de cima (fora da malha).
+        const c = centroid(r.space.polygon);
+        const xs = r.space.polygon.map((q) => q[0]);
+        const ys = r.space.polygon.map((q) => q[1]);
+        const larg = Math.max(...xs) - Math.min(...xs);
+        const nivel = r.nivel
+          ? r.nivel === "-"
+            ? "não atende NBR 15575"
+            : `NBR 15575 ${{ M: "mínimo", I: "intermediário", S: "superior" }[r.nivel]}`
+          : "";
+        const text = `FLD ${f1(r.fldMed)} % · centro ${r.fldCentro != null ? f1(r.fldCentro) : "—"} %${nivel ? ` · ${nivel}` : ""}`;
+        const alt = Math.min(0.14, (larg * 0.95) / (text.length * 0.55));
+        [text].forEach((text) =>
+          prims.push({
+            t: "text",
+            p: [c[0], Math.max(...ys) - 0.25 - alt / 2],
+            text,
+            height: alt,
+            anchor: "middle",
+            color: r.nivel === "-" ? "#c92a2a" : "#1864ab",
+            weight: 0.25,
+            layer: "PREVIEW",
+          }),
+        );
+      }
+      onTool({
+        prompt: "Fator de luz diurna no plano de trabalho (%) · Esc encerra",
+        selecting: false,
+        snap: false,
+        anchor: null,
+        preview: () => prims,
+        click() {},
+        finish: () => setMapa(false),
+        cancel: () => setMapa(false),
+      });
+      return;
+    }
     for (const r of resultados) {
       if (!r.luminarias) continue;
       const h = r.passo / 2;
@@ -531,7 +729,7 @@ export function LuminotecnicoPanel({
       finish: () => setMapa(false),
       cancel: () => setMapa(false),
     });
-  }, [mapa, resultados, onTool]);
+  }, [mapa, resultados, onTool, verNatural, naturais]);
   useEffect(() => () => onTool(null), [onTool]);
 
   const semFot = tipos
@@ -689,6 +887,114 @@ export function LuminotecnicoPanel({
       </section>
 
       <section className="card">
+        <h3>Luz natural</h3>
+        <label className="check-row small">
+          <input
+            type="checkbox"
+            checked={natural}
+            onChange={(e) => {
+              setNatural(e.target.checked);
+              setGrandeza(e.target.checked ? "natural" : "artificial");
+            }}
+          />
+          Calcular a luz natural pelas janelas (céu encoberto CIE)
+        </label>
+        {natural && (
+          <>
+            <div className="lt-params small">
+              {(
+                [
+                  ["tau", "Transmissão do vidro (%)", 100],
+                  ["vidro", "Vidro no vão (%)", 100],
+                  ["sujeira", "Manutenção do vidro (%)", 100],
+                  ["solo", "Refletância do solo (%)", 100],
+                  ["eExt", "Céu de projeto (lx)", 1],
+                ] as const
+              ).map(([k, rot, mult]) => (
+                <label key={k}>
+                  {rot}
+                  <input
+                    key={`${k}${cfg.natural[k]}`}
+                    defaultValue={f0(cfg.natural[k] * mult)}
+                    title={
+                      k === "eExt"
+                        ? "Iluminância externa horizontal com céu encoberto, para converter o FLD em lux"
+                        : undefined
+                    }
+                    onBlur={(e) => {
+                      const v = num(e.target.value) / mult;
+                      if (
+                        Number.isFinite(v) &&
+                        v >= 0 &&
+                        (k === "eExt" ? v > 0 : v <= 1)
+                      )
+                        setCfg(
+                          { natural: { ...cfg.natural, [k]: v } },
+                          `n${k}`,
+                        );
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="muted small">
+              {todasJanelas.length
+                ? `${todasJanelas.length} janela(s) (IfcWindow) no modelo.`
+                : "Nenhuma janela (IfcWindow) no IFC da arquitetura."}{" "}
+              {nat.faltam > 0
+                ? `Calculando… faltam ${nat.faltam} ambiente(s).`
+                : ""}
+            </p>
+            <div className="lt-lista">
+              {tarefas.map((t) => {
+                const r = nat.porId[t.space.globalId];
+                return (
+                  <div key={t.space.globalId} className="lt-item small">
+                    <div className="lt-linha">
+                      <strong className="grow">{spaceLabel(t.space)}</strong>
+                      {r?.nivel && (
+                        <span
+                          className={r.nivel === "-" ? "fail-text" : "ok-text"}
+                          title="NBR 15575-1: FLD no centro do ambiente (M ≥ 0,5 %, I ≥ 1 %, S ≥ 1,5 %)"
+                        >
+                          {r.nivel === "-"
+                            ? "Não atende NBR 15575"
+                            : `NBR 15575: ${{ M: "mínimo", I: "intermediário", S: "superior" }[r.nivel]}`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="muted">
+                      {!r
+                        ? "…"
+                        : r.janelas.length
+                          ? `${r.janelas.length} janela(s) · ${f2(r.areaJanelas)} m² · ${f0((r.areaJanelas / (t.space.area || 1)) * 100)} % do piso`
+                          : "Sem janelas"}
+                    </div>
+                    {r && r.janelas.length > 0 && (
+                      <div>
+                        FLD médio <b>{f1(r.fldMed)} %</b> · centro{" "}
+                        <b>{r.fldCentro != null ? f1(r.fldCentro) : "—"} %</b> ·
+                        ≥ 2 % em <b>{f0(r.acima2 * 100)} %</b> · ≈{" "}
+                        <b>{f0((r.fldMed * cfg.natural.eExt) / 100)} lx</b>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="muted small">
+              Fator de luz diurna (FLD): a iluminância interna em % da externa
+              com céu encoberto CIE, pelas janelas do IFC, com as reflexões
+              internas (radiosidade) e a sombra dos obstáculos. NBR 15575-1:
+              avaliado no centro dos dormitórios, salas, cozinhas e áreas de
+              serviço. Sem sol direto nem obstruções externas (prédios vizinhos,
+              beirais).
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className="card">
         <h3>Ambientes</h3>
         <label className="check-row small">
           <input
@@ -717,6 +1023,20 @@ export function LuminotecnicoPanel({
                 ? `Calculando reflexões… faltam ${rad.faltam} ambiente(s) (valores provisórios do cálculo rápido).`
                 : "Reflexões calculadas por radiosidade."}
         </p>
+        {natural && (
+          <div className="btn-row small">
+            <span className="muted">Mapas de</span>
+            <select
+              value={grandeza}
+              onChange={(e) =>
+                setGrandeza(e.target.value as "artificial" | "natural")
+              }
+            >
+              <option value="artificial">luz artificial (lx)</option>
+              <option value="natural">luz natural (FLD %)</option>
+            </select>
+          </div>
+        )}
         <div className="btn-row wrap">
           <button
             className={`btn ${mapa ? "primary" : ""}`}
@@ -733,10 +1053,13 @@ export function LuminotecnicoPanel({
           <button
             className="btn"
             disabled={
-              gerando || rad.faltam > 0 || !resultados.some((r) => r.luminarias)
+              gerando ||
+              rad.faltam > 0 ||
+              nat.faltam > 0 ||
+              (!resultados.some((r) => r.luminarias) && !naturais.length)
             }
             title={
-              rad.faltam > 0
+              rad.faltam > 0 || nat.faltam > 0
                 ? "Aguarde o cálculo completo"
                 : "Memorial de cálculo em PDF (A4): parâmetros, luminárias, resumo e mapa de cada ambiente"
             }
@@ -776,13 +1099,13 @@ export function LuminotecnicoPanel({
         )}
         {(mapa || mapa3d) && (
           <div className="lt-escala small">
-            {ESCALA_LUX.map((v) => (
+            {(verNatural ? ESCALA_FLD : ESCALA_LUX).map((v) => (
               <span key={v}>
-                <i style={{ background: corLux(v) }} />
-                {v}
+                <i style={{ background: verNatural ? corFld(v) : corLux(v) }} />
+                {v.toLocaleString("pt-BR")}
               </span>
             ))}
-            <span className="muted">lx</span>
+            <span className="muted">{verNatural ? "% FLD" : "lx"}</span>
           </div>
         )}
         {!espacos.length && (

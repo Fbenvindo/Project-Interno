@@ -8,7 +8,7 @@
 import type { CoordinateSystem } from "../math";
 import type { P2 } from "../plan/section";
 import type { Space } from "../spaces";
-import { pointInPolygon } from "../spaces";
+import { centroid, pointInPolygon } from "../spaces";
 import type { ElementInfo, Vec3 } from "../types";
 import {
   intensidadeNaDirecao,
@@ -16,6 +16,7 @@ import {
   resumirAmbiente,
   type FonteLuz,
   type Luminotecnica,
+  type ParametrosNatural,
   type ResultadoAmbiente,
 } from "./calculo";
 
@@ -286,23 +287,46 @@ function diretaNoPonto(
 export interface OpcoesRadiosidade {
   maxPatches?: number;
   iteracoes?: number;
+  /** Janelas do ambiente: o vidro reflete pouco (a luz sai por ele). */
+  janelas?: Janela[];
 }
 
-/**
- * Cálculo completo do ambiente. `obstaculos`: caixas do modelo (todas; o cálculo usa só as que
- * tocam o volume do ambiente).
- */
-export function calcularRadiosidade(
-  space: Space,
-  fontes: FonteLuz[],
-  cfg: Luminotecnica,
-  piso = space.floorY,
-  obstaculos: Caixa[] = [],
-  op: OpcoesRadiosidade = {},
-): ResultadoAmbiente {
-  const pr = prepararAmbiente(space, fontes, cfg, piso);
-  const { alto, dentro, zPlano } = pr;
-  const poly = space.polygon;
+/** Abertura de janela na face interna de uma parede do ambiente (planta + cota). */
+export interface Janela {
+  id?: number;
+  a: P2;
+  b: P2;
+  z0: number;
+  z1: number;
+  /** Normal para dentro do ambiente. */
+  n: P2;
+}
+
+/** Refletância do vidro vista de dentro (a maior parte da luz atravessa). */
+const RHO_VIDRO = 0.1;
+
+function naJanela(c: Vec3, js: Janela[]): boolean {
+  for (const j of js) {
+    const ux = j.b[0] - j.a[0];
+    const uy = j.b[1] - j.a[1];
+    const L = Math.hypot(ux, uy) || 1;
+    const rx = c[0] - j.a[0];
+    const ry = c[1] - j.a[1];
+    const s = (rx * ux + ry * uy) / L;
+    const dist = Math.abs(rx * j.n[0] + ry * j.n[1]);
+    if (dist < 0.06 && s > 0 && s < L && c[2] > j.z0 && c[2] < j.z1)
+      return true;
+  }
+  return false;
+}
+
+/** Geometria do ambiente pronta para o cálculo: obstáculos que tocam o volume e visibilidade. */
+function visibilidade(
+  poly: P2[],
+  piso: number,
+  alto: number,
+  obstaculos: Caixa[],
+) {
   const xs = poly.map((p) => p[0]);
   const ys = poly.map((p) => p[1]);
   const lo: Vec3 = [Math.min(...xs), Math.min(...ys), piso];
@@ -317,23 +341,43 @@ export function calcularRadiosidade(
       k.min[2] < hi[2],
   );
   const conv = convexo(poly);
-  const visivel = (a: Vec3, b: Vec3) => {
+  return (a: Vec3, b: Vec3) => {
     if (!conv && cruzaContorno([a[0], a[1]], [b[0], b[1]], poly)) return false;
     for (const k of obst) if (cruzaCaixa(a, b, k)) return false;
     return true;
   };
+}
 
+type Direta = (p: Vec3, n: Vec3) => number;
+
+/**
+ * Radiosidade do ambiente para uma luz direta qualquer (luminárias ou céu pelas janelas): devolve
+ * a iluminância de cada parte e a da malha do plano de trabalho (sem fator de manutenção).
+ */
+function resolver(
+  poly: P2[],
+  piso: number,
+  alto: number,
+  zPlano: number,
+  malha: P2[],
+  refl: Luminotecnica["refl"],
+  visivel: (a: Vec3, b: Vec3) => boolean,
+  direta: Direta,
+  op: OpcoesRadiosidade,
+) {
   const patches = patchesDoAmbiente(
     poly,
     piso,
     alto,
-    cfg.refl,
+    refl,
     op.maxPatches ?? 700,
   );
+  if (op.janelas?.length)
+    for (const p of patches)
+      if (p.tipo === "parede" && naJanela(p.c, op.janelas)) p.rho = RHO_VIDRO;
   const N = patches.length;
   const ed = new Float64Array(N);
-  for (let i = 0; i < N; i++)
-    ed[i] = diretaNoPonto(patches[i].c, patches[i].n, dentro, visivel);
+  for (let i = 0; i < N; i++) ed[i] = direta(patches[i].c, patches[i].n);
 
   // Fatores de forma (ponto → área): F_ij = cos_i cos_j A_j / (π d² + A_j), normalizados pela soma
   // sem obstáculos (num ambiente fechado a soma tem de ser 1).
@@ -377,19 +421,17 @@ export function calcularRadiosidade(
     if (mud < 1e-4) break;
   }
 
-  // Plano de trabalho: direta + o que chega das superfícies acima dele.
+  // Um ponto qualquer (normal para cima): direta + o que chega das superfícies acima dele.
   const up: Vec3 = [0, 0, 1];
-  const eRef: number[] = [];
-  const valores = pr.malha.map(([x, y]) => {
-    const p: Vec3 = [x, y, zPlano];
-    const dir = diretaNoPonto(p, up, dentro, visivel);
+  const noPonto = (p: Vec3): { dir: number; ref: number } => {
+    const dir = direta(p, up);
     let soma = 0;
     let ref = 0;
     for (let j = 0; j < N; j++) {
       const pj = patches[j];
-      const dx = pj.c[0] - x;
-      const dy = pj.c[1] - y;
-      const dz = pj.c[2] - zPlano;
+      const dx = pj.c[0] - p[0];
+      const dy = pj.c[1] - p[1];
+      const dz = pj.c[2] - p[2];
       const d2 = dx * dx + dy * dy + dz * dz;
       const d = Math.sqrt(d2) || 1e-9;
       const ci = dz / d;
@@ -399,12 +441,41 @@ export function calcularRadiosidade(
       soma += f;
       if (visivel(p, pj.c)) ref += f * pj.rho * e[j];
     }
-    const r = soma > 0 ? ref / soma : 0;
-    eRef.push(r * cfg.fm);
-    return (dir + r) * cfg.fm;
-  });
-  const eRefMedia = eRef.length
-    ? eRef.reduce((s, v) => s + v, 0) / eRef.length
+    return { dir, ref: soma > 0 ? ref / soma : 0 };
+  };
+  const pontos = malha.map(([x, y]) => noPonto([x, y, zPlano]));
+  return { patches, e, pontos, noPonto };
+}
+
+/**
+ * Cálculo completo do ambiente. `obstaculos`: caixas do modelo (todas; o cálculo usa só as que
+ * tocam o volume do ambiente).
+ */
+export function calcularRadiosidade(
+  space: Space,
+  fontes: FonteLuz[],
+  cfg: Luminotecnica,
+  piso = space.floorY,
+  obstaculos: Caixa[] = [],
+  op: OpcoesRadiosidade = {},
+): ResultadoAmbiente {
+  const pr = prepararAmbiente(space, fontes, cfg, piso);
+  const { alto, dentro, zPlano } = pr;
+  const visivel = visibilidade(space.polygon, piso, alto, obstaculos);
+  const { patches, e, pontos } = resolver(
+    space.polygon,
+    piso,
+    alto,
+    zPlano,
+    pr.malha,
+    cfg.refl,
+    visivel,
+    (p, n) => diretaNoPonto(p, n, dentro, visivel),
+    op,
+  );
+  const valores = pontos.map((q) => (q.dir + q.ref) * cfg.fm);
+  const eRefMedia = pontos.length
+    ? (pontos.reduce((s, q) => s + q.ref, 0) / pontos.length) * cfg.fm
     : 0;
   return resumirAmbiente(
     pr,
@@ -421,6 +492,273 @@ export function calcularRadiosidade(
       e: e[i] * cfg.fm,
     })),
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Luz natural: céu encoberto CIE pelas janelas, com reflexões, em fator de luz diurna (FLD, %).
+
+/** Janelas do modelo (IfcWindow) como caixas na planta do projeto. */
+export function janelasDoModelo(
+  elements: ElementInfo[],
+  cs: CoordinateSystem,
+): Caixa[] {
+  const out: Caixa[] = [];
+  for (const e of elements) {
+    if (!e.bbox || !/^IFCWINDOW/.test(e.ifcType)) continue;
+    const { min, max } = e.bbox;
+    const lo: Vec3 = [Infinity, Infinity, Infinity];
+    const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const x of [min[0], max[0]])
+      for (const y of [min[1], max[1]])
+        for (const z of [min[2], max[2]]) {
+          const q = cs.worldToIfc([x, y, z]);
+          for (let k = 0; k < 3; k++) {
+            lo[k] = Math.min(lo[k], q[k]);
+            hi[k] = Math.max(hi[k], q[k]);
+          }
+        }
+    out.push({ min: lo, max: hi, id: e.expressID });
+  }
+  return out;
+}
+
+/** Janelas nas paredes do ambiente: a caixa da janela tem de estar na espessura da parede. */
+export function janelasDoAmbiente(
+  poly0: P2[],
+  piso: number,
+  alto: number,
+  caixas: Caixa[],
+): Janela[] {
+  const poly = antiHorario(poly0);
+  const out: Janela[] = [];
+  for (const k of caixas) {
+    if (k.max[2] < piso + 0.1 || k.min[2] > piso + alto + 0.3) continue;
+    const c: P2 = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2];
+    let melhor: Janela | null = null;
+    let dMelhor = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 0.3) continue;
+      const u: P2 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+      const n: P2 = [-u[1], u[0]];
+      const dist = Math.abs((c[0] - a[0]) * n[0] + (c[1] - a[1]) * n[1]);
+      if (dist > 0.45 || dist >= dMelhor) continue;
+      // Trecho da parede coberto pela janela.
+      const ss = [k.min[0], k.max[0]].flatMap((x) =>
+        [k.min[1], k.max[1]].map((y) => (x - a[0]) * u[0] + (y - a[1]) * u[1]),
+      );
+      const s0 = Math.max(0, Math.min(...ss));
+      const s1 = Math.min(L, Math.max(...ss));
+      if (s1 - s0 < 0.15) continue;
+      dMelhor = dist;
+      melhor = {
+        id: k.id,
+        a: [a[0] + u[0] * s0, a[1] + u[1] * s0],
+        b: [a[0] + u[0] * s1, a[1] + u[1] * s1],
+        z0: Math.max(k.min[2], piso),
+        z1: Math.min(k.max[2], piso + alto),
+        n,
+      };
+    }
+    if (melhor) out.push(melhor);
+  }
+  return out;
+}
+
+/**
+ * Luz direta do céu encoberto CIE (Moon-Spencer) pelas janelas num ponto, para iluminância
+ * externa horizontal `eExt`: L(θ) = Lz·(1 + 2 sen θ)/3, Lz = 9·Eext/(7π); abaixo do horizonte,
+ * o solo com luminância ρsolo·Eext/π.
+ */
+function diretaDoCeu(
+  p: Vec3,
+  n: Vec3,
+  janelas: Janela[],
+  par: ParametrosNatural,
+  eExt: number,
+  visivel: (a: Vec3, b: Vec3) => boolean,
+): number {
+  const lz = (9 * eExt) / (7 * Math.PI);
+  const lSolo = (par.solo * eExt) / Math.PI;
+  const t = par.tau * par.vidro * par.sujeira;
+  let e = 0;
+  for (const j of janelas) {
+    const L = Math.hypot(j.b[0] - j.a[0], j.b[1] - j.a[1]);
+    const H = j.z1 - j.z0;
+    if (L <= 0 || H <= 0) continue;
+    const nu = Math.min(16, Math.max(2, Math.ceil(L / 0.2)));
+    const nv = Math.min(16, Math.max(2, Math.ceil(H / 0.2)));
+    const dA = (L / nu) * (H / nv);
+    for (let iu = 0; iu < nu; iu++)
+      for (let iv = 0; iv < nv; iv++) {
+        const s = (iu + 0.5) / nu;
+        const q: Vec3 = [
+          j.a[0] + (j.b[0] - j.a[0]) * s + j.n[0] * 0.01,
+          j.a[1] + (j.b[1] - j.a[1]) * s + j.n[1] * 0.01,
+          j.z0 + ((iv + 0.5) * H) / nv,
+        ];
+        const vx = q[0] - p[0];
+        const vy = q[1] - p[1];
+        const vz = q[2] - p[2];
+        const d2 = vx * vx + vy * vy + vz * vz;
+        if (d2 < 1e-6) continue;
+        const d = Math.sqrt(d2);
+        const cp = (vx * n[0] + vy * n[1] + vz * n[2]) / d;
+        const cw = -(vx * j.n[0] + vy * j.n[1]) / d;
+        if (cp <= 0 || cw <= 0) continue;
+        const sen = vz / d;
+        const lum = sen > 0 ? (lz * (1 + 2 * sen)) / 3 : lSolo;
+        if (!visivel(p, q)) continue;
+        e += (t * lum * cp * cw * dA) / d2;
+      }
+  }
+  return e;
+}
+
+/** Ambientes de permanência prolongada da NBR 15575 (iluminação natural). */
+export function aplica15575(nome: string): boolean {
+  const n = nome
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (
+    /dormit|quarto|suite|estar|jantar|living|cozinha|copa|lavanderia|servico/.test(
+      n,
+    )
+  )
+    return !/tecnic|maquina|lixo|gas|medic|medid/.test(n);
+  // "Sala", "Sala de TV"… (não sala técnica, de reunião, de aula etc.).
+  return (
+    /\bsala\b/.test(n) &&
+    !/tecnic|reuni|aula|maquina|bomba|medid|gerador|espera|condomin|ginast|jogos/.test(
+      n,
+    )
+  );
+}
+
+export interface ResultadoNatural {
+  space: Space;
+  malha: P2[];
+  /** FLD (%) em cada ponto da malha. */
+  fld: number[];
+  passo: number;
+  piso: number;
+  alto: number;
+  zPlano: number;
+  janelas: Janela[];
+  /** Área das janelas (vãos, m²). */
+  areaJanelas: number;
+  fldMed: number;
+  fldMin: number;
+  fldMax: number;
+  /** FLD no centro do ambiente (NBR 15575-1). */
+  fldCentro: number | null;
+  /** Fração da malha com FLD ≥ 2 %. */
+  acima2: number;
+  /** NBR 15575: nível atingido no centro (M ≥ 0,5 %, I ≥ 1 %, S ≥ 1,5 %); "-" = não atende; null = não se aplica. */
+  nivel: "M" | "I" | "S" | "-" | null;
+  patches: NonNullable<ResultadoAmbiente["patches"]>;
+}
+
+/** Luz natural no ambiente (céu encoberto), em FLD (%). */
+export function calcularLuzNatural(
+  space: Space,
+  cfg: Luminotecnica,
+  janelasModelo: Caixa[],
+  piso = space.floorY,
+  obstaculos: Caixa[] = [],
+  op: OpcoesRadiosidade = {},
+): ResultadoNatural {
+  const par = cfg.natural;
+  const pr = prepararAmbiente(space, [], cfg, piso);
+  const { alto, zPlano } = pr;
+  const janelas = janelasDoAmbiente(space.polygon, piso, alto, janelasModelo);
+  const visivel = visibilidade(space.polygon, piso, alto, obstaculos);
+  // Com Eext = 100 lx a iluminância interna já sai em % (FLD).
+  const direta: Direta = (p, n) =>
+    diretaDoCeu(p, n, janelas, par, 100, visivel);
+  const { patches, e, pontos, noPonto } = resolver(
+    space.polygon,
+    piso,
+    alto,
+    zPlano,
+    pr.malha,
+    cfg.refl,
+    visivel,
+    direta,
+    { ...op, janelas },
+  );
+  const fld = pontos.map((q) => q.dir + q.ref);
+  const n = fld.length || 1;
+  const fldMed = fld.reduce((s, v) => s + v, 0) / n;
+  const c = centroid(space.polygon);
+  let fldCentro: number | null = null;
+  if (pointInPolygon(c, space.polygon)) {
+    const q = noPonto([c[0], c[1], zPlano]);
+    fldCentro = q.dir + q.ref;
+  }
+  const aplica = aplica15575(space.name || space.number);
+  const nivel = !aplica
+    ? null
+    : fldCentro == null
+      ? "-"
+      : fldCentro >= 1.5
+        ? "S"
+        : fldCentro >= 1
+          ? "I"
+          : fldCentro >= 0.5
+            ? "M"
+            : "-";
+  return {
+    space,
+    malha: pr.malha,
+    fld,
+    passo: pr.passo,
+    piso,
+    alto,
+    zPlano,
+    janelas,
+    areaJanelas: janelas.reduce(
+      (s, j) =>
+        s + Math.hypot(j.b[0] - j.a[0], j.b[1] - j.a[1]) * (j.z1 - j.z0),
+      0,
+    ),
+    fldMed,
+    fldMin: fld.length ? Math.min(...fld) : 0,
+    fldMax: fld.length ? Math.max(...fld) : 0,
+    fldCentro,
+    acima2: fld.length ? fld.filter((v) => v >= 2).length / fld.length : 0,
+    nivel,
+    patches: patches.map((p, i) => ({
+      tipo: p.tipo,
+      cantos: p.cantos,
+      c: p.c,
+      n: p.n,
+      rho: p.rho,
+      area: p.area,
+      e: e[i],
+    })),
+  };
+}
+
+/**
+ * Iluminância externa horizontal com céu encoberto (Krochmann: 300 + 21 000·sen h) na latitude,
+ * dia do ano e hora solar dados; 0 com o sol abaixo do horizonte.
+ */
+export function iluminanciaExterna(
+  latitude: number,
+  diaDoAno: number,
+  horaSolar: number,
+): number {
+  const rad = Math.PI / 180;
+  const dec = 23.45 * Math.sin(rad * ((360 * (284 + diaDoAno)) / 365));
+  const w = 15 * (horaSolar - 12);
+  const senh =
+    Math.sin(rad * latitude) * Math.sin(rad * dec) +
+    Math.cos(rad * latitude) * Math.cos(rad * dec) * Math.cos(rad * w);
+  return senh > 0 ? 300 + 21000 * senh : 0;
 }
 
 export interface SuperficiesMapa {
