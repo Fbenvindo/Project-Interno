@@ -120,6 +120,7 @@ export class Viewer {
   private lightMapGroup = new THREE.Group();
   /** Resultado do CFD: cortes coloridos e setas da direção do ar. */
   private cfdGroup = new THREE.Group();
+  private cfdVolume: THREE.Mesh | null = null;
   private shiftDown = false;
   private clipPlanes: THREE.Plane[] = [];
   private placementListeners = new Set<() => void>();
@@ -750,6 +751,153 @@ export class Viewer {
       const lines = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ vertexColors: true, toneMapped: false }));
       lines.renderOrder = 4;
       this.cfdGroup.add(lines);
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Volume do CFD (nuvem colorida no ambiente todo), por raymarching numa textura 3D.
+   * `o`, `ex`, `ey`, `ez`: canto e arestas da grade na cena. Modo: 0 = valores altos,
+   * 1 = baixos, 2 = extremos (longe de `centro`). `limiar` esconde os valores próximos do neutro.
+   */
+  setCfdVolume(
+    v: {
+      dados: Uint8Array;
+      n: [number, number, number];
+      o: Vec3;
+      ex: Vec3;
+      ey: Vec3;
+      ez: Vec3;
+      modo: 0 | 1 | 2;
+      centro: number;
+      limiar: number;
+      densidade: number;
+    } | null,
+  ) {
+    if (this.cfdVolume) {
+      this.scene.remove(this.cfdVolume);
+      this.cfdVolume.geometry.dispose();
+      const m = this.cfdVolume.material as THREE.ShaderMaterial;
+      (m.uniforms.uVol.value as THREE.Texture).dispose();
+      m.dispose();
+      this.cfdVolume = null;
+    }
+    if (v) {
+      const tex = new THREE.Data3DTexture(v.dados, v.n[0], v.n[1], v.n[2]);
+      tex.format = THREE.RGFormat;
+      tex.type = THREE.UnsignedByteType;
+      tex.minFilter = tex.magFilter = THREE.LinearFilter;
+      tex.unpackAlignment = 1;
+      tex.needsUpdate = true;
+      const mat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -4,
+        uniforms: {
+          uVol: { value: tex },
+          uCam: { value: new THREE.Vector3() },
+          uDir: { value: new THREE.Vector3() },
+          uOrto: { value: 0 },
+          uN: { value: new THREE.Vector3(...v.n) },
+          uModo: { value: v.modo },
+          uCentro: { value: v.centro },
+          uLimiar: { value: v.limiar },
+          uDens: { value: v.densidade },
+        },
+        vertexShader: `
+          out vec3 vPos;
+          void main() {
+            vPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          precision highp float;
+          precision highp sampler3D;
+          uniform sampler3D uVol;
+          uniform vec3 uCam;
+          uniform vec3 uDir;
+          uniform int uOrto;
+          uniform vec3 uN;
+          uniform int uModo;
+          uniform float uCentro;
+          uniform float uLimiar;
+          uniform float uDens;
+          in vec3 vPos;
+          out vec4 outColor;
+          vec3 escala(float t) {
+            vec3 c0 = vec3(0.13, 0.3, 0.75), c1 = vec3(0.1, 0.65, 0.9), c2 = vec3(0.2, 0.75, 0.35),
+                 c3 = vec3(0.98, 0.8, 0.15), c4 = vec3(0.85, 0.15, 0.12);
+            if (t < 0.25) return mix(c0, c1, t / 0.25);
+            if (t < 0.5) return mix(c1, c2, (t - 0.25) / 0.25);
+            if (t < 0.75) return mix(c2, c3, (t - 0.5) / 0.25);
+            return mix(c3, c4, (t - 0.75) / 0.25);
+          }
+          float opacidade(float v) {
+            float e = uModo == 0 ? v : uModo == 1 ? 1.0 - v
+              : v > uCentro ? (v - uCentro) / max(1.0 - uCentro, 0.05) : (uCentro - v) / max(uCentro, 0.05);
+            return smoothstep(uLimiar, 1.0, e);
+          }
+          void main() {
+            // Perspectiva: raio da câmera; ortográfica: raios paralelos.
+            vec3 d = uOrto == 1 ? normalize(uDir) : normalize(vPos - uCam);
+            vec3 cam = uOrto == 1 ? vPos - d * 4.0 : uCam;
+            vec3 inv = 1.0 / d;
+            vec3 t0 = (vec3(0.0) - cam) * inv;
+            vec3 t1 = (vec3(1.0) - cam) * inv;
+            vec3 tmin = min(t0, t1);
+            vec3 tmax = max(t0, t1);
+            float ta = max(max(max(tmin.x, tmin.y), tmin.z), 0.0);
+            float tb = min(min(tmax.x, tmax.y), tmax.z);
+            // Passo de meia célula.
+            float voxPorUnid = length(d * uN);
+            float dt = 0.5 / voxPorUnid;
+            vec4 acc = vec4(0.0);
+            float t = ta + dt * 0.5;
+            for (int i = 0; i < 768; i++) {
+              if (t > tb || acc.a > 0.96) break;
+              vec2 s = texture(uVol, cam + d * t).rg;
+              if (s.g > 0.5) {
+                float a = opacidade(s.r) * uDens;
+                a = 1.0 - pow(1.0 - min(a, 0.99), 0.5);
+                acc.rgb += (1.0 - acc.a) * a * escala(s.r);
+                acc.a += (1.0 - acc.a) * a;
+              }
+              t += dt;
+            }
+            if (acc.a < 0.003) discard;
+            outColor = vec4(acc.rgb / acc.a, acc.a);
+          }`,
+      });
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      geom.translate(0.5, 0.5, 0.5);
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.makeBasis(new THREE.Vector3(...v.ex), new THREE.Vector3(...v.ey), new THREE.Vector3(...v.ez)).setPosition(...v.o);
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      const inv = new THREE.Matrix4();
+      mesh.onBeforeRender = (_r, _s, camera) => {
+        inv.copy(mesh.matrixWorld).invert();
+        const c = (mat.uniforms.uCam.value as THREE.Vector3).copy(camera.position).applyMatrix4(inv);
+        const orto = (camera as THREE.OrthographicCamera).isOrthographicCamera === true;
+        mat.uniforms.uOrto.value = orto ? 1 : 0;
+        if (orto) {
+          const fw = camera.getWorldDirection(new THREE.Vector3());
+          const p0 = camera.position.clone().applyMatrix4(inv);
+          const p1 = camera.position.clone().add(fw).applyMatrix4(inv);
+          (mat.uniforms.uDir.value as THREE.Vector3).subVectors(p1, p0);
+        }
+        // Câmera dentro do volume: desenha pelas faces de trás, sem teste de profundidade.
+        const dentro = !orto && c.x > 0 && c.y > 0 && c.z > 0 && c.x < 1 && c.y < 1 && c.z < 1;
+        mat.side = dentro ? THREE.BackSide : THREE.FrontSide;
+        mat.depthTest = !dentro;
+      };
+      this.cfdVolume = mesh;
+      this.scene.add(mesh);
     }
     this.requestRender();
   }

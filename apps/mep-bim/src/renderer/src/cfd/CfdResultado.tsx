@@ -9,16 +9,19 @@ import {
   escolherArquivos,
   faixa,
   indicadores,
+  volumeNormalizado,
   type CampoCfd,
   type CorteCfd,
   type Grandeza,
 } from "../../../core/cfd/resultado";
+import type { CasoCfd } from "../../../core/cfd/openfoam";
 import type { Prim } from "../../../core/plan/drawing";
 import type { Vec3 } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { ProgressoCfdMsg } from "../../../shared/ipc";
 import { desktop } from "../platform";
 import type { Viewer } from "../viewer/Viewer";
+import type { PedidoLbm, RespostaLbm } from "./lbmWorker";
 
 type Modo = "wsl" | "docker" | "nativo";
 const MODO_PADRAO: Modo =
@@ -36,6 +39,8 @@ interface Props {
     arquivos: Record<string, string>;
     total: number;
   } | null;
+  /** Geometria do caso para o pré-cálculo LBM (null se não há ambiente). */
+  casoLbm: () => CasoCfd | null;
   /** Resultado carregado de outro ambiente: o painel troca o ambiente selecionado. */
   onAmbiente: (globalId: string) => void;
   /** Mapa do corte horizontal na planta. */
@@ -53,6 +58,7 @@ export function CfdResultado({
   cs,
   onVer3D,
   caso,
+  casoLbm,
   onAmbiente,
   onPrims,
 }: Props) {
@@ -75,15 +81,73 @@ export function CfdResultado({
   const [py, setPy] = useState(0.5);
   const [setas, setSetas] = useState(true);
   const [em3d, setEm3d] = useState(false);
+  // Volume (nuvem no ambiente todo).
+  const [volume, setVolume] = useState(true);
+  const [realce, setRealce] = useState<"auto" | 0 | 1 | 2>("auto");
+  const [limiar, setLimiar] = useState(0.35);
+  const [dens, setDens] = useState(0.5);
   const [naPlanta, setNaPlanta] = useState(true);
   const pastaRef = useRef<HTMLInputElement>(null);
+  // Pré-cálculo LBM no app.
+  const [hLbm, setHLbm] = useState(0.2);
+  const [tLbm, setTLbm] = useState(60);
+  const [lbm, setLbm] = useState<{
+    celulas: number;
+    t: number;
+    tFim: number;
+    inicio: number;
+  } | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const pararLbm = () => {
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setLbm(null);
+  };
+  useEffect(() => () => workerRef.current?.terminate(), []);
+  const preCalcular = () => {
+    const c = casoLbm();
+    if (!c) return;
+    pararLbm();
+    setErro(null);
+    let w: Worker;
+    try {
+      w = new Worker(new URL("./lbmWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch (e) {
+      setErro(`Sem suporte a workers: ${(e as Error).message}`);
+      return;
+    }
+    workerRef.current = w;
+    const inicio = performance.now();
+    w.onmessage = (ev: MessageEvent<RespostaLbm>) => {
+      const m = ev.data;
+      if (m.tipo === "erro") {
+        setErro(m.msg);
+        pararLbm();
+      } else if (m.tipo === "inicio") {
+        setLbm({ celulas: m.celulas, t: 0, tFim: 1, inicio });
+        if (m.avisos.length) setErro(m.avisos.join("\n"));
+      } else {
+        setLbm((l) => l && { ...l, t: m.p.t, tFim: m.p.tFim });
+        if (m.campo) carregar(m.campo);
+        if (m.fim) {
+          w.terminate();
+          workerRef.current = null;
+          setLbm(null);
+        }
+      }
+    };
+    const pedido: PedidoLbm = { caso: c, opcoes: { h: hLbm, tempo: tLbm } };
+    w.postMessage(pedido);
+  };
 
   useEffect(() => localStorage.setItem("cfd.modo", modo), [modo]);
   useEffect(() => localStorage.setItem("cfd.bashrc", bashrc), [bashrc]);
 
   const carregar = (c: CampoCfd) => {
     setCampo(c);
-    setErro(null);
+    if (c.fonte !== "lbm") setErro(null);
     onAmbiente(c.meta.ambiente);
   };
 
@@ -222,6 +286,60 @@ export function CfdResultado({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewer, campo, em3d, cortes, setas, lim, cs]);
 
+  // Volume colorido no ambiente todo.
+  const textura = useMemo(
+    () => (campo && lim ? volumeNormalizado(campo, g, lim) : null),
+    [campo, g, lim],
+  );
+  const modoVol: 0 | 1 | 2 = realce === "auto" ? (g === "vel" ? 0 : 2) : realce;
+  useEffect(() => {
+    if (!viewer || !campo || !em3d || !volume || !textura || !lim) return;
+    const o = campo.meta.origem;
+    const ini: Vec3 = [
+      campo.o[0] - campo.h / 2,
+      campo.o[1] - campo.h / 2,
+      campo.o[2] - campo.h / 2,
+    ];
+    const w = (p: Vec3) =>
+      cs.ifcToWorld([p[0] + o[0], p[1] + o[1], p[2] + o[2]]);
+    const p0 = w(ini);
+    const aresta = (k: number): Vec3 => {
+      const q: Vec3 = [...ini];
+      q[k] += campo.n[k] * campo.h;
+      const p = w(q);
+      return [p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]];
+    };
+    // Neutro da temperatura: média da zona ocupada.
+    const centro =
+      ind && g === "temp" ? (ind.tMedia - lim[0]) / (lim[1] - lim[0]) : 0.5;
+    viewer.setCfdVolume({
+      dados: textura,
+      n: campo.n,
+      o: p0,
+      ex: aresta(0),
+      ey: aresta(1),
+      ez: aresta(2),
+      modo: modoVol,
+      centro: Math.max(0, Math.min(1, centro)),
+      limiar,
+      densidade: dens,
+    });
+    return () => viewer.setCfdVolume(null);
+  }, [
+    viewer,
+    campo,
+    em3d,
+    volume,
+    textura,
+    lim,
+    modoVol,
+    limiar,
+    dens,
+    ind,
+    g,
+    cs,
+  ]);
+
   // Teto cortado para ver os cortes de cima.
   useEffect(() => {
     if (!viewer || !campo || !em3d || viewer.hasExtraClip()) return;
@@ -301,6 +419,67 @@ export function CfdResultado({
   return (
     <section className="card">
       <h3>Resultado</h3>
+      <h4 className="cfd-sub">Pré-cálculo rápido no app (LBM)</h4>
+      <p className="muted small">
+        Prévia em segundos, sem instalar nada: simula o ar do ambiente por
+        alguns instantes (lattice Boltzmann com empuxo) na mesma geometria do
+        caso. Serve para comparar posições e vazões; o resultado final é o do
+        OpenFOAM.
+      </p>
+      <div className="lt-params">
+        <label>
+          <span className="muted">Células</span>
+          <select
+            value={hLbm}
+            onChange={(e) => setHLbm(Number(e.target.value))}
+            disabled={!!lbm}
+          >
+            <option value={0.25}>0,25 m (mais rápido)</option>
+            <option value={0.2}>0,20 m (padrão)</option>
+            <option value={0.15}>0,15 m (detalhado)</option>
+            <option value={0.1}>0,10 m (lento)</option>
+          </select>
+        </label>
+        <label>
+          <span className="muted">Tempo de ar simulado</span>
+          <select
+            value={tLbm}
+            onChange={(e) => setTLbm(Number(e.target.value))}
+            disabled={!!lbm}
+          >
+            <option value={30}>30 s</option>
+            <option value={60}>60 s</option>
+            <option value={120}>2 min</option>
+            <option value={300}>5 min</option>
+          </select>
+        </label>
+      </div>
+      <div className="lt-linha">
+        {lbm ? (
+          <button className="btn" onClick={pararLbm}>
+            Parar
+          </button>
+        ) : (
+          <button className="btn primary" onClick={preCalcular}>
+            Pré-calcular
+          </button>
+        )}
+      </div>
+      {lbm && (
+        <div className="small cfd-prog">
+          <div className="cfd-barra">
+            <div
+              style={{ width: `${Math.min(100, (100 * lbm.t) / lbm.tFim)}%` }}
+            />
+          </div>
+          <span className="muted">
+            {lbm.celulas.toLocaleString("pt-BR")} células · {br(lbm.t, 0)} de{" "}
+            {br(lbm.tFim, 0)} s de ar ·{" "}
+            {br((performance.now() - lbm.inicio) / 1000, 0)} s
+          </span>
+        </div>
+      )}
+      <h4 className="cfd-sub">Cálculo completo (OpenFOAM)</h4>
       {desktop ? (
         <>
           <p className="muted small">
@@ -394,8 +573,11 @@ export function CfdResultado({
       {campo && ind && lim && (
         <>
           <p className="small">
-            <b>{campo.meta.rotulo}</b> · iteração {campo.iteracao} ·{" "}
-            {campo.nCelulas.toLocaleString("pt-BR")} células
+            <b>{campo.meta.rotulo}</b> ·{" "}
+            {campo.fonte === "lbm"
+              ? `pré-cálculo LBM, ${campo.iteracao} s de ar`
+              : `OpenFOAM, iteração ${campo.iteracao}`}{" "}
+            · {campo.nCelulas.toLocaleString("pt-BR")} células
           </p>
           <table className="cfd-tab small">
             <tbody>
@@ -508,6 +690,60 @@ export function CfdResultado({
               value={py}
               onChange={(e) => setPy(Number(e.target.value))}
             />
+            <label className="check-row small">
+              <input
+                type="checkbox"
+                checked={volume}
+                onChange={(e) => setVolume(e.target.checked)}
+              />
+              Volume no 3D (nuvem no ambiente todo)
+            </label>
+            {volume && (
+              <>
+                <label className="small cfd-campo">
+                  <span className="muted">Realçar</span>
+                  <select
+                    value={String(realce)}
+                    onChange={(e) =>
+                      setRealce(
+                        e.target.value === "auto"
+                          ? "auto"
+                          : (Number(e.target.value) as 0 | 1 | 2),
+                      )
+                    }
+                  >
+                    <option value="auto">
+                      Automático (
+                      {g === "vel" ? "valores altos" : "quente e frio"})
+                    </option>
+                    <option value="0">Valores altos</option>
+                    <option value="1">Valores baixos</option>
+                    <option value="2">Extremos (quente e frio)</option>
+                  </select>
+                </label>
+                <span className="small muted">
+                  Esconder o que estiver abaixo de {br(limiar * 100, 0)} % da
+                  escala
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.9}
+                  step={0.05}
+                  value={limiar}
+                  onChange={(e) => setLimiar(Number(e.target.value))}
+                />
+                <span className="small muted">Densidade</span>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={dens}
+                  onChange={(e) => setDens(Number(e.target.value))}
+                />
+              </>
+            )}
             <label className="check-row small">
               <input
                 type="checkbox"

@@ -117,19 +117,20 @@ export interface PatchCfd {
   externa?: boolean;
 }
 
-interface Face {
+export interface Face {
   v: [Vec3, Vec3, Vec3];
 }
-interface CaixaOF {
+export interface CaixaOF {
   min: Vec3;
   max: Vec3;
 }
-interface Recorte {
+export interface Recorte {
   patch: PatchCfd;
   caixa: CaixaOF;
   origem: string;
 }
 
+export type CasoCfd = Caso;
 interface Caso {
   rotulo: string;
   ambiente: string;
@@ -530,6 +531,15 @@ export function gerarCasoOpenFOAM(
   e: EntradaCfd,
   parametros: Partial<ParametrosCfd> = {},
 ): { arquivos: Record<string, string>; resumo: ResumoCaso } {
+  const { caso, nObst } = montarCaso(e, parametros);
+  return { arquivos: montarArquivos(caso), resumo: resumoCaso(caso, nObst) };
+}
+
+/** Geometria, patches e recortes do caso (base do OpenFOAM e do pré-cálculo LBM). */
+export function montarCaso(
+  e: EntradaCfd,
+  parametros: Partial<ParametrosCfd> = {},
+): { caso: CasoCfd; nObst: number } {
   const P: ParametrosCfd = { ...PARAMETROS_CFD, ...parametros };
   const avisos: string[] = [];
   const poly = antiHorario(e.space.polygon);
@@ -1237,10 +1247,7 @@ export function gerarCasoOpenFOAM(
     avisos,
     terminais: resumoTerm,
   };
-  return {
-    arquivos: montarArquivos(caso),
-    resumo: resumoCaso(caso, obst.length),
-  };
+  return { caso, nObst: obst.length };
 }
 
 function vol(k: CaixaOF) {

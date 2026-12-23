@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   gerarCasoOpenFOAM,
+  montarCaso,
   nomeSeguro,
   PARAMETROS_CFD,
   portasDoModelo,
@@ -527,6 +528,16 @@ export function CfdPanel({
           if (espacos.some((s) => s.globalId === g)) setGid(g);
         }}
         onPrims={setMapa}
+        casoLbm={() => {
+          const e = entrada();
+          if (!e) return null;
+          try {
+            return montarCaso(e, params).caso;
+          } catch (err) {
+            setErro((err as Error).message);
+            return null;
+          }
+        }}
         caso={() => {
           const e = entrada();
           if (!e) return null;
