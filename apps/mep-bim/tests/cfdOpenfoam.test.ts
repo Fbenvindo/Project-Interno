@@ -133,6 +133,11 @@ describe("CFD / OpenFOAM", () => {
     expect(resumo.terminais).toHaveLength(3);
     expect(resumo.vazao_insuflamento_m3h).toBeCloseTo(1100, 6);
     expect(resumo.carga_w).toBe(580);
+    // Dados para trazer o resultado de volta ao projeto.
+    const meta = JSON.parse(arquivos["smarteasybim.json"]);
+    expect(meta.versao).toBe(1);
+    expect(meta.tamanho[2]).toBeCloseTo(2.8);
+    expect(arquivos.Allrun).toContain("writeCellCentres writeCellVolumes");
     // Arquivos do caso.
     for (const f of [
       "Allrun",
@@ -142,6 +147,7 @@ describe("CFD / OpenFOAM", () => {
       "0.orig/T",
       "constant/fvOptions",
       "constant/triSurface/ambiente.stl",
+      "smarteasybim.json",
     ])
       expect(arquivos[f]).toBeTruthy();
     expect(arquivos["constant/fvOptions"]).toContain("h           (580 0)");

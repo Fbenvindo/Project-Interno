@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureLicense, showLicenseDialog } from "./license";
+import { ExecucaoCfd } from "./cfdRunner";
+import { escolherArquivos } from "../core/cfd/resultado";
+import type { ProgressoCfdMsg, ResultadoCfdArquivos } from "../shared/ipc";
 import type { FileFilter, HttpRequest, HttpResponse, OpenedFile, OpenedTextFile, PdfRequest, PrinterInfo, PrintRequest, SaveRequest } from "../shared/ipc";
 
 // Desempenho: o Chromium põe a janela em segundo plano (prioridade baixa e, no Windows 11,
@@ -368,6 +371,58 @@ ipcMain.handle("file:save", async (_e, req: SaveRequest): Promise<string | null>
   if (typeof req.content === "string") await writeFile(res.filePath, req.content, "utf8");
   else await writeFile(res.filePath, req.content);
   return res.filePath;
+});
+
+// CFD: grava o caso numa pasta nova dentro da pasta escolhida e roda o Allrun.
+let execucaoCfd: ExecucaoCfd | null = null;
+ipcMain.handle(
+  "cfd:run",
+  async (e, req: { pasta: string; arquivos: Record<string, string>; total: number; modo: "wsl" | "docker" | "nativo"; bashrc?: string }) => {
+    if (execucaoCfd) throw new Error("Já há um cálculo CFD em andamento.");
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: "Pasta onde gravar o caso CFD",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const nome = req.pasta.replace(/[^\w.-]+/g, "_") || "caso_cfd";
+    const dir = join(res.filePaths[0], nome);
+    for (const [rel, txt] of Object.entries(req.arquivos)) {
+      const alvo = normalize(join(dir, rel));
+      if (!alvo.startsWith(normalize(dir) + sep)) continue;
+      await mkdir(join(alvo, ".."), { recursive: true });
+      await writeFile(alvo, txt, { encoding: "utf8", mode: rel === "Allrun" || rel === "Allclean" ? 0o755 : 0o644 });
+    }
+    const wc = e.sender;
+    execucaoCfd = new ExecucaoCfd(dir, req.total, (p) => {
+      const msg: ProgressoCfdMsg = { ...p, dir };
+      if (!wc.isDestroyed()) wc.send("cfd:progress", msg);
+      if (p.fim) execucaoCfd = null;
+    });
+    execucaoCfd.iniciar(req.modo, req.bashrc);
+    return dir;
+  },
+);
+ipcMain.handle("cfd:cancel", async () => execucaoCfd?.cancelar());
+ipcMain.handle("cfd:readResult", async (_e, dirReq?: string): Promise<ResultadoCfdArquivos | null | { error: string }> => {
+  let dir = dirReq;
+  if (!dir) {
+    const res = await dialog.showOpenDialog(mainWindow!, { title: "Pasta do caso CFD calculado", properties: ["openDirectory"] });
+    if (res.canceled || !res.filePaths[0]) return null;
+    dir = res.filePaths[0];
+  }
+  // Lista a pasta do caso e as pastas de tempo (um nível).
+  const lista: string[] = [];
+  for (const f of await readdir(dir, { withFileTypes: true })) {
+    if (f.isFile()) lista.push(f.name);
+    else if (f.isDirectory() && /^\d+(\.\d+)?$/.test(f.name))
+      for (const g of await readdir(join(dir, f.name)).catch(() => [] as string[])) lista.push(`${f.name}/${g}`);
+  }
+  const esc = escolherArquivos(lista);
+  if (!lista.includes("smarteasybim.json")) return { error: "A pasta não é um caso gerado pelo SmartEasyBIM (falta smarteasybim.json)." };
+  if (!esc) return { error: "O caso ainda não tem resultado: rode o Allrun até o fim (ele grava U, T, C e V na última iteração)." };
+  const ler = (p: string) => readFile(join(dir!, p), "utf8");
+  const [meta, C, V, U, T] = await Promise.all([ler(esc.meta), ler(esc.arquivos.C), ler(esc.arquivos.V), ler(esc.arquivos.U), ler(esc.arquivos.T)]);
+  return { dir, meta, tempo: esc.tempo, txt: { C, V, U, T } };
 });
 
 app.whenReady().then(() => {

@@ -132,6 +132,8 @@ interface Recorte {
 
 interface Caso {
   rotulo: string;
+  ambiente: string;
+  storey: string | null;
   P: ParametrosCfd;
   volume: number;
   area: number;
@@ -1217,6 +1219,8 @@ export function gerarCasoOpenFOAM(
   const carga = P.pessoas * P.wPessoa + P.equipamentos + P.iluminacao;
   const caso: Caso = {
     rotulo: spaceLabel(e.space) || "Ambiente",
+    ambiente: e.space.globalId,
+    storey: e.space.storey,
     P,
     volume,
     area,
@@ -2004,7 +2008,9 @@ rodar createPatch -overwrite
 rodar checkMesh
 [ -d 0 ] || cp -r 0.orig 0
 rodar buoyantSimpleFoam
-echo "Concluído. Abra caso.foam no ParaView."
+# Centros e volumes das células da última iteração (para o SmartEasyBIM ler o resultado).
+rodar postProcess -funcs "(writeCellCentres writeCellVolumes)" -latestTime
+echo "Concluído. Abra caso.foam no ParaView ou importe a pasta do caso no SmartEasyBIM."
 `;
 }
 
@@ -2210,6 +2216,21 @@ function montarArquivos(caso: Caso): Record<string, string> {
       saida: ["type calculated;", "value uniform 0;"],
     }),
     "caso.foam": "",
+    "smarteasybim.json": `${JSON.stringify(
+      {
+        versao: 1,
+        ambiente: caso.ambiente,
+        rotulo: caso.rotulo,
+        storey: caso.storey,
+        origem: caso.origem,
+        tamanho: caso.tamanho,
+        tamanhoCelula: caso.P.tamanhoCelula,
+        tInsuflamento: caso.P.tInsuflamento,
+        tExterna: caso.P.tExterna,
+      },
+      null,
+      2,
+    )}\n`,
   };
 }
 

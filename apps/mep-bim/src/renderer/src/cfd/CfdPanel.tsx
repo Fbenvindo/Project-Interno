@@ -27,6 +27,8 @@ import type { ElementInfo } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { PointsStore } from "../locacao/usePointsStore";
 import { saveFile } from "../platform";
+import type { Viewer } from "../viewer/Viewer";
+import { CfdResultado } from "./CfdResultado";
 import type { PlanTool } from "../planta/planTool";
 
 interface Props {
@@ -35,6 +37,8 @@ interface Props {
   storey: string;
   onTool: (t: PlanTool | null) => void;
   elements: ElementInfo[];
+  viewer: Viewer | null;
+  onVer3D: () => void;
 }
 
 type Chave = keyof ParametrosCfd;
@@ -84,7 +88,15 @@ const br = (v: number, c = 2) =>
   });
 const num = (s: string) => Number(s.replace(",", "."));
 
-export function CfdPanel({ model, store, storey, onTool, elements }: Props) {
+export function CfdPanel({
+  model,
+  store,
+  storey,
+  onTool,
+  elements,
+  viewer,
+  onVer3D,
+}: Props) {
   const cs = model.coordinates;
   const espacos = useMemo(
     () =>
@@ -99,6 +111,7 @@ export function CfdPanel({ model, store, storey, onTool, elements }: Props) {
   const [resumo, setResumo] = useState<ResumoCaso | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [gerando, setGerando] = useState(false);
+  const [mapa, setMapa] = useState<Prim[] | null>(null);
 
   // Piso pelo pavimento quando o volume do IfcSpace está fora dele (como no luminotécnico).
   const geo = useMemo(() => {
@@ -193,6 +206,7 @@ export function CfdPanel({ model, store, storey, onTool, elements }: Props) {
       return;
     }
     const prims: Prim[] = [
+      ...(mapa ?? []),
       {
         t: "poly",
         pts: space.polygon,
@@ -259,7 +273,7 @@ export function CfdPanel({ model, store, storey, onTool, elements }: Props) {
       finish: () => onTool(null),
       cancel: () => onTool(null),
     });
-  }, [space, aberturas, doAmbiente, onTool]);
+  }, [space, aberturas, doAmbiente, onTool, mapa]);
   useEffect(() => () => onTool(null), [onTool]);
 
   const entrada = () => {
@@ -504,6 +518,27 @@ export function CfdPanel({ model, store, storey, onTool, elements }: Props) {
           {erro && <p className="small fail-text">{erro}</p>}
         </section>
       )}
+
+      <CfdResultado
+        viewer={viewer}
+        cs={cs}
+        onVer3D={onVer3D}
+        onAmbiente={(g) => {
+          if (espacos.some((s) => s.globalId === g)) setGid(g);
+        }}
+        onPrims={setMapa}
+        caso={() => {
+          const e = entrada();
+          if (!e) return null;
+          const { arquivos, resumo: r } = gerarCasoOpenFOAM(e, params);
+          setResumo(r);
+          return {
+            pasta: `caso_${nomeSeguro(r.ambiente)}`,
+            arquivos,
+            total: Math.max(100, Math.round(params.iteracoes / 100) * 100),
+          };
+        }}
+      />
 
       {resumo && (
         <section className="card">

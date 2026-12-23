@@ -2822,7 +2822,7 @@ export function App() {
           />
         );
       case "cfd":
-        return <CfdPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} elements={allElements} />;
+        return <CfdPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} elements={allElements} viewer={viewer} onVer3D={() => setView("3d")} />;
       case "luminotecnico":
         return <LuminotecnicoPanel model={model} store={store} storey={activeViewDef?.storey ?? storey} onTool={setExtTool} onSelectPoints={selectPoints} elements={allElements} viewer={viewer} onVer3D={() => setView("3d")} />;
       case "fundos":
