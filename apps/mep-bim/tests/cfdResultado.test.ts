@@ -5,6 +5,7 @@ import {
   escolherArquivos,
   indicadores,
   lerCampoOpenFOAM,
+  volumeNormalizado,
   type MetaCaso,
 } from "../src/core/cfd/resultado";
 import { caminhoWsl, comandoCfd, iteracaoDoLog } from "../src/main/cfdRunner";
@@ -100,6 +101,26 @@ describe("resultado do CFD", () => {
     // Nas setas do corte vertical, o ar sobe junto à parede x = 0.
     const s = v.setas.find((q) => q.a[0] < 0.3)!;
     expect(s.b[2]).toBeGreaterThan(s.a[2]);
+  });
+});
+
+describe("volume 3D", () => {
+  it("normaliza na faixa e marca o ar", () => {
+    const { meta, txt } = casoSintetico();
+    const c = campoDosArquivos(meta, "1", txt);
+    const v = volumeNormalizado(c, "temp", [22, 26]);
+    expect(v.length).toBe(c.temp.length * 2);
+    let ar = 0;
+    for (let i = 0; i < c.temp.length; i++) {
+      if (!Number.isFinite(c.temp[i])) {
+        expect(v[2 * i + 1]).toBe(0);
+        continue;
+      }
+      ar++;
+      expect(v[2 * i + 1]).toBe(255);
+      expect(v[2 * i]).toBe(Math.round((c.temp[i] - 22) * (255 / 4)));
+    }
+    expect(ar).toBeGreaterThan(0);
   });
 });
 

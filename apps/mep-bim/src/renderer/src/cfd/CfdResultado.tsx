@@ -9,6 +9,7 @@ import {
   escolherArquivos,
   faixa,
   indicadores,
+  volumeNormalizado,
   type CampoCfd,
   type CorteCfd,
   type Grandeza,
@@ -80,6 +81,11 @@ export function CfdResultado({
   const [py, setPy] = useState(0.5);
   const [setas, setSetas] = useState(true);
   const [em3d, setEm3d] = useState(false);
+  // Volume (nuvem no ambiente todo).
+  const [volume, setVolume] = useState(true);
+  const [realce, setRealce] = useState<"auto" | 0 | 1 | 2>("auto");
+  const [limiar, setLimiar] = useState(0.35);
+  const [dens, setDens] = useState(0.5);
   const [naPlanta, setNaPlanta] = useState(true);
   const pastaRef = useRef<HTMLInputElement>(null);
   // Pré-cálculo LBM no app.
@@ -279,6 +285,60 @@ export function CfdResultado({
     return () => viewer.setCfd(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewer, campo, em3d, cortes, setas, lim, cs]);
+
+  // Volume colorido no ambiente todo.
+  const textura = useMemo(
+    () => (campo && lim ? volumeNormalizado(campo, g, lim) : null),
+    [campo, g, lim],
+  );
+  const modoVol: 0 | 1 | 2 = realce === "auto" ? (g === "vel" ? 0 : 2) : realce;
+  useEffect(() => {
+    if (!viewer || !campo || !em3d || !volume || !textura || !lim) return;
+    const o = campo.meta.origem;
+    const ini: Vec3 = [
+      campo.o[0] - campo.h / 2,
+      campo.o[1] - campo.h / 2,
+      campo.o[2] - campo.h / 2,
+    ];
+    const w = (p: Vec3) =>
+      cs.ifcToWorld([p[0] + o[0], p[1] + o[1], p[2] + o[2]]);
+    const p0 = w(ini);
+    const aresta = (k: number): Vec3 => {
+      const q: Vec3 = [...ini];
+      q[k] += campo.n[k] * campo.h;
+      const p = w(q);
+      return [p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]];
+    };
+    // Neutro da temperatura: média da zona ocupada.
+    const centro =
+      ind && g === "temp" ? (ind.tMedia - lim[0]) / (lim[1] - lim[0]) : 0.5;
+    viewer.setCfdVolume({
+      dados: textura,
+      n: campo.n,
+      o: p0,
+      ex: aresta(0),
+      ey: aresta(1),
+      ez: aresta(2),
+      modo: modoVol,
+      centro: Math.max(0, Math.min(1, centro)),
+      limiar,
+      densidade: dens,
+    });
+    return () => viewer.setCfdVolume(null);
+  }, [
+    viewer,
+    campo,
+    em3d,
+    volume,
+    textura,
+    lim,
+    modoVol,
+    limiar,
+    dens,
+    ind,
+    g,
+    cs,
+  ]);
 
   // Teto cortado para ver os cortes de cima.
   useEffect(() => {
@@ -630,6 +690,60 @@ export function CfdResultado({
               value={py}
               onChange={(e) => setPy(Number(e.target.value))}
             />
+            <label className="check-row small">
+              <input
+                type="checkbox"
+                checked={volume}
+                onChange={(e) => setVolume(e.target.checked)}
+              />
+              Volume no 3D (nuvem no ambiente todo)
+            </label>
+            {volume && (
+              <>
+                <label className="small cfd-campo">
+                  <span className="muted">Realçar</span>
+                  <select
+                    value={String(realce)}
+                    onChange={(e) =>
+                      setRealce(
+                        e.target.value === "auto"
+                          ? "auto"
+                          : (Number(e.target.value) as 0 | 1 | 2),
+                      )
+                    }
+                  >
+                    <option value="auto">
+                      Automático (
+                      {g === "vel" ? "valores altos" : "quente e frio"})
+                    </option>
+                    <option value="0">Valores altos</option>
+                    <option value="1">Valores baixos</option>
+                    <option value="2">Extremos (quente e frio)</option>
+                  </select>
+                </label>
+                <span className="small muted">
+                  Esconder o que estiver abaixo de {br(limiar * 100, 0)} % da
+                  escala
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.9}
+                  step={0.05}
+                  value={limiar}
+                  onChange={(e) => setLimiar(Number(e.target.value))}
+                />
+                <span className="small muted">Densidade</span>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={dens}
+                  onChange={(e) => setDens(Number(e.target.value))}
+                />
+              </>
+            )}
             <label className="check-row small">
               <input
                 type="checkbox"

@@ -384,3 +384,24 @@ export function campoDosArquivos(
     throw new Error("Campos com números de células diferentes.");
   return montarCampo(m, Number(tempo), C, V, U, T);
 }
+
+/**
+ * Volume para o 3D (textura RG de 8 bits, x mais rápido): R = valor normalizado na faixa,
+ * G = 255 no ar e 0 fora dele.
+ */
+export function volumeNormalizado(
+  c: CampoCfd,
+  g: Grandeza,
+  lim: [number, number],
+): Uint8Array {
+  const arr = g === "vel" ? c.vel : c.temp;
+  const out = new Uint8Array(arr.length * 2);
+  const k = 255 / Math.max(1e-9, lim[1] - lim[0]);
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (!Number.isFinite(v)) continue;
+    out[2 * i] = Math.max(0, Math.min(255, Math.round((v - lim[0]) * k)));
+    out[2 * i + 1] = 255;
+  }
+  return out;
+}
