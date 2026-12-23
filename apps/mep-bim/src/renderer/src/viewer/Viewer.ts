@@ -118,6 +118,8 @@ export class Viewer {
   private spacesGroup = new THREE.Group();
   /** Mapa de iluminâncias (cálculo luminotécnico), com cor por vértice. */
   private lightMapGroup = new THREE.Group();
+  /** Resultado do CFD: cortes coloridos e setas da direção do ar. */
+  private cfdGroup = new THREE.Group();
   private shiftDown = false;
   private clipPlanes: THREE.Plane[] = [];
   private placementListeners = new Set<() => void>();
@@ -228,7 +230,7 @@ export class Viewer {
     // Os Mesh de cada elemento ficam na camada de seleção (não desenhados); os blocos desenham o modelo.
     this.raycaster.layers.enableAll();
     this.scene.add(this.batches.group);
-    this.scene.add(this.modelGroup, this.pointsGroup, this.runsGroup, this.previewGroup, this.staticPreviewGroup, this.spacesGroup, this.measureGroup, this.lightMapGroup);
+    this.scene.add(this.modelGroup, this.pointsGroup, this.runsGroup, this.previewGroup, this.staticPreviewGroup, this.spacesGroup, this.measureGroup, this.lightMapGroup, this.cfdGroup);
     this.measureGroup.renderOrder = 999;
     this.measureLabelsEl = document.createElement("div");
     this.measureLabelsEl.className = "measure-labels";
@@ -704,6 +706,50 @@ export class Viewer {
       );
       mesh.renderOrder = 2;
       this.lightMapGroup.add(mesh);
+    }
+    this.requestRender();
+  }
+
+  /** Cortes do CFD (quadriláteros com cor por vértice) e setas (segmentos coloridos), na cena. */
+  setCfd(data: { quads: { p: Vec3[]; c: [number, number, number] }[]; lines: { a: Vec3; b: Vec3; c: [number, number, number] }[] } | null) {
+    for (const o of this.cfdGroup.children) {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    }
+    this.cfdGroup.clear();
+    if (data?.quads.length) {
+      const pos = new Float32Array(data.quads.length * 18);
+      const col = new Float32Array(data.quads.length * 18);
+      let o = 0;
+      for (const q of data.quads)
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          pos.set(q.p[k], o);
+          col.set(q.c, o);
+          o += 3;
+        }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false, transparent: true, opacity: 0.85, depthWrite: false }));
+      mesh.renderOrder = 3;
+      this.cfdGroup.add(mesh);
+    }
+    if (data?.lines.length) {
+      const pos = new Float32Array(data.lines.length * 6);
+      const col = new Float32Array(data.lines.length * 6);
+      data.lines.forEach((l, i) => {
+        pos.set(l.a, i * 6);
+        pos.set(l.b, i * 6 + 3);
+        col.set(l.c, i * 6);
+        col.set(l.c, i * 6 + 3);
+      });
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const lines = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ vertexColors: true, toneMapped: false }));
+      lines.renderOrder = 4;
+      this.cfdGroup.add(lines);
     }
     this.requestRender();
   }

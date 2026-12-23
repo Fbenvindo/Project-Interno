@@ -17,6 +17,16 @@ const api: DesktopApi = {
   listPrinters: () => ipcRenderer.invoke("print:list"),
   print: (req) => ipcRenderer.invoke("print:svg", req),
   http: (req) => ipcRenderer.invoke("net:http", req),
+  cfd: {
+    run: (req) => ipcRenderer.invoke("cfd:run", req),
+    cancel: () => ipcRenderer.invoke("cfd:cancel"),
+    readResult: (dir) => ipcRenderer.invoke("cfd:readResult", dir),
+    onProgress(cb) {
+      const listener = (_e: unknown, p: Parameters<typeof cb>[0]) => cb(p);
+      ipcRenderer.on("cfd:progress", listener);
+      return () => ipcRenderer.removeListener("cfd:progress", listener);
+    },
+  },
   license: {
     activate: (server, key) => ipcRenderer.invoke("license:activate", server, key),
     quit: () => ipcRenderer.send("license:quit"),

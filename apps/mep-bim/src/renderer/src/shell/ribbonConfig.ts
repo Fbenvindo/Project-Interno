@@ -92,6 +92,7 @@ export type ToolSpec =
   | { kind: "fundos" }
   | { kind: "externos" }
   | { kind: "luminotecnico" }
+  | { kind: "cfd" }
   | { kind: "programa"; section: "tipos" | "ambientes" };
 
 export type Tool = ToolSpec & { n: number };
@@ -722,7 +723,10 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
     },
     {
       label: "Cálculo",
-      buttons: [{ key: "calc-duto", label: "Dutos", icon: "calculo", tool: { kind: "calc", which: "hvac" } }],
+      buttons: [
+        { key: "calc-duto", label: "Dutos", icon: "calculo", tool: { kind: "calc", which: "hvac" } },
+        { key: "cfd", label: "CFD (OpenFOAM)", icon: "difusor", tool: { kind: "cfd" }, needsModel: true },
+      ],
     },
   ],
   pranchas: [

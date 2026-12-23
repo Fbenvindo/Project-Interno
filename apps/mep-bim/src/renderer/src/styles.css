@@ -3805,3 +3805,20 @@ h3 {
 .lt-item input.lt-lux { width: 52px; }
 .lt-sup { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0; }
 .lt-status { margin: 4px 0; }
+.cfd-info { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.cfd-cor { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.cfd-avisos { background: rgba(245, 159, 0, 0.12); border: 1px solid rgba(245, 159, 0, 0.4); border-radius: 4px; padding: 4px 8px; margin: 6px 0; }
+.cfd-avisos p { margin: 2px 0; }
+.cfd-tab { width: 100%; border-collapse: collapse; }
+.cfd-tab th { text-align: left; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); }
+.cfd-tab td { border-bottom: 1px solid var(--border); padding: 2px 4px 2px 0; }
+.cfd-tab td.num { text-align: right; }
+.cfd-prog { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.cfd-barra { height: 6px; border-radius: 3px; background: var(--border, #dee2e6); overflow: hidden; }
+.cfd-barra > div { height: 100%; background: #0d9488; transition: width 0.4s; }
+.cfd-erro { white-space: pre-wrap; color: #c92a2a; max-height: 180px; overflow: auto; font-size: 11px; }
+.cfd-alerta { color: #e8590c; font-weight: 600; }
+.cfd-escala { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.cfd-escala > div { flex: 1; height: 10px; border-radius: 3px; }
+.cfd-cortes { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
+.cfd-cortes input[type="range"] { width: 100%; margin: 0 0 6px; }

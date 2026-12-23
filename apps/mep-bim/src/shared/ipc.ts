@@ -8,7 +8,8 @@ export interface OpenedFile {
 
 export interface SaveRequest {
   defaultName: string;
-  content: string;
+  /** Texto (UTF-8) ou bytes (ex.: .zip). */
+  content: string | Uint8Array;
   filters: { name: string; extensions: string[] }[];
   /** Grava direto neste arquivo do projeto (.seb/.json), sem diálogo ("Salvar"). */
   path?: string;
@@ -63,6 +64,23 @@ export interface HttpResponse {
   body: Uint8Array;
 }
 
+/** Arquivos do resultado de um caso CFD (smarteasybim.json e os campos da última iteração). */
+export interface ResultadoCfdArquivos {
+  dir: string;
+  meta: string;
+  tempo: string;
+  txt: Record<"C" | "V" | "U" | "T", string>;
+}
+
+export interface ProgressoCfdMsg {
+  etapa: string;
+  iteracao: number;
+  total: number;
+  fim?: boolean;
+  erro?: string;
+  dir?: string;
+}
+
 export interface DesktopApi {
   openIfc(): Promise<OpenedFile | null>;
   /** Vários IFC de uma vez (vínculos). */
@@ -91,6 +109,14 @@ export interface DesktopApi {
   license: {
     activate(server: string, key: string): Promise<{ cliente: string }>;
     quit(): void;
+  };
+  /** CFD: grava o caso numa pasta escolhida e roda o Allrun (WSL, Docker ou OpenFOAM nativo). */
+  cfd: {
+    run(req: { pasta: string; arquivos: Record<string, string>; total: number; modo: "wsl" | "docker" | "nativo"; bashrc?: string }): Promise<string | null>;
+    cancel(): Promise<void>;
+    /** Lê o resultado (pasta informada ou escolhida na janela); null se cancelado. */
+    readResult(dir?: string): Promise<ResultadoCfdArquivos | null | { error: string }>;
+    onProgress(cb: (p: ProgressoCfdMsg) => void): () => void;
   };
   on(channel: "menu:open" | "menu:fit" | "ifc:pending-available", cb: () => void): () => void;
 }
