@@ -13,12 +13,14 @@ import {
   type CorteCfd,
   type Grandeza,
 } from "../../../core/cfd/resultado";
+import type { CasoCfd } from "../../../core/cfd/openfoam";
 import type { Prim } from "../../../core/plan/drawing";
 import type { Vec3 } from "../../../core/types";
 import type { LoadedModel } from "../../../ifc/loadIfc";
 import type { ProgressoCfdMsg } from "../../../shared/ipc";
 import { desktop } from "../platform";
 import type { Viewer } from "../viewer/Viewer";
+import type { PedidoLbm, RespostaLbm } from "./lbmWorker";
 
 type Modo = "wsl" | "docker" | "nativo";
 const MODO_PADRAO: Modo =
@@ -36,6 +38,8 @@ interface Props {
     arquivos: Record<string, string>;
     total: number;
   } | null;
+  /** Geometria do caso para o pré-cálculo LBM (null se não há ambiente). */
+  casoLbm: () => CasoCfd | null;
   /** Resultado carregado de outro ambiente: o painel troca o ambiente selecionado. */
   onAmbiente: (globalId: string) => void;
   /** Mapa do corte horizontal na planta. */
@@ -53,6 +57,7 @@ export function CfdResultado({
   cs,
   onVer3D,
   caso,
+  casoLbm,
   onAmbiente,
   onPrims,
 }: Props) {
@@ -77,13 +82,66 @@ export function CfdResultado({
   const [em3d, setEm3d] = useState(false);
   const [naPlanta, setNaPlanta] = useState(true);
   const pastaRef = useRef<HTMLInputElement>(null);
+  // Pré-cálculo LBM no app.
+  const [hLbm, setHLbm] = useState(0.2);
+  const [tLbm, setTLbm] = useState(60);
+  const [lbm, setLbm] = useState<{
+    celulas: number;
+    t: number;
+    tFim: number;
+    inicio: number;
+  } | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const pararLbm = () => {
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setLbm(null);
+  };
+  useEffect(() => () => workerRef.current?.terminate(), []);
+  const preCalcular = () => {
+    const c = casoLbm();
+    if (!c) return;
+    pararLbm();
+    setErro(null);
+    let w: Worker;
+    try {
+      w = new Worker(new URL("./lbmWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch (e) {
+      setErro(`Sem suporte a workers: ${(e as Error).message}`);
+      return;
+    }
+    workerRef.current = w;
+    const inicio = performance.now();
+    w.onmessage = (ev: MessageEvent<RespostaLbm>) => {
+      const m = ev.data;
+      if (m.tipo === "erro") {
+        setErro(m.msg);
+        pararLbm();
+      } else if (m.tipo === "inicio") {
+        setLbm({ celulas: m.celulas, t: 0, tFim: 1, inicio });
+        if (m.avisos.length) setErro(m.avisos.join("\n"));
+      } else {
+        setLbm((l) => l && { ...l, t: m.p.t, tFim: m.p.tFim });
+        if (m.campo) carregar(m.campo);
+        if (m.fim) {
+          w.terminate();
+          workerRef.current = null;
+          setLbm(null);
+        }
+      }
+    };
+    const pedido: PedidoLbm = { caso: c, opcoes: { h: hLbm, tempo: tLbm } };
+    w.postMessage(pedido);
+  };
 
   useEffect(() => localStorage.setItem("cfd.modo", modo), [modo]);
   useEffect(() => localStorage.setItem("cfd.bashrc", bashrc), [bashrc]);
 
   const carregar = (c: CampoCfd) => {
     setCampo(c);
-    setErro(null);
+    if (c.fonte !== "lbm") setErro(null);
     onAmbiente(c.meta.ambiente);
   };
 
@@ -301,6 +359,67 @@ export function CfdResultado({
   return (
     <section className="card">
       <h3>Resultado</h3>
+      <h4 className="cfd-sub">Pré-cálculo rápido no app (LBM)</h4>
+      <p className="muted small">
+        Prévia em segundos, sem instalar nada: simula o ar do ambiente por
+        alguns instantes (lattice Boltzmann com empuxo) na mesma geometria do
+        caso. Serve para comparar posições e vazões; o resultado final é o do
+        OpenFOAM.
+      </p>
+      <div className="lt-params">
+        <label>
+          <span className="muted">Células</span>
+          <select
+            value={hLbm}
+            onChange={(e) => setHLbm(Number(e.target.value))}
+            disabled={!!lbm}
+          >
+            <option value={0.25}>0,25 m (mais rápido)</option>
+            <option value={0.2}>0,20 m (padrão)</option>
+            <option value={0.15}>0,15 m (detalhado)</option>
+            <option value={0.1}>0,10 m (lento)</option>
+          </select>
+        </label>
+        <label>
+          <span className="muted">Tempo de ar simulado</span>
+          <select
+            value={tLbm}
+            onChange={(e) => setTLbm(Number(e.target.value))}
+            disabled={!!lbm}
+          >
+            <option value={30}>30 s</option>
+            <option value={60}>60 s</option>
+            <option value={120}>2 min</option>
+            <option value={300}>5 min</option>
+          </select>
+        </label>
+      </div>
+      <div className="lt-linha">
+        {lbm ? (
+          <button className="btn" onClick={pararLbm}>
+            Parar
+          </button>
+        ) : (
+          <button className="btn primary" onClick={preCalcular}>
+            Pré-calcular
+          </button>
+        )}
+      </div>
+      {lbm && (
+        <div className="small cfd-prog">
+          <div className="cfd-barra">
+            <div
+              style={{ width: `${Math.min(100, (100 * lbm.t) / lbm.tFim)}%` }}
+            />
+          </div>
+          <span className="muted">
+            {lbm.celulas.toLocaleString("pt-BR")} células · {br(lbm.t, 0)} de{" "}
+            {br(lbm.tFim, 0)} s de ar ·{" "}
+            {br((performance.now() - lbm.inicio) / 1000, 0)} s
+          </span>
+        </div>
+      )}
+      <h4 className="cfd-sub">Cálculo completo (OpenFOAM)</h4>
       {desktop ? (
         <>
           <p className="muted small">
@@ -394,8 +513,11 @@ export function CfdResultado({
       {campo && ind && lim && (
         <>
           <p className="small">
-            <b>{campo.meta.rotulo}</b> · iteração {campo.iteracao} ·{" "}
-            {campo.nCelulas.toLocaleString("pt-BR")} células
+            <b>{campo.meta.rotulo}</b> ·{" "}
+            {campo.fonte === "lbm"
+              ? `pré-cálculo LBM, ${campo.iteracao} s de ar`
+              : `OpenFOAM, iteração ${campo.iteracao}`}{" "}
+            · {campo.nCelulas.toLocaleString("pt-BR")} células
           </p>
           <table className="cfd-tab small">
             <tbody>

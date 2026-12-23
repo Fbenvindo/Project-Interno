@@ -32,6 +32,8 @@ export interface CampoCfd {
   uz: Float32Array;
   temp: Float32Array;
   nCelulas: number;
+  /** Pré-cálculo LBM do app (iteracao = segundos de ar simulados). */
+  fonte?: "openfoam" | "lbm";
 }
 
 /** Lê o internalField de um campo OpenFOAM em ASCII (uniforme ou lista). */
