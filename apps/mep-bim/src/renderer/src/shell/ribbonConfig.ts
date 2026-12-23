@@ -75,7 +75,7 @@ export type ToolSpec =
       from?: { start: [number, number, number]; size: string; system: string; circuit?: string | null };
     }
   | { kind: "circuitos" }
-  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" | "frigo" }
+  | { kind: "calc"; which: "eletrica" | "hidraulica" | "hvac" | "frigo" | "perda" }
   | { kind: "quantitativos" }
   | { kind: "interferencias" }
   | { kind: "pranchas" }
@@ -725,6 +725,7 @@ export const RIBBON: Record<TopTab, RibbonGroup[]> = {
       label: "Cálculo",
       buttons: [
         { key: "calc-duto", label: "Dutos", icon: "calculo", tool: { kind: "calc", which: "hvac" } },
+        { key: "calc-perda", label: "Perda de carga", icon: "calculo", tool: { kind: "calc", which: "perda" }, needsModel: true },
         { key: "cfd", label: "CFD (OpenFOAM)", icon: "difusor", tool: { kind: "cfd" }, needsModel: true },
       ],
     },

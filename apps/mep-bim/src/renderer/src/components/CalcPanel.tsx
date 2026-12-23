@@ -13,13 +13,14 @@ import { areaRetangular, diametroEquivalente, razaoAspecto, velocidadeDuto } fro
 import { formatNumber } from "../../../core/format";
 import { BarramentoCard } from "./BarramentoCard";
 import { FrigoCard } from "./FrigoCard";
+import { PerdaCargaCard } from "./PerdaCargaCard";
 import type { PointsStore } from "../locacao/usePointsStore";
 import type { ElementInfo } from "../../../core/types";
 
 interface Props {
   selected: ElementInfo | null;
   /** Mostra só as calculadoras de uma disciplina. */
-  which?: "eletrica" | "hidraulica" | "hvac" | "frigo";
+  which?: "eletrica" | "hidraulica" | "hvac" | "frigo" | "perda";
   /** Projeto (para os cálculos que leem o traçado, como a rede frigorífica). */
   store?: PointsStore;
 }
@@ -292,6 +293,7 @@ export function CalcPanel({ selected, which, store }: Props) {
       {(!which || which === "hidraulica") && <AguaFriaCard selected={selected} />}
       {(!which || which === "hvac") && <DutoCard selected={selected} />}
       {(!which || which === "frigo") && store && <FrigoCard store={store} />}
+      {(!which || which === "perda") && store && <PerdaCargaCard store={store} />}
     </div>
   );
 }

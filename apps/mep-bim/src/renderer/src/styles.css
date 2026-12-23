@@ -3825,3 +3825,12 @@ h3 {
 .cfd-sub { font-size: 12px; margin: 10px 0 4px; font-weight: 600; }
 .cfd-campo { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
 .cfd-campo select { flex: 1; }
+tr.critico td {
+  font-weight: 600;
+}
+.perda-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
